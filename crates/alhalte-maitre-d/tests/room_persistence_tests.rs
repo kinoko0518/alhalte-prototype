@@ -17,8 +17,9 @@ use alhalte_banquette::{
 };
 use alhalte_cellar::{CellarService, InMemorySessionVerifier};
 use alhalte_maitre_d::{
-    AppState, Database, InProcessBanquetteSpawner, MockOAuthProvider, ProcessBanquetteSpawner,
-    RoomBridgeManager, SubHash, create_router, hash_sub,
+    AppState, BanquetteEndpoint, BanquetteSpawner, Database, InProcessBanquetteSpawner,
+    MockOAuthProvider, ProcessBanquetteSpawner, RoomBridgeManager, SubHash, create_router,
+    hash_sub,
 };
 use tempfile::tempdir;
 use tin::Tin;
@@ -699,4 +700,227 @@ async fn test_default_restaurant_config_authorizes_room_persistence() {
         .await
         .expect("the persisted room must restore through the same token");
     assert!(restored.scene_biblio.contains_key("tavern"));
+}
+
+#[cfg(unix)]
+fn write_executable_script(path: &std::path::Path, content: &str) {
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::write(path, content).unwrap();
+    let mut perms = std::fs::metadata(path).unwrap().permissions();
+    perms.set_mode(0o755);
+    std::fs::set_permissions(path, perms).unwrap();
+}
+
+// spec: alhalte-maitre-d/spawner 0001 spawned child processes are tracked and reaped automatically on exit (Issue #292)
+#[cfg(unix)]
+#[tokio::test]
+async fn test_process_spawner_reaps_exited_child_automatically() {
+    let dir = tempdir().unwrap();
+    let script = dir.path().join("short-lived-banquette.sh");
+    write_executable_script(&script, "#!/bin/sh\nsleep 0.05\nexit 0\n");
+
+    let spawner = ProcessBanquetteSpawner::new(
+        &script,
+        dir.path().join("sockets"),
+        "http://127.0.0.1:8081",
+        8,
+    );
+
+    spawner
+        .spawn_banquette(ROOM_ID, ADMIN)
+        .await
+        .expect("spawn succeeds");
+    let pid = spawner
+        .tracked_pid(ROOM_ID)
+        .await
+        .expect("spawned child PID must be tracked");
+
+    // Wait for the background reaper task to observe the child's exit and remove it.
+    let mut reaped = false;
+    for _ in 0..50 {
+        if spawner.tracked_pid(ROOM_ID).await.is_none() {
+            reaped = true;
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    assert!(
+        reaped,
+        "ProcessBanquetteSpawner must reap the child and remove its tracking entry"
+    );
+    assert_eq!(spawner.tracked_room_count().await, 0);
+
+    // On Linux, a reaped process no longer exists in `/proc/<pid>`.
+    let proc_stat = std::path::PathBuf::from(format!("/proc/{pid}/stat"));
+    if std::path::Path::new("/proc").is_dir() {
+        assert!(
+            !proc_stat.exists(),
+            "reaped child (pid={pid}) must not remain as a zombie in /proc"
+        );
+    }
+}
+
+// spec: alhalte-maitre-d/spawner 0002 respawning the same room stops and reaps the previous child before starting the replacement (Issue #292)
+#[cfg(unix)]
+#[tokio::test]
+async fn test_process_spawner_stops_previous_child_before_respawning_same_room() {
+    let dir = tempdir().unwrap();
+    let log_file = dir.path().join("lifecycle.log");
+    let script = dir.path().join("trapping-banquette.sh");
+    write_executable_script(
+        &script,
+        &format!(
+            "#!/bin/sh\n\
+             SOCKET=\"\"\n\
+             while [ $# -gt 0 ]; do\n\
+               if [ \"$1\" = \"--socket\" ]; then SOCKET=\"$2\"; shift 2; else shift; fi\n\
+             done\n\
+             touch \"$SOCKET\"\n\
+             echo \"start:$$\" >> \"{}\"\n\
+             trap 'echo \"stop:$$\" >> \"{}\"; rm -f \"$SOCKET\"; exit 0' TERM INT\n\
+             while true; do sleep 0.02; done\n",
+            log_file.display(),
+            log_file.display()
+        ),
+    );
+
+    let spawner = ProcessBanquetteSpawner::new(
+        &script,
+        dir.path().join("sockets"),
+        "http://127.0.0.1:8081",
+        8,
+    )
+    .with_shutdown_timeout(Duration::from_secs(2));
+
+    let endpoint1 = spawner
+        .spawn_banquette(ROOM_ID, ADMIN)
+        .await
+        .expect("first spawn succeeds");
+    let pid1 = spawner
+        .tracked_pid(ROOM_ID)
+        .await
+        .expect("first child is tracked");
+
+    let BanquetteEndpoint::UnixSocket(socket_path) = &endpoint1;
+    // Wait until the first script creates its socket marker and writes its start line.
+    for _ in 0..50 {
+        if socket_path.exists() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    assert!(socket_path.exists(), "first child created its socket file");
+
+    // Respawn the same room: the first child must be stopped and reaped BEFORE
+    // the second child is launched, so they never fight over the socket or head alias.
+    let endpoint2 = spawner
+        .spawn_banquette(ROOM_ID, ADMIN)
+        .await
+        .expect("second spawn succeeds");
+    assert_eq!(endpoint1, endpoint2);
+    let pid2 = spawner
+        .tracked_pid(ROOM_ID)
+        .await
+        .expect("second child is tracked");
+    assert_ne!(pid1, pid2, "replacement must be a fresh process");
+
+    // Wait for the second child to record its start line.
+    for _ in 0..50 {
+        if let Ok(text) = std::fs::read_to_string(&log_file)
+            && text.contains(&format!("start:{pid2}"))
+        {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+
+    let log = std::fs::read_to_string(&log_file).unwrap();
+    let lines: Vec<&str> = log.lines().collect();
+    assert_eq!(
+        lines,
+        vec![
+            format!("start:{pid1}"),
+            format!("stop:{pid1}"),
+            format!("start:{pid2}"),
+        ],
+        "previous child must stop completely before the new child starts"
+    );
+
+    // Shut down the remaining room and verify socket cleanup.
+    assert!(spawner.shutdown_room(ROOM_ID).await);
+    assert_eq!(spawner.tracked_room_count().await, 0);
+    assert!(
+        !socket_path.exists(),
+        "UNIX socket file must be cleaned up after shutdown"
+    );
+}
+
+// spec: alhalte-maitre-d/spawner 0003 unresponsive child processes are force-killed and reaped after the shutdown timeout (Issue #292)
+#[cfg(unix)]
+#[tokio::test]
+async fn test_process_spawner_force_kills_unresponsive_child_and_cleans_up_socket() {
+    let dir = tempdir().unwrap();
+    let ready_file = dir.path().join("ready");
+    let script = dir.path().join("stubborn-banquette.sh");
+    // Ignores SIGTERM so the spawner has to fall back to SIGKILL after the timeout.
+    write_executable_script(
+        &script,
+        &format!(
+            "#!/bin/sh\n\
+             trap '' TERM INT\n\
+             SOCKET=\"\"\n\
+             while [ $# -gt 0 ]; do\n\
+               if [ \"$1\" = \"--socket\" ]; then SOCKET=\"$2\"; shift 2; else shift; fi\n\
+             done\n\
+             touch \"$SOCKET\"\n\
+             touch \"{}\"\n\
+             while true; do sleep 1; done\n",
+            ready_file.display()
+        ),
+    );
+
+    let spawner = ProcessBanquetteSpawner::new(
+        &script,
+        dir.path().join("sockets"),
+        "http://127.0.0.1:8081",
+        8,
+    )
+    .with_shutdown_timeout(Duration::from_millis(100));
+
+    let endpoint = spawner
+        .spawn_banquette(ROOM_ID, ADMIN)
+        .await
+        .expect("spawn succeeds");
+    let pid = spawner
+        .tracked_pid(ROOM_ID)
+        .await
+        .expect("stubborn child is tracked");
+    let BanquetteEndpoint::UnixSocket(socket_path) = &endpoint;
+
+    for _ in 0..50 {
+        if ready_file.exists() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    assert!(
+        ready_file.exists(),
+        "stubborn child installed its signal ignore"
+    );
+    assert!(socket_path.exists());
+
+    // `shutdown_all` waits for the 100 ms grace period, then kills and reaps the child.
+    spawner.shutdown_all().await;
+    assert_eq!(spawner.tracked_room_count().await, 0);
+    assert!(
+        !socket_path.exists(),
+        "socket file must be removed even when the child was force-killed"
+    );
+
+    if std::path::Path::new("/proc").is_dir() {
+        assert!(
+            !std::path::PathBuf::from(format!("/proc/{pid}/stat")).exists(),
+            "force-killed child (pid={pid}) must be reaped"
+        );
+    }
 }

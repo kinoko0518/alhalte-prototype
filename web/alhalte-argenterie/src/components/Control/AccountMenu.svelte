@@ -8,13 +8,14 @@
    * - Signed out: shows a Filled tonal 「サインイン」 button.
    *
    * References:
-   * - ARCHITECTURE.md: `## alhalte-argenterie -> ### アカウントUI`
+   * - ARCHITECTURE.md: `## alhalte-argenterie -> ### アカウント UI / サインインフロー（Issue #294）`
    * - GitHub Issue #116: アカウントに関するUIを追加
+   * - GitHub Issue #294: completeGoogleSignIn の命名が Google 固有でなく認証モード抽象化に反する
    */
   import { Button, IconButton, Menu, MenuItem } from 'noph-ui';
   import { Icon } from 'noph-ui/icons';
   import {
-    beginGoogleSignIn,
+    beginSignIn,
     getAccountProfile,
     isSignedIn,
     signOut as clearSession,
@@ -106,7 +107,7 @@
 
     isBusy = true;
     try {
-      await beginGoogleSignIn({ baseUrl, prompt: 'select_account' });
+      await beginSignIn({ baseUrl, prompt: 'select_account' });
     } catch {
       authError = 'サインインを開始できませんでした';
       isBusy = false;
@@ -127,7 +128,7 @@
 
     isBusy = true;
     try {
-      await beginGoogleSignIn({ baseUrl, prompt: 'select_account' });
+      await beginSignIn({ baseUrl, prompt: 'select_account' });
     } catch {
       authError = 'アカウントを切り替えできませんでした';
       isBusy = false;
