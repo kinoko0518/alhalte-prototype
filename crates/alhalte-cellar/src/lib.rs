@@ -45,7 +45,7 @@
 //! let service = CellarService::new_with_in_memory_db(dir.path(), verifier, false)?;
 //! // The body carries metadata only; the caller is identified by the headers.
 //! let req = StoreRequest {
-//!     tin_id: [1u8; 32],
+//!     tin_id: alhalte_cellar::TinId([1u8; 32]),
 //!     size: 10,
 //!     wrapped_key: None,
 //! };

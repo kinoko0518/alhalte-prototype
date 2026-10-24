@@ -1,7 +1,7 @@
 //! Tests for generast AST and extension ABI encoding/decoding.
 
 use generast::{Generast, decode_ext_io, decode_generast, encode_ext_io, encode_generast};
-use tin::Tin;
+use tin::TinContent;
 
 // spec: generast-rs/ast nested and generast representation
 #[test]
@@ -57,7 +57,7 @@ fn test_extension_abi_io_codec() {
 // spec: generast-rs/ast invalid label mismatch error
 #[test]
 fn test_decode_label_mismatch() {
-    let invalid_tin = Tin::new(0x1234, vec![1, 2, 3]);
+    let invalid_tin = TinContent::new(0x1234, vec![1, 2, 3]);
     let err = decode_generast(&invalid_tin).unwrap_err();
     assert!(matches!(err, generast::GenerastError::LabelMismatch { .. }));
 

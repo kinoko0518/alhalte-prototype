@@ -16,7 +16,7 @@ pub fn parse_tin_id(s: &str) -> Result<TinId, CellarError> {
     }
     let mut out = [0u8; 32];
     hex::decode_to_slice(clean, &mut out)?;
-    Ok(out)
+    Ok(TinId(out))
 }
 
 /// Helper to format a 256-bit tin ID as a lowercase 64-character hex string.
@@ -125,7 +125,7 @@ pub mod hex_tin_id {
                         .next_element()?
                         .ok_or_else(|| serde::de::Error::invalid_length(i, &self))?;
                 }
-                Ok(bytes)
+                Ok(TinId(bytes))
             }
         }
 

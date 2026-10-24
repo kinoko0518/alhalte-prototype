@@ -13,7 +13,7 @@
 //! narration and stay opaque.
 
 use serde_json::Value;
-use tin::Tin;
+use tin::TinContent;
 
 use crate::error::{BanquetteError, Result};
 
@@ -35,7 +35,7 @@ const SPEAKER_ID_KEY: &str = "speakerId";
 /// A malformed `speakerId` is an error instead of being folded into narration:
 /// silently downgrading it would let a client append a record whose displayed
 /// speaker differs from the one the authorization check inspected.
-pub fn entry_speaker_id(entry: &Tin) -> Result<Option<u64>> {
+pub fn entry_speaker_id(entry: &TinContent) -> Result<Option<u64>> {
     let Ok(value) = serde_json::from_slice::<Value>(&entry.payload) else {
         return Ok(None);
     };

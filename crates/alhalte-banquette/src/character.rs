@@ -4,25 +4,24 @@ use std::collections::HashMap;
 
 use serde::{Deserialize, Serialize};
 
-use tin::Tin;
+use tin::TinContent;
 
 use crate::error::{BanquetteError, Result};
 use crate::labels::{KEY_STD_NAME, KEY_STD_OWNER_ACCOUNT, LABEL_ALHALTE_MAITRE_D_ACCOUNT_ID};
 
 /// A character representation in the Alhalte ecosystem, mapping attribute keys to self-typed `Tin` containers.
-pub type Character = HashMap<String, Tin>;
+pub type Character = HashMap<String, TinContent>;
 
 /// Extracts the human-readable name from `std::name` attribute if present.
 pub fn get_character_name(character: &Character) -> Option<String> {
     character
         .get(KEY_STD_NAME)
-        .and_then(|t| t.as_string().ok())
-        .map(ToString::to_string)
+        .and_then(|t| String::try_from(t).ok())
 }
 
 /// Sets the human-readable name in `std::name` attribute (`primitive/string`).
 pub fn set_character_name(character: &mut Character, name: &str) {
-    character.insert(KEY_STD_NAME.to_string(), Tin::from_string(name));
+    character.insert(KEY_STD_NAME.to_string(), TinContent::from(name));
 }
 
 /// Extracts the owner account ID from `std::owner_account` attribute if present.
@@ -43,7 +42,7 @@ pub fn get_character_owner(character: &Character) -> Option<u64> {
 pub fn set_character_owner(character: &mut Character, owner: u64) {
     character.insert(
         KEY_STD_OWNER_ACCOUNT.to_string(),
-        Tin::new(
+        TinContent::new(
             LABEL_ALHALTE_MAITRE_D_ACCOUNT_ID,
             owner.to_le_bytes().to_vec(),
         ),

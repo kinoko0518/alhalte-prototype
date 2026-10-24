@@ -33,7 +33,7 @@ fn take_output(packed: u64) -> String {
 /// Renders `ast` through the v2 ABI with the given JSON names object.
 fn render_v2(ast: &Generast, names_json: &str) -> String {
     let tin = ast.to_tin().unwrap();
-    let plaintext = tin.to_plaintext();
+    let plaintext = tin.to_bytes();
     let in_ptr = alloc_bytes(&plaintext);
     let names_ptr = alloc_bytes(names_json.as_bytes());
 
@@ -64,7 +64,7 @@ fn test_abi_version_and_alloc() {
 fn test_render_generast_abi() {
     let ast = Generast::bold(vec![Generast::string("Critical Hit!")]);
     let tin = ast.to_tin().unwrap();
-    let plaintext = tin.to_plaintext();
+    let plaintext = tin.to_bytes();
 
     let in_ptr = alloc_bytes(&plaintext);
     let packed = unsafe { render_generast_abi(in_ptr, plaintext.len()) };
@@ -89,7 +89,7 @@ fn test_get_full_css_abi() {
 fn test_render_generast_ext_io_tin() {
     let ast = Generast::bold(vec![Generast::string("ほげほげ")]);
     let tin = generast::encode_ext_io(&ast, 42).unwrap();
-    let plaintext = tin.to_plaintext();
+    let plaintext = tin.to_bytes();
 
     let in_ptr = alloc_bytes(&plaintext);
     let packed = unsafe { render_generast_abi(in_ptr, plaintext.len()) };
@@ -169,7 +169,7 @@ fn test_render_generast_abi_v2_resolves_fluct_and_assign() {
 fn test_render_generast_abi_v1_keeps_anonymous_fallback() {
     let ast = Generast::character_id(12);
     let tin = ast.to_tin().unwrap();
-    let plaintext = tin.to_plaintext();
+    let plaintext = tin.to_bytes();
     let in_ptr = alloc_bytes(&plaintext);
 
     let packed = unsafe { render_generast_abi(in_ptr, plaintext.len()) };
@@ -227,7 +227,7 @@ fn test_render_generast_abi_v2_escapes_names() {
 fn test_render_generast_abi_v2_null_names_buffer() {
     let ast = Generast::character_id(12);
     let tin = ast.to_tin().unwrap();
-    let plaintext = tin.to_plaintext();
+    let plaintext = tin.to_bytes();
     let in_ptr = alloc_bytes(&plaintext);
 
     let packed = unsafe { render_generast_abi_v2(in_ptr, plaintext.len(), std::ptr::null(), 0) };

@@ -1,6 +1,12 @@
-//! Wire format encoding and decoding for raw bytes and `Tin` containers.
+//! Wire format encoding and decoding for raw bytes and `Tin` / `TinContent` containers.
 
+use crate::TinId;
 use crate::error::TinError;
+use crate::tin::TinContent;
+use crate::tin::opener::{
+    Compression, ConvergentKey, Encryption, Opener, ZERO_NONCE, compress, decompress,
+    decrypt_aes_256_gcm_siv, derive_convergent_id_and_key, encrypt_aes_256_gcm_siv,
+};
 
 /// Parameter specifying encryption configuration for encoding.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -10,7 +16,12 @@ pub enum EncryptionParam<'a> {
     /// Convergent encryption (key and TinId derived from plaintext BLAKE3 XOF 512, zero nonce).
     Convergent,
     /// Room key encryption with external 256-bit key and 96-bit nonce.
-    RoomKey {},
+    RoomKey {
+        /// 256-bit room key.
+        room_key: &'a [u8; 32],
+        /// 96-bit nonce.
+        nonce: &'a [u8; 12],
+    },
 }
 
 /// Result of encoding raw plaintext bytes into the wire format.
@@ -21,7 +32,7 @@ pub struct EncodedRaw {
     /// 256-bit Tin ID.
     pub tin_id: TinId,
     /// Convergent encryption key if convergent encryption was selected.
-    pub convergent_key: Option<[u8; 32]>,
+    pub convergent_key: Option<ConvergentKey>,
 }
 
 /// Encodes raw plaintext bytes using the specified compression and encryption mode.
@@ -70,11 +81,11 @@ pub fn encode_raw_plaintext(
 ) -> Result<(Vec<u8>, TinId), TinError> {
     let opener = Opener::new(Encryption::Plaintext, compression);
     let compressed = compress(plaintext, compression)?;
-    let mut wire_bytes = Vec::with_capacity(1 + compressed.len());
+    let mut wire_bytes = Vec::with_capacity(1 + compressed.bin.len());
     wire_bytes.push(opener.to_byte());
-    wire_bytes.extend_from_slice(&compressed);
+    wire_bytes.extend_from_slice(&compressed.bin);
 
-    let tin_id = *blake3::hash(&wire_bytes).as_bytes();
+    let tin_id = TinId(*blake3::hash(&wire_bytes).as_bytes());
     Ok((wire_bytes, tin_id))
 }
 
@@ -84,11 +95,11 @@ pub fn encode_raw_plaintext(
 pub fn encode_raw_convergent(
     plaintext: &[u8],
     compression: Compression,
-) -> Result<(Vec<u8>, TinId, [u8; 32]), TinError> {
+) -> Result<(Vec<u8>, TinId, ConvergentKey), TinError> {
     let opener = Opener::new(Encryption::Convergent, compression);
     let (tin_id, convergent_key) = derive_convergent_id_and_key(plaintext);
     let compressed = compress(plaintext, compression)?;
-    let encrypted = encrypt_aes_256_gcm_siv(&convergent_key, &ZERO_NONCE, &compressed)?;
+    let encrypted = encrypt_aes_256_gcm_siv(&convergent_key, &ZERO_NONCE, &compressed.bin)?;
 
     let mut wire_bytes = Vec::with_capacity(1 + encrypted.len());
     wire_bytes.push(opener.to_byte());
@@ -104,22 +115,22 @@ pub fn encode_raw_room_key(
     room_key: &[u8; 32],
     nonce: &[u8; 12],
 ) -> Result<(Vec<u8>, TinId), TinError> {
-    let opener = Opener::new(Encryption::RoomKey, compression);
+    let opener = Opener::new(Encryption::RoomKey(*nonce), compression);
     let compressed = compress(plaintext, compression)?;
-    let encrypted = encrypt_aes_256_gcm_siv(room_key, nonce, &compressed)?;
+    let encrypted = encrypt_aes_256_gcm_siv(room_key, nonce, &compressed.bin)?;
 
     let mut wire_bytes = Vec::with_capacity(1 + 12 + encrypted.len());
     wire_bytes.push(opener.to_byte());
     wire_bytes.extend_from_slice(nonce);
     wire_bytes.extend_from_slice(&encrypted);
 
-    let tin_id = *blake3::hash(&wire_bytes).as_bytes();
+    let tin_id = TinId(*blake3::hash(&wire_bytes).as_bytes());
     Ok((wire_bytes, tin_id))
 }
 
 /// Decodes raw plaintext bytes from wire format.
 ///
-/// Returns the decrypted and decompressed plaintext bytes, the `Opener`, and the verified `TinId`.
+/// Returns the decrypted and decompressed plaintext bytes, the `Opener`, and the verified `TinId``.
 pub fn decode_raw_plaintext_bytes(
     wire_bytes: &[u8],
     key: Option<&[u8; 32]>,
@@ -131,13 +142,13 @@ pub fn decode_raw_plaintext_bytes(
         });
     }
 
-    let opener = Opener::from_byte(wire_bytes[0])?;
+    let mut opener = Opener::from_byte(wire_bytes[0])?;
 
     match opener.encryption {
         Encryption::Plaintext => {
             let body = &wire_bytes[1..];
             let decompressed = decompress(body, opener.compression)?;
-            let tin_id = *blake3::hash(wire_bytes).as_bytes();
+            let tin_id = TinId(*blake3::hash(wire_bytes).as_bytes());
             Ok((decompressed, opener, tin_id))
         }
         Encryption::Convergent => {
@@ -147,12 +158,12 @@ pub fn decode_raw_plaintext_bytes(
             let decompressed = decompress(&decrypted, opener.compression)?;
 
             let (expected_tin_id, expected_key) = derive_convergent_id_and_key(&decompressed);
-            if &expected_key != key {
+            if expected_key.as_bytes() != key {
                 return Err(TinError::KeyMismatch);
             }
             Ok((decompressed, opener, expected_tin_id))
         }
-        Encryption::RoomKey => {
+        Encryption::RoomKey(_) => {
             let key = key.ok_or(TinError::MissingKey)?;
             if wire_bytes.len() < 13 {
                 return Err(TinError::WireTooShort {
@@ -162,12 +173,21 @@ pub fn decode_raw_plaintext_bytes(
             }
             let mut nonce = [0u8; 12];
             nonce.copy_from_slice(&wire_bytes[1..13]);
+            opener.encryption = Encryption::RoomKey(nonce);
             let body = &wire_bytes[13..];
 
             let decrypted = decrypt_aes_256_gcm_siv(key, &nonce, body)?;
             let decompressed = decompress(&decrypted, opener.compression)?;
-            let tin_id = *blake3::hash(wire_bytes).as_bytes();
+            let tin_id = TinId(*blake3::hash(wire_bytes).as_bytes());
             Ok((decompressed, opener, tin_id))
         }
     }
+}
+
+/// Decodes a `TinContent` container from wire format.
+pub fn decode(
+    wire_bytes: &[u8],
+    key: Option<&[u8; 32]>,
+) -> Result<(TinContent, Opener, TinId), TinError> {
+    TinContent::decode(wire_bytes, key)
 }

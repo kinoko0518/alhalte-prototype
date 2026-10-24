@@ -1,3 +1,5 @@
+//! Primitive conversion traits (`From` / `TryFrom`) for `bool`, `String`, `&str`, and `TinId`.
+
 use crate::{
     LABEL_ALHALTE_TIN_ID, LABEL_PRIMITIVE_BOOL, TinError, TinId,
     tin::{TinContent, label::LABEL_PRIMITIVE_STRING},
@@ -9,29 +11,86 @@ impl From<String> for TinContent {
     }
 }
 
+impl From<&str> for TinContent {
+    fn from(value: &str) -> Self {
+        Self::new(LABEL_PRIMITIVE_STRING, value.as_bytes().to_vec())
+    }
+}
+
+impl TryFrom<TinContent> for String {
+    type Error = TinError;
+
+    fn try_from(value: TinContent) -> Result<Self, Self::Error> {
+        if value.label != LABEL_PRIMITIVE_STRING {
+            return Err(TinError::LabelMismatch {
+                expected: LABEL_PRIMITIVE_STRING,
+                actual: value.label,
+            });
+        }
+        String::from_utf8(value.payload).map_err(TinError::InvalidUtf8)
+    }
+}
+
+impl TryFrom<&TinContent> for String {
+    type Error = TinError;
+
+    fn try_from(value: &TinContent) -> Result<Self, Self::Error> {
+        if value.label != LABEL_PRIMITIVE_STRING {
+            return Err(TinError::LabelMismatch {
+                expected: LABEL_PRIMITIVE_STRING,
+                actual: value.label,
+            });
+        }
+        String::from_utf8(value.payload.clone()).map_err(TinError::InvalidUtf8)
+    }
+}
+
+impl<'a> TryFrom<&'a TinContent> for &'a str {
+    type Error = TinError;
+
+    fn try_from(value: &'a TinContent) -> Result<Self, Self::Error> {
+        if value.label != LABEL_PRIMITIVE_STRING {
+            return Err(TinError::LabelMismatch {
+                expected: LABEL_PRIMITIVE_STRING,
+                actual: value.label,
+            });
+        }
+        std::str::from_utf8(&value.payload)
+            .map_err(|_| TinError::from(String::from_utf8(value.payload.clone()).unwrap_err()))
+    }
+}
+
 impl From<bool> for TinContent {
     fn from(value: bool) -> Self {
         Self::new(LABEL_PRIMITIVE_BOOL, vec![if value { 1 } else { 0 }])
     }
 }
 
-impl TryInto<bool> for TinContent {
+impl TryFrom<TinContent> for bool {
     type Error = TinError;
 
-    fn try_into(self) -> Result<bool, Self::Error> {
-        if self.label != LABEL_PRIMITIVE_BOOL {
+    fn try_from(value: TinContent) -> Result<Self, Self::Error> {
+        Self::try_from(&value)
+    }
+}
+
+impl TryFrom<&TinContent> for bool {
+    type Error = TinError;
+
+    fn try_from(value: &TinContent) -> Result<Self, Self::Error> {
+        if value.label != LABEL_PRIMITIVE_BOOL {
             return Err(TinError::LabelMismatch {
                 expected: LABEL_PRIMITIVE_BOOL,
-                actual: self.label,
+                actual: value.label,
             });
         }
-        if self.payload.len() != 1 {
+        if value.payload.len() != 1 {
             return Err(TinError::InvalidPayloadLength {
                 expected: 1,
-                actual: self.payload.len(),
+                actual: value.payload.len(),
             });
         }
-        match self.payload[0] {
+        match value.payload[0] {
             0 => Ok(false),
             1 => Ok(true),
             b => Err(TinError::InvalidBool(b)),
@@ -39,23 +98,15 @@ impl TryInto<bool> for TinContent {
     }
 }
 
-impl TryInto<String> for TinContent {
-    type Error = TinError;
-
-    fn try_into(self) -> Result<String, Self::Error> {
-        if self.label != LABEL_PRIMITIVE_STRING {
-            return Err(TinError::LabelMismatch {
-                expected: LABEL_PRIMITIVE_STRING,
-                actual: self.label,
-            });
-        }
-        String::from_utf8(self.payload).map_err(|err| TinError::InvalidUtf8(err))
+impl From<TinId> for TinContent {
+    fn from(value: TinId) -> Self {
+        Self::new(LABEL_ALHALTE_TIN_ID, value.0.to_vec())
     }
 }
 
-impl Into<TinContent> for TinId {
-    fn into(self) -> TinContent {
-        TinContent::new(LABEL_ALHALTE_TIN_ID, self.to_vec())
+impl From<[u8; 32]> for TinContent {
+    fn from(value: [u8; 32]) -> Self {
+        Self::from(TinId(value))
     }
 }
 
@@ -63,6 +114,14 @@ impl TryFrom<TinContent> for TinId {
     type Error = TinError;
 
     fn try_from(value: TinContent) -> Result<Self, Self::Error> {
+        Self::try_from(&value)
+    }
+}
+
+impl TryFrom<&TinContent> for TinId {
+    type Error = TinError;
+
+    fn try_from(value: &TinContent) -> Result<Self, Self::Error> {
         if value.label != LABEL_ALHALTE_TIN_ID {
             return Err(TinError::LabelMismatch {
                 expected: LABEL_ALHALTE_TIN_ID,
@@ -77,6 +136,22 @@ impl TryFrom<TinContent> for TinId {
         }
         let mut buf = [0u8; 32];
         buf.copy_from_slice(&value.payload);
-        Ok(buf)
+        Ok(TinId(buf))
+    }
+}
+
+impl TryFrom<TinContent> for [u8; 32] {
+    type Error = TinError;
+
+    fn try_from(value: TinContent) -> Result<Self, Self::Error> {
+        TinId::try_from(&value).map(TinId::into_bytes)
+    }
+}
+
+impl TryFrom<&TinContent> for [u8; 32] {
+    type Error = TinError;
+
+    fn try_from(value: &TinContent) -> Result<Self, Self::Error> {
+        TinId::try_from(value).map(TinId::into_bytes)
     }
 }

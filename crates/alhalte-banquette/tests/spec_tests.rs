@@ -38,7 +38,7 @@ use alhalte_banquette::room::{HeartbeatOutcome, Room, RoomPermissionLevel, room_
 use alhalte_banquette::server::{BanquetteServer, ServerConfig};
 use alhalte_banquette::state::SceneState;
 use alhalte_cellar::SYSTEM_OWNER;
-use tin::{Tin, label_hash};
+use tin::{TinContent, label_hash};
 
 #[test]
 // spec: alhalte-banquette label definitions and hash identities
@@ -105,7 +105,7 @@ fn test_admin_only_modifies_root_state() {
         42,
         "/",
         "custom::setting".to_string(),
-        Tin::from_string("admin_val"),
+        TinContent::from("admin_val"),
     );
     assert!(res.is_ok());
 
@@ -114,7 +114,7 @@ fn test_admin_only_modifies_root_state() {
         99,
         "/",
         "custom::setting".to_string(),
-        Tin::from_string("hack"),
+        TinContent::from("hack"),
     );
     assert!(matches!(res, Err(BanquetteError::PermissionDenied)));
 
@@ -198,7 +198,7 @@ async fn test_access_control_silence_for_denied_accounts() {
         42,
         "tavern",
         "custom::info".to_string(),
-        Tin::from_string("Secret room info"),
+        TinContent::from("Secret room info"),
     )
     .unwrap();
 
@@ -285,7 +285,7 @@ async fn test_access_control_viewer_reads_everything() {
             99,
             "secret_vault",
             "custom::info".to_string(),
-            Tin::from_string("hack"),
+            TinContent::from("hack"),
         ),
         Err(BanquetteError::PermissionDenied)
     ));
@@ -299,13 +299,13 @@ async fn test_log_operations() {
     assert_eq!(log.head(), (0, 0));
 
     // Append 3 entries
-    log.append(Some(Tin::from_string("entry 0")), &cellar, 1, 1)
+    log.append(Some(TinContent::from("entry 0")), &cellar, 1, 1)
         .await
         .unwrap();
-    log.append(Some(Tin::from_string("entry 1")), &cellar, 1, 1)
+    log.append(Some(TinContent::from("entry 1")), &cellar, 1, 1)
         .await
         .unwrap();
-    log.append(Some(Tin::from_string("entry 2")), &cellar, 1, 1)
+    log.append(Some(TinContent::from("entry 2")), &cellar, 1, 1)
         .await
         .unwrap();
     assert_eq!(log.head(), (0, 3));
@@ -313,21 +313,24 @@ async fn test_log_operations() {
     // Read entries
     let entries = log.read_chunk(0, &cellar, Some(1)).await.unwrap();
     assert_eq!(entries.len(), 3);
-    assert_eq!(entries[1].as_ref().unwrap().as_string().unwrap(), "entry 1");
+    assert_eq!(
+        <&str>::try_from(entries[1].as_ref().unwrap()).unwrap(),
+        "entry 1"
+    );
 
     // Edit entry at position 1
-    log.edit(0, 1, Tin::from_string("edited 1"), &cellar, 1, 1)
+    log.edit(0, 1, TinContent::from("edited 1"), &cellar, 1, 1)
         .await
         .unwrap();
     let entries = log.read_chunk(0, &cellar, Some(1)).await.unwrap();
     assert_eq!(
-        entries[1].as_ref().unwrap().as_string().unwrap(),
+        <&str>::try_from(entries[1].as_ref().unwrap()).unwrap(),
         "edited 1"
     );
 
     // Cannot edit at or after head
     let res = log
-        .edit(0, 3, Tin::from_string("invalid"), &cellar, 1, 1)
+        .edit(0, 3, TinContent::from("invalid"), &cellar, 1, 1)
         .await;
     assert!(matches!(
         res,
@@ -344,7 +347,10 @@ async fn test_log_operations() {
     assert_eq!(log.head(), (0, 1));
     let entries = log.read_chunk(0, &cellar, Some(1)).await.unwrap();
     assert_eq!(entries.len(), 1);
-    assert_eq!(entries[0].as_ref().unwrap().as_string().unwrap(), "entry 0");
+    assert_eq!(
+        <&str>::try_from(entries[0].as_ref().unwrap()).unwrap(),
+        "entry 0"
+    );
 }
 
 #[tokio::test]
@@ -357,7 +363,7 @@ async fn test_log_chunk_sealing_to_cellar() {
     // Append 3 entries: head becomes (0, 3), still active chunk
     for i in 0..3 {
         log.append(
-            Some(Tin::from_string(&format!("entry {i}"))),
+            Some(TinContent::from(format!("entry {i}"))),
             &cellar,
             10,
             20,
@@ -369,7 +375,7 @@ async fn test_log_chunk_sealing_to_cellar() {
     assert_eq!(log.biblio.chunks.len(), 0);
 
     // 4th entry fills the chunk -> seals and uploads to cellar!
-    log.append(Some(Tin::from_string("entry 3")), &cellar, 10, 20)
+    log.append(Some(TinContent::from("entry 3")), &cellar, 10, 20)
         .await
         .unwrap();
     assert_eq!(log.head(), (1, 0));
@@ -382,15 +388,18 @@ async fn test_log_chunk_sealing_to_cellar() {
     // Verify reading chunk 0 downloads from cellar and restores all 4 items
     let entries = log.read_chunk(0, &cellar, Some(10)).await.unwrap();
     assert_eq!(entries.len(), 4);
-    assert_eq!(entries[3].as_ref().unwrap().as_string().unwrap(), "entry 3");
+    assert_eq!(
+        <&str>::try_from(entries[3].as_ref().unwrap()).unwrap(),
+        "entry 3"
+    );
 
     // Edit an entry in historical sealed chunk in cellar
-    log.edit(0, 2, Tin::from_string("modified sealed"), &cellar, 10, 20)
+    log.edit(0, 2, TinContent::from("modified sealed"), &cellar, 10, 20)
         .await
         .unwrap();
     let entries = log.read_chunk(0, &cellar, Some(10)).await.unwrap();
     assert_eq!(
-        entries[2].as_ref().unwrap().as_string().unwrap(),
+        <&str>::try_from(entries[2].as_ref().unwrap()).unwrap(),
         "modified sealed"
     );
 }
@@ -446,7 +455,7 @@ fn test_log_event_serialization_and_duck_typing() {
     assert_eq!(decoded.timestamp, 1_700_000_001);
 
     let duck = gone.to_duck_typed_map();
-    assert_eq!(duck["timestamp"].as_u64().unwrap(), 1_700_000_001);
+    assert_eq!(u64::try_from(&duck["timestamp"]).unwrap(), 1_700_000_001);
     let from_duck = CharacterGoneEvent::from_duck_typed_map(&duck).unwrap();
     assert_eq!(from_duck, gone);
 }
@@ -455,7 +464,7 @@ fn test_log_event_serialization_and_duck_typing() {
 // spec: alhalte-banquette/log 0003 legacy came/gone payload compatibility (#227)
 fn test_log_event_legacy_payload_decodes_with_zero_timestamp() {
     // The old payload is a single postcard `u64` (the character id).
-    let legacy_came = Tin::new(
+    let legacy_came = TinContent::new(
         LABEL_ALHALTE_BANQUETTE_LOG_CHARACTER_CAME,
         postcard_varint(12345),
     );
@@ -463,7 +472,7 @@ fn test_log_event_legacy_payload_decodes_with_zero_timestamp() {
     assert_eq!(decoded.character_id, 12345);
     assert_eq!(decoded.timestamp, 0);
 
-    let legacy_gone = Tin::new(
+    let legacy_gone = TinContent::new(
         LABEL_ALHALTE_BANQUETTE_LOG_CHARACTER_GONE,
         postcard_varint(6789),
     );
@@ -473,7 +482,7 @@ fn test_log_event_legacy_payload_decodes_with_zero_timestamp() {
 
     // A duck-typed map written before #227 has no `timestamp` key.
     let mut legacy_duck = HashMap::new();
-    legacy_duck.insert("character_id".to_string(), Tin::from_u64(12345));
+    legacy_duck.insert("character_id".to_string(), TinContent::from(12345u64));
     let decoded = CharacterCameEvent::from_duck_typed_map(&legacy_duck).unwrap();
     assert_eq!(decoded.character_id, 12345);
     assert_eq!(decoded.timestamp, 0);
@@ -510,19 +519,19 @@ fn test_state_size_limit_and_namespaces() {
     let mut state = SceneState::new();
 
     // Valid key and valid size (< 4KiB)
-    let ok_val = Tin::from_string("hello world");
+    let ok_val = TinContent::from("hello world");
     assert!(state.update("std::custom".to_string(), ok_val).is_ok());
 
     // Key without :: separator -> InvalidStateKey error
-    let bad_key_val = Tin::from_string("bad key");
+    let bad_key_val = TinContent::from("bad key");
     let res = state.update("nokey".to_string(), bad_key_val);
     assert!(matches!(res, Err(BanquetteError::InvalidStateKey(_))));
 
     // Value exceeding 4096 bytes -> StateValueTooLarge error
     // Plaintext = label(8B) + payload, so payload = 4089 gives 4097 bytes > 4096
     let big_payload = vec![0x42; 4089];
-    let big_tin = Tin::new(12345, big_payload);
-    assert_eq!(big_tin.to_plaintext().len(), 4097);
+    let big_tin = TinContent::new(12345, big_payload);
+    assert_eq!(big_tin.to_bytes().len(), 4097);
     let res = state.update("custom::big".to_string(), big_tin);
     assert!(matches!(
         res,
@@ -534,14 +543,14 @@ fn test_state_size_limit_and_namespaces() {
 
     // Exactly 4096 bytes is allowed
     let exact_payload = vec![0x42; 4088];
-    let exact_tin = Tin::new(12345, exact_payload);
-    assert_eq!(exact_tin.to_plaintext().len(), 4096);
+    let exact_tin = TinContent::new(12345, exact_payload);
+    assert_eq!(exact_tin.to_bytes().len(), 4096);
     assert!(state.update("custom::exact".to_string(), exact_tin).is_ok());
 
     // No state key is reserved for administrators any more: room permissions
     // live in `RoomData.permissions`, so a `std::` key is writable like any
     // other once the caller passed the scene write check (Issue #199).
-    let std_val = Tin::from_string("value");
+    let std_val = TinContent::from("value");
     assert!(state.update("std::custom".to_string(), std_val).is_ok());
 }
 
@@ -556,7 +565,7 @@ async fn test_scene_unload_and_restore() {
         42,
         "dungeon",
         "custom::lighting".to_string(),
-        Tin::from_string("torchlight"),
+        TinContent::from("torchlight"),
     )
     .unwrap();
 
@@ -584,12 +593,7 @@ async fn test_scene_unload_and_restore() {
     let scene = room.scene_biblio.get("dungeon").unwrap();
     assert!(scene.is_loaded);
     assert_eq!(
-        scene
-            .state
-            .get("custom::lighting")
-            .unwrap()
-            .as_string()
-            .unwrap(),
+        <&str>::try_from(scene.state.get("custom::lighting").unwrap()).unwrap(),
         "torchlight"
     );
 }
@@ -928,7 +932,7 @@ fn test_whole_room_tin_serialization() {
         42,
         "forest",
         "custom::weather".to_string(),
-        Tin::from_string("rain"),
+        TinContent::from("rain"),
     )
     .unwrap();
 
@@ -941,12 +945,7 @@ fn test_whole_room_tin_serialization() {
     assert!(restored.scene_biblio.contains_key("forest"));
     let forest = restored.scene_biblio.get("forest").unwrap();
     assert_eq!(
-        forest
-            .state
-            .get("custom::weather")
-            .unwrap()
-            .as_string()
-            .unwrap(),
+        <&str>::try_from(forest.state.get("custom::weather").unwrap()).unwrap(),
         "rain"
     );
 }
@@ -1163,19 +1162,19 @@ async fn populated_room(cellar: &dyn CellarSink) -> Room {
         42,
         "tavern",
         "custom::weather".to_string(),
-        Tin::from_string("rain"),
+        TinContent::from("rain"),
     )
     .unwrap();
-    room.update_scene_state(42, "/", "std::asset".to_string(), Tin::from_string("bg"))
+    room.update_scene_state(42, "/", "std::asset".to_string(), TinContent::from("bg"))
         .unwrap();
     let character: alhalte_banquette::Character =
-        HashMap::from([("std::name".to_string(), Tin::from_string("Alice"))]);
+        HashMap::from([("std::name".to_string(), TinContent::from("Alice"))]);
     let character_id = room.create_character(42, character).unwrap();
     room.move_character(42, character_id, "tavern").unwrap();
-    room.append_log(42, 100, "tavern", Some(Tin::from_string("hello")), cellar)
+    room.append_log(42, 100, "tavern", Some(TinContent::from("hello")), cellar)
         .await
         .unwrap();
-    room.append_log(42, 100, "tavern", Some(Tin::from_string("world")), cellar)
+    room.append_log(42, 100, "tavern", Some(TinContent::from("world")), cellar)
         .await
         .unwrap();
     room.set_default_permission(42, RoomPermissionLevel::Viewer)
@@ -1208,7 +1207,7 @@ async fn test_persist_uses_the_system_owner_label() {
         42,
         "tavern",
         "custom::weather".to_string(),
-        Tin::from_string("snow"),
+        TinContent::from("snow"),
     )
     .unwrap();
     let second = room.persist(&cellar).await.unwrap();
@@ -1253,24 +1252,20 @@ async fn test_persist_and_restore_whole_room() {
         .get("tavern")
         .expect("tavern restored");
     assert_eq!(
-        tavern
-            .state
-            .get("custom::weather")
-            .unwrap()
-            .as_string()
-            .unwrap(),
+        <&str>::try_from(tavern.state.get("custom::weather").unwrap()).unwrap(),
         "rain"
     );
     assert_eq!(
-        restored
-            .scene_biblio
-            .get("/")
-            .unwrap()
-            .state
-            .get("std::asset")
-            .unwrap()
-            .as_string()
-            .unwrap(),
+        <&str>::try_from(
+            restored
+                .scene_biblio
+                .get("/")
+                .unwrap()
+                .state
+                .get("std::asset")
+                .unwrap()
+        )
+        .unwrap(),
         "bg"
     );
     // log biblio survives
@@ -1300,7 +1295,7 @@ async fn test_character_scene_membership_survives_persist_and_restore() {
     let cellar = InMemoryCellarSink::new();
     let mut room = Room::new(4242, 42, 8).unwrap();
 
-    let mut data: HashMap<String, Tin> = HashMap::new();
+    let mut data: HashMap<String, TinContent> = HashMap::new();
     set_character_name(&mut data, "Alice");
     let character_id = room.character_biblio.create_character(42, data);
     let affected = room
@@ -1329,7 +1324,7 @@ async fn test_character_scene_membership_survives_persist_and_restore() {
         42,
         "/",
         format!("piece::{character_id}::placed"),
-        Tin::from_bool(true),
+        TinContent::from(true),
     )
     .unwrap();
     room.character_biblio
@@ -1370,7 +1365,7 @@ async fn test_superseded_head_is_unregistered() {
         42,
         "tavern",
         "custom::weather".to_string(),
-        Tin::from_string("snow"),
+        TinContent::from("snow"),
     )
     .unwrap();
     let second_head = room.persist(&cellar).await.unwrap();
@@ -1405,12 +1400,12 @@ async fn test_load_from_cellar_rejects_missing_or_corrupt_head() {
     let room_id = 1001u64;
 
     // Missing tin.
-    let missing = [7u8; 32];
+    let missing = TinId([7u8; 32]);
     let err = Room::load_from_cellar(&cellar, &missing, room_id).await;
     assert!(err.is_err(), "missing head must not produce an empty room");
 
     // Garbled payload stored under the head tin id.
-    let garbage = [9u8; 32];
+    let garbage = TinId([9u8; 32]);
     cellar
         .store_tin(42, 0, b"not a tin at all", &garbage, None)
         .await
@@ -1428,7 +1423,7 @@ async fn test_load_from_cellar_rejects_missing_or_corrupt_head() {
     );
 
     // Valid room id but the label is not a RoomData tin.
-    let wrong_label = Tin::from_string("not room data");
+    let wrong_label = TinContent::from("not room data");
     let (bytes, wrong_label_id) = wrong_label
         .encode_plaintext(tin::Compression::Zstd)
         .unwrap();
@@ -1631,14 +1626,17 @@ async fn test_load_or_create_fails_on_a_broken_head_alias() {
     };
 
     // 1. The alias points at a tin that is not stored.
-    cellar.set_alias(&alias, &[0xABu8; 32]).await.unwrap();
+    cellar
+        .set_alias(&alias, &TinId([0xABu8; 32]))
+        .await
+        .unwrap();
     let err = Room::load_or_create(&cellar, room_id, 42, 8)
         .await
         .expect_err("a missing tin must fail startup");
     assert_restore_error(err);
 
     // 2. The alias points at a stored payload that is not a RoomData tin.
-    let (wrong_label_bytes, wrong_label_id) = Tin::from_string("not room data")
+    let (wrong_label_bytes, wrong_label_id) = TinContent::from("not room data")
         .encode_plaintext(tin::Compression::Zstd)
         .unwrap();
     cellar
@@ -1652,10 +1650,10 @@ async fn test_load_or_create_fails_on_a_broken_head_alias() {
     assert_restore_error(err);
 
     // 3. The stored bytes do not hash to the aliased tin id.
-    let (_, expected_id) = Tin::from_string("hash mismatch expected")
+    let (_, expected_id) = TinContent::from("hash mismatch expected")
         .encode_plaintext(tin::Compression::Zstd)
         .unwrap();
-    let (other_bytes, _) = Tin::from_string("hash mismatch actual")
+    let (other_bytes, _) = TinContent::from("hash mismatch actual")
         .encode_plaintext(tin::Compression::Zstd)
         .unwrap();
     cellar
@@ -1863,9 +1861,7 @@ async fn test_export_zip_logs_export_empties_scene_state() {
     let logs = RoomArchive::load_from_slice(&logs_bytes).unwrap();
 
     assert_eq!(
-        full.room.scenes["tavern"].states["custom::weather"]
-            .as_string()
-            .unwrap(),
+        <&str>::try_from(&full.room.scenes["tavern"].states["custom::weather"]).unwrap(),
         "rain"
     );
     assert!(
@@ -1980,11 +1976,11 @@ async fn test_export_zip_after_restore() {
         42,
         "tavern",
         "custom::weather".to_string(),
-        Tin::from_string("rain"),
+        TinContent::from("rain"),
     )
     .unwrap();
     for entry in ["a", "b"] {
-        room.append_log(42, 100, "tavern", Some(Tin::from_string(entry)), &cellar)
+        room.append_log(42, 100, "tavern", Some(TinContent::from(entry)), &cellar)
             .await
             .unwrap();
     }
@@ -2005,9 +2001,7 @@ async fn test_export_zip_after_restore() {
 
     assert_eq!(archive.room.room_id, room_id);
     assert_eq!(
-        archive.room.scenes["tavern"].states["custom::weather"]
-            .as_string()
-            .unwrap(),
+        <&str>::try_from(&archive.room.scenes["tavern"].states["custom::weather"]).unwrap(),
         "rain"
     );
     assert_eq!(archive.room.scenes["tavern"].biblio.head, (1, 0));

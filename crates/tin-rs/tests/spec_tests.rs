@@ -3,17 +3,17 @@
 //! Each test references the corresponding section of `ARCHITECTURE.md`.
 
 use tin::{
-    Compression, Encryption, EncryptionParam, IDENT_ALHALTE_TIN_ID, IDENT_ALHALTE_UNIX_TIME,
-    IDENT_PRIMITIVE_BOOL, IDENT_PRIMITIVE_F16, IDENT_PRIMITIVE_F32, IDENT_PRIMITIVE_F64,
-    IDENT_PRIMITIVE_I8, IDENT_PRIMITIVE_I16, IDENT_PRIMITIVE_I32, IDENT_PRIMITIVE_I64,
-    IDENT_PRIMITIVE_I128, IDENT_PRIMITIVE_STRING, IDENT_PRIMITIVE_U8, IDENT_PRIMITIVE_U16,
-    IDENT_PRIMITIVE_U32, IDENT_PRIMITIVE_U64, IDENT_PRIMITIVE_U128, LABEL_ALHALTE_TIN_ID,
-    LABEL_ALHALTE_UNIX_TIME, LABEL_NEED_NOT_KNOW, LABEL_PRIMITIVE_BOOL, LABEL_PRIMITIVE_F16,
-    LABEL_PRIMITIVE_F32, LABEL_PRIMITIVE_F64, LABEL_PRIMITIVE_I8, LABEL_PRIMITIVE_I16,
-    LABEL_PRIMITIVE_I32, LABEL_PRIMITIVE_I64, LABEL_PRIMITIVE_I128, LABEL_PRIMITIVE_STRING,
-    LABEL_PRIMITIVE_U8, LABEL_PRIMITIVE_U16, LABEL_PRIMITIVE_U32, LABEL_PRIMITIVE_U64,
-    LABEL_PRIMITIVE_U128, Opener, Tin, TinError, TinId, decode, decode_raw_plaintext_bytes,
-    encode_raw_plaintext_bytes, label_hash, verify_convergent,
+    Compression, ConvergentKey, Encryption, EncryptionParam, IDENT_ALHALTE_TIN_ID,
+    IDENT_ALHALTE_UNIX_TIME, IDENT_PRIMITIVE_BOOL, IDENT_PRIMITIVE_F16, IDENT_PRIMITIVE_F32,
+    IDENT_PRIMITIVE_F64, IDENT_PRIMITIVE_I8, IDENT_PRIMITIVE_I16, IDENT_PRIMITIVE_I32,
+    IDENT_PRIMITIVE_I64, IDENT_PRIMITIVE_I128, IDENT_PRIMITIVE_STRING, IDENT_PRIMITIVE_U8,
+    IDENT_PRIMITIVE_U16, IDENT_PRIMITIVE_U32, IDENT_PRIMITIVE_U64, IDENT_PRIMITIVE_U128,
+    LABEL_ALHALTE_TIN_ID, LABEL_ALHALTE_UNIX_TIME, LABEL_NEED_NOT_KNOW, LABEL_PRIMITIVE_BOOL,
+    LABEL_PRIMITIVE_F16, LABEL_PRIMITIVE_F32, LABEL_PRIMITIVE_F64, LABEL_PRIMITIVE_I8,
+    LABEL_PRIMITIVE_I16, LABEL_PRIMITIVE_I32, LABEL_PRIMITIVE_I64, LABEL_PRIMITIVE_I128,
+    LABEL_PRIMITIVE_STRING, LABEL_PRIMITIVE_U8, LABEL_PRIMITIVE_U16, LABEL_PRIMITIVE_U32,
+    LABEL_PRIMITIVE_U64, LABEL_PRIMITIVE_U128, Opener, RoomKey, Tin, TinContent, TinError, TinId,
+    decode, decode_raw_plaintext_bytes, encode_raw_plaintext_bytes, label_hash, verify_convergent,
 };
 
 #[test]
@@ -65,7 +65,7 @@ fn test_opener_room_key_nonce() {
     ];
 
     for (comp, byte_val) in compressions {
-        let opener = Opener::new(Encryption::RoomKey, comp);
+        let opener = Opener::new(Encryption::RoomKey([0u8; 12]), comp);
         assert_eq!(opener.to_byte(), byte_val);
         assert_eq!(Opener::from_byte(byte_val).unwrap(), opener);
         assert!(opener.encryption.has_wire_nonce());
@@ -107,7 +107,7 @@ fn test_compressions_round_trip() {
         Compression::Brotli,
     ] {
         let compressed = tin::compress(sample, comp).unwrap();
-        let decompressed = tin::decompress(&compressed, comp).unwrap();
+        let decompressed = compressed.decompress().unwrap();
         assert_eq!(
             decompressed, sample,
             "Compression {:?} failed round-trip",
@@ -119,16 +119,20 @@ fn test_compressions_round_trip() {
 #[test]
 // spec: tin-rs/tin-id convergent xof 512
 fn test_convergent_tin_id_and_key() {
-    let tin = Tin::from_string("Deterministic Convergent Encryption Test Payload");
-    let (wire_bytes, tin_id, conv_key) = tin.encode_convergent(Compression::Zstd).unwrap();
+    let content = TinContent::from("Deterministic Convergent Encryption Test Payload");
+    let tin = Tin::encode_convergent(&content, Compression::Zstd).unwrap();
+    let wire_bytes = tin.as_wire_bytes();
+    let tin_id = tin.tin_id();
+    let conv_key = *tin.convergent_key().unwrap();
 
     // Verify wire format: opener (1B) || body (no nonce in wire)
     let opener = Opener::from_byte(wire_bytes[0]).unwrap();
     assert_eq!(opener.encryption, Encryption::Convergent);
     assert_eq!(opener.compression, Compression::Zstd);
+    assert_eq!(tin.opener(), opener);
 
     // Verify TinId matches BLAKE3 XOF 512 first 256 bits of plaintext
-    let plaintext = tin.to_plaintext();
+    let plaintext = content.to_bytes();
     let mut hasher = blake3::Hasher::new();
     hasher.update(&plaintext);
     let mut xof = hasher.finalize_xof();
@@ -140,20 +144,23 @@ fn test_convergent_tin_id_and_key() {
     // Test verification helper
     verify_convergent(&plaintext, &conv_key, Some(&tin_id)).unwrap();
 
+    // Opening self-contained Tin succeeds without passing external opener/key
+    assert_eq!(tin.open().unwrap(), content);
+
     // Decoding with correct key succeeds
-    let (decoded_tin, decoded_opener, decoded_id) =
-        Tin::decode(&wire_bytes, Some(&conv_key)).unwrap();
-    assert_eq!(decoded_tin, tin);
+    let (decoded_content, decoded_opener, decoded_id) =
+        TinContent::decode(wire_bytes, Some(&conv_key)).unwrap();
+    assert_eq!(decoded_content, content);
     assert_eq!(decoded_opener, opener);
     assert_eq!(decoded_id, tin_id);
 
     // Decoding without key fails with MissingKey
-    let err = Tin::decode(&wire_bytes, None).unwrap_err();
+    let err = TinContent::decode(wire_bytes, None).unwrap_err();
     assert_eq!(err, TinError::MissingKey);
 
     // Decoding with wrong key fails
     let wrong_key = [0x42u8; 32];
-    let err = Tin::decode(&wire_bytes, Some(&wrong_key)).unwrap_err();
+    let err = TinContent::decode(wire_bytes, Some(&wrong_key)).unwrap_err();
     assert!(matches!(
         err,
         TinError::DecryptionFailed(_) | TinError::KeyMismatch
@@ -163,47 +170,52 @@ fn test_convergent_tin_id_and_key() {
 #[test]
 // spec: tin-rs/tin-id plaintext and roomkey blake3-256
 fn test_tin_id_plaintext_and_room_key() {
-    let tin = Tin::from_string("Testing TinId for Plaintext and RoomKey");
+    let content = TinContent::from("Testing TinId for Plaintext and RoomKey");
 
     // Plaintext: TinId is blake3-256 of entire wire_bytes
-    let (plain_bytes, plain_id) = tin.encode_plaintext(Compression::Lz4).unwrap();
-    let expected_plain_id = *blake3::hash(&plain_bytes).as_bytes();
+    let plain_tin = Tin::encode_plaintext(&content, Compression::Lz4).unwrap();
+    let plain_bytes = plain_tin.as_wire_bytes();
+    let plain_id = plain_tin.tin_id();
+    let expected_plain_id = TinId(*blake3::hash(plain_bytes).as_bytes());
     assert_eq!(plain_id, expected_plain_id);
+    assert_eq!(plain_tin.open().unwrap(), content);
 
-    let (decoded_plain, plain_opener, decoded_plain_id) = Tin::decode(&plain_bytes, None).unwrap();
-    assert_eq!(decoded_plain, tin);
+    let (decoded_plain, plain_opener, decoded_plain_id) =
+        TinContent::decode(plain_bytes, None).unwrap();
+    assert_eq!(decoded_plain, content);
     assert_eq!(plain_opener.encryption, Encryption::Plaintext);
     assert_eq!(decoded_plain_id, expected_plain_id);
 
     // RoomKey: TinId is blake3-256 of entire wire_bytes
-    let room_key = [0x55u8; 32];
+    let room_key = RoomKey([0x55u8; 32]);
     let nonce = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12];
-    let (room_bytes, room_id) = tin
-        .encode_room_key(Compression::Brotli, &room_key, &nonce)
-        .unwrap();
-    let expected_room_id = *blake3::hash(&room_bytes).as_bytes();
+    let room_tin = Tin::encode_room_key(&content, Compression::Brotli, room_key, nonce).unwrap();
+    let room_bytes = room_tin.as_wire_bytes();
+    let room_id = room_tin.tin_id();
+    let expected_room_id = TinId(*blake3::hash(room_bytes).as_bytes());
     assert_eq!(room_id, expected_room_id);
+    assert_eq!(room_tin.open().unwrap(), content);
 
     // Wire format must have opener(1B) || nonce(12B) || body
     assert_eq!(
         room_bytes[0],
-        Opener::new(Encryption::RoomKey, Compression::Brotli).to_byte()
+        Opener::new(Encryption::RoomKey(nonce), Compression::Brotli).to_byte()
     );
     assert_eq!(&room_bytes[1..13], &nonce);
 
     let (decoded_room, room_opener, decoded_room_id) =
-        Tin::decode(&room_bytes, Some(&room_key)).unwrap();
-    assert_eq!(decoded_room, tin);
-    assert_eq!(room_opener.encryption, Encryption::RoomKey);
+        TinContent::decode(room_bytes, Some(&room_key)).unwrap();
+    assert_eq!(decoded_room, content);
+    assert_eq!(room_opener.encryption, Encryption::RoomKey(nonce));
     assert_eq!(decoded_room_id, expected_room_id);
 
     // Missing key
-    let err = Tin::decode(&room_bytes, None).unwrap_err();
+    let err = TinContent::decode(room_bytes, None).unwrap_err();
     assert_eq!(err, TinError::MissingKey);
 
     // Wrong key
     let wrong_key = [0x99u8; 32];
-    let err = Tin::decode(&room_bytes, Some(&wrong_key)).unwrap_err();
+    let err = TinContent::decode(room_bytes, Some(&wrong_key)).unwrap_err();
     assert!(matches!(err, TinError::DecryptionFailed(_)));
 }
 
@@ -239,14 +251,18 @@ fn test_label_hash_and_constants() {
 // spec: tin-rs/label primitive string
 fn test_primitive_string() {
     let s = "Hello, Alhalte!";
-    let tin = Tin::from_string(s);
+    let tin = TinContent::from(s);
     assert_eq!(tin.label, LABEL_PRIMITIVE_STRING);
-    assert_eq!(tin.as_string().unwrap(), s);
+    let borrowed: &str = (&tin).try_into().unwrap();
+    assert_eq!(borrowed, s);
+    let owned: String = tin.try_into().unwrap();
+    assert_eq!(owned, s);
 
     // Label mismatch test
-    let wrong_tin = Tin::new(LABEL_NEED_NOT_KNOW, s.as_bytes().to_vec());
+    let wrong_tin = TinContent::new(LABEL_NEED_NOT_KNOW, s.as_bytes().to_vec());
+    let res: Result<String, _> = wrong_tin.try_into();
     assert_eq!(
-        wrong_tin.as_string().unwrap_err(),
+        res.unwrap_err(),
         TinError::LabelMismatch {
             expected: LABEL_PRIMITIVE_STRING,
             actual: LABEL_NEED_NOT_KNOW
@@ -254,70 +270,79 @@ fn test_primitive_string() {
     );
 
     // Invalid UTF-8 test
-    let bad_utf8_tin = Tin::new(LABEL_PRIMITIVE_STRING, vec![0xFF, 0xFF]);
-    assert!(matches!(
-        bad_utf8_tin.as_string(),
-        Err(TinError::InvalidUtf8(_))
-    ));
+    let bad_utf8_tin = TinContent::new(LABEL_PRIMITIVE_STRING, vec![0xFF, 0xFF]);
+    let res_utf8: Result<String, _> = bad_utf8_tin.try_into();
+    assert!(matches!(res_utf8, Err(TinError::InvalidUtf8(_))));
 }
 
 #[test]
 // spec: tin-rs/label primitive integers u8-u128 i8-i128
 fn test_primitive_integers() {
     // u8
-    let tin = Tin::from_u8(250);
+    let tin = TinContent::from(250u8);
     assert_eq!(tin.label, LABEL_PRIMITIVE_U8);
-    assert_eq!(tin.as_u8().unwrap(), 250);
+    let v: u8 = tin.try_into().unwrap();
+    assert_eq!(v, 250);
 
     // u16
-    let tin = Tin::from_u16(0x1234);
+    let tin = TinContent::from(0x1234u16);
     assert_eq!(tin.label, LABEL_PRIMITIVE_U16);
-    assert_eq!(tin.as_u16().unwrap(), 0x1234);
+    let v: u16 = tin.try_into().unwrap();
+    assert_eq!(v, 0x1234);
 
     // u32
-    let tin = Tin::from_u32(0x12345678);
+    let tin = TinContent::from(0x12345678u32);
     assert_eq!(tin.label, LABEL_PRIMITIVE_U32);
-    assert_eq!(tin.as_u32().unwrap(), 0x12345678);
+    let v: u32 = tin.try_into().unwrap();
+    assert_eq!(v, 0x12345678);
 
     // u64
-    let tin = Tin::from_u64(0x1234567890ABCDEF);
+    let tin = TinContent::from(0x1234567890ABCDEFu64);
     assert_eq!(tin.label, LABEL_PRIMITIVE_U64);
-    assert_eq!(tin.as_u64().unwrap(), 0x1234567890ABCDEF);
+    let v: u64 = tin.try_into().unwrap();
+    assert_eq!(v, 0x1234567890ABCDEF);
 
     // u128
-    let tin = Tin::from_u128(0x1234567890ABCDEF1122334455667788);
+    let tin = TinContent::from(0x1234567890ABCDEF1122334455667788u128);
     assert_eq!(tin.label, LABEL_PRIMITIVE_U128);
-    assert_eq!(tin.as_u128().unwrap(), 0x1234567890ABCDEF1122334455667788);
+    let v: u128 = tin.try_into().unwrap();
+    assert_eq!(v, 0x1234567890ABCDEF1122334455667788);
 
     // i8
-    let tin = Tin::from_i8(-42);
+    let tin = TinContent::from(-42i8);
     assert_eq!(tin.label, LABEL_PRIMITIVE_I8);
-    assert_eq!(tin.as_i8().unwrap(), -42);
+    let v: i8 = tin.try_into().unwrap();
+    assert_eq!(v, -42);
 
     // i16
-    let tin = Tin::from_i16(-1234);
+    let tin = TinContent::from(-1234i16);
     assert_eq!(tin.label, LABEL_PRIMITIVE_I16);
-    assert_eq!(tin.as_i16().unwrap(), -1234);
+    let v: i16 = tin.try_into().unwrap();
+    assert_eq!(v, -1234);
 
     // i32
-    let tin = Tin::from_i32(-12345678);
+    let tin = TinContent::from(-12345678i32);
     assert_eq!(tin.label, LABEL_PRIMITIVE_I32);
-    assert_eq!(tin.as_i32().unwrap(), -12345678);
+    let v: i32 = tin.try_into().unwrap();
+    assert_eq!(v, -12345678);
 
     // i64
-    let tin = Tin::from_i64(-1234567890123456);
+    let tin = TinContent::from(-1234567890123456i64);
     assert_eq!(tin.label, LABEL_PRIMITIVE_I64);
-    assert_eq!(tin.as_i64().unwrap(), -1234567890123456);
+    let v: i64 = tin.try_into().unwrap();
+    assert_eq!(v, -1234567890123456);
 
     // i128
-    let tin = Tin::from_i128(-123456789012345678901234567890);
+    let tin = TinContent::from(-123456789012345678901234567890i128);
     assert_eq!(tin.label, LABEL_PRIMITIVE_I128);
-    assert_eq!(tin.as_i128().unwrap(), -123456789012345678901234567890);
+    let v: i128 = tin.try_into().unwrap();
+    assert_eq!(v, -123456789012345678901234567890);
 
     // Length check error
-    let bad_len_tin = Tin::new(LABEL_PRIMITIVE_U32, vec![1, 2]);
+    let bad_len_tin = TinContent::new(LABEL_PRIMITIVE_U32, vec![1, 2]);
+    let res: Result<u32, _> = bad_len_tin.try_into();
     assert_eq!(
-        bad_len_tin.as_u32().unwrap_err(),
+        res.unwrap_err(),
         TinError::InvalidPayloadLength {
             expected: 4,
             actual: 2
@@ -330,45 +355,51 @@ fn test_primitive_integers() {
 fn test_primitive_floats() {
     // f16
     let h = half::f16::from_f32(3.140625);
-    let tin = Tin::from_f16(h);
+    let tin = TinContent::from(h);
     assert_eq!(tin.label, LABEL_PRIMITIVE_F16);
-    assert_eq!(tin.as_f16().unwrap(), h);
+    let v_h: half::f16 = tin.try_into().unwrap();
+    assert_eq!(v_h, h);
 
     // f32
     let f = std::f32::consts::PI;
-    let tin = Tin::from_f32(f);
+    let tin = TinContent::from(f);
     assert_eq!(tin.label, LABEL_PRIMITIVE_F32);
-    assert_eq!(tin.as_f32().unwrap(), f);
+    let v_f: f32 = tin.try_into().unwrap();
+    assert_eq!(v_f, f);
 
     // f64
     let d = std::f64::consts::E;
-    let tin = Tin::from_f64(d);
+    let tin = TinContent::from(d);
     assert_eq!(tin.label, LABEL_PRIMITIVE_F64);
-    assert_eq!(tin.as_f64().unwrap(), d);
+    let v_d: f64 = tin.try_into().unwrap();
+    assert_eq!(v_d, d);
 }
 
 #[test]
 // spec: tin-rs/label primitive bool
 fn test_primitive_bool() {
-    let t_true = Tin::from_bool(true);
+    let t_true = TinContent::from(true);
     assert_eq!(t_true.label, LABEL_PRIMITIVE_BOOL);
     assert_eq!(t_true.payload, vec![1]);
-    assert!(t_true.as_bool().unwrap());
+    let b_true: bool = t_true.try_into().unwrap();
+    assert!(b_true);
 
-    let t_false = Tin::from_bool(false);
+    let t_false = TinContent::from(false);
     assert_eq!(t_false.label, LABEL_PRIMITIVE_BOOL);
     assert_eq!(t_false.payload, vec![0]);
-    assert!(!t_false.as_bool().unwrap());
+    let b_false: bool = t_false.try_into().unwrap();
+    assert!(!b_false);
 
-    let t_invalid = Tin::new(LABEL_PRIMITIVE_BOOL, vec![2]);
-    assert_eq!(t_invalid.as_bool().unwrap_err(), TinError::InvalidBool(2));
+    let t_invalid = TinContent::new(LABEL_PRIMITIVE_BOOL, vec![2]);
+    let res: Result<bool, _> = t_invalid.try_into();
+    assert_eq!(res.unwrap_err(), TinError::InvalidBool(2));
 }
 
 #[test]
 // spec: tin-rs/label alhalte unix-time
 fn test_unix_time() {
     let ts = 1776412800u64;
-    let tin = Tin::from_unix_time(ts);
+    let tin = TinContent::from_unix_time(ts);
     assert_eq!(tin.label, LABEL_ALHALTE_UNIX_TIME);
     assert_eq!(tin.as_unix_time().unwrap(), ts);
 }
@@ -376,10 +407,14 @@ fn test_unix_time() {
 #[test]
 // spec: tin-rs/label alhalte tin-id
 fn test_tin_id_primitive() {
-    let id: TinId = [0x77u8; 32];
-    let tin = Tin::from_tin_id(id);
+    let id = TinId([0x77u8; 32]);
+    let tin = TinContent::from(id);
     assert_eq!(tin.label, LABEL_ALHALTE_TIN_ID);
-    assert_eq!(tin.as_tin_id().unwrap(), id);
+    let decoded_id: TinId = tin.try_into().unwrap();
+    assert_eq!(decoded_id, id);
+
+    let key = ConvergentKey([0x88u8; 32]);
+    assert_eq!(key.as_bytes(), &[0x88u8; 32]);
 }
 
 #[derive(Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -398,7 +433,7 @@ fn test_structured_contents_postcard() {
         items: vec![1, -2, 3],
     };
 
-    let tin = Tin::from_postcard("alhalte/test-struct", &val).unwrap();
+    let tin = TinContent::from_postcard("alhalte/test-struct", &val).unwrap();
     assert_eq!(tin.label, label_hash("alhalte/test-struct"));
 
     let decoded: TestStruct = tin.to_postcard().unwrap();
@@ -434,7 +469,7 @@ fn test_raw_plaintext_bytes_round_trip() {
         decode_raw_plaintext_bytes(&encoded.wire_bytes, Some(&room_key)).unwrap();
 
     assert_eq!(decoded_raw, raw_plaintext);
-    assert_eq!(opener.encryption, Encryption::RoomKey);
+    assert_eq!(opener.encryption, Encryption::RoomKey(nonce));
     assert_eq!(opener.compression, Compression::Zstd);
     assert_eq!(tin_id, encoded.tin_id);
 }
@@ -443,7 +478,7 @@ fn test_raw_plaintext_bytes_round_trip() {
 // spec: tin-rs/wire format encode and decode
 fn test_all_wire_combinations() {
     let test_data = "Comprehensive matrix test across all encryption and compression modes!";
-    let tin = Tin::from_string(test_data);
+    let content = TinContent::from(test_data);
     let room_key = [0x33u8; 32];
     let nonce = [9, 8, 7, 6, 5, 4, 3, 2, 1, 0, 1, 2];
 
@@ -454,26 +489,26 @@ fn test_all_wire_combinations() {
         Compression::Brotli,
     ] {
         // 1. Plaintext
-        let (wire_plain, id_plain) = tin.encode_plaintext(comp).unwrap();
+        let (wire_plain, id_plain) = content.encode_plaintext(comp).unwrap();
         let (dec_plain, op_plain, dec_id_plain) = decode(&wire_plain, None).unwrap();
-        assert_eq!(dec_plain, tin);
+        assert_eq!(dec_plain, content);
         assert_eq!(op_plain.encryption, Encryption::Plaintext);
         assert_eq!(op_plain.compression, comp);
         assert_eq!(dec_id_plain, id_plain);
 
         // 2. Convergent
-        let (wire_conv, id_conv, key_conv) = tin.encode_convergent(comp).unwrap();
+        let (wire_conv, id_conv, key_conv) = content.encode_convergent(comp).unwrap();
         let (dec_conv, op_conv, dec_id_conv) = decode(&wire_conv, Some(&key_conv)).unwrap();
-        assert_eq!(dec_conv, tin);
+        assert_eq!(dec_conv, content);
         assert_eq!(op_conv.encryption, Encryption::Convergent);
         assert_eq!(op_conv.compression, comp);
         assert_eq!(dec_id_conv, id_conv);
 
         // 3. RoomKey
-        let (wire_room, id_room) = tin.encode_room_key(comp, &room_key, &nonce).unwrap();
+        let (wire_room, id_room) = content.encode_room_key(comp, &room_key, &nonce).unwrap();
         let (dec_room, op_room, dec_id_room) = decode(&wire_room, Some(&room_key)).unwrap();
-        assert_eq!(dec_room, tin);
-        assert_eq!(op_room.encryption, Encryption::RoomKey);
+        assert_eq!(dec_room, content);
+        assert_eq!(op_room.encryption, Encryption::RoomKey(nonce));
         assert_eq!(op_room.compression, comp);
         assert_eq!(dec_id_room, id_room);
     }

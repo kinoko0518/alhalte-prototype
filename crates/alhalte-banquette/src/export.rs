@@ -12,7 +12,7 @@
 
 use std::io::{Cursor, Read};
 
-use tin::{Compression, Tin, TinId};
+use tin::{Compression, TinContent, TinId};
 use zip::write::SimpleFileOptions;
 use zip::{CompressionMethod, ZipArchive, ZipWriter};
 
@@ -70,7 +70,7 @@ impl RoomArchive {
             let mut data = Vec::with_capacity(entry.size() as usize);
             entry.read_to_end(&mut data)?;
 
-            let (tin, _, tin_id) = Tin::decode(&data, None)
+            let (tin, _, tin_id) = TinContent::decode(&data, None)
                 .map_err(|e| BanquetteError::Archive(format!("entry {name} is not a tin: {e}")))?;
             if tin.label == LABEL_ALHALTE_BANQUETTE {
                 room = Some(postcard::from_bytes::<RoomData>(&tin.payload)?);
@@ -99,7 +99,7 @@ fn archive_error(error: zip::result::ZipError) -> BanquetteError {
 }
 
 /// Encodes `tin` as a plaintext (unencrypted) archive entry.
-fn encode_entry(tin: &Tin) -> Result<Vec<u8>> {
+fn encode_entry(tin: &TinContent) -> Result<Vec<u8>> {
     let (wire, _) = tin.encode_plaintext(Compression::Zstd)?;
     Ok(wire)
 }
@@ -130,13 +130,13 @@ pub fn export_room_to_zip(
     let mut zip = ZipWriter::new(Cursor::new(Vec::new()));
     let options = SimpleFileOptions::default().compression_method(CompressionMethod::Deflated);
 
-    let room_tin = Tin::from_postcard_label(LABEL_ALHALTE_BANQUETTE, &room)?;
+    let room_tin = TinContent::from_postcard_label(LABEL_ALHALTE_BANQUETTE, &room)?;
     let room_wire = encode_entry(&room_tin)?;
     zip.start_file(ROOM_ENTRY, options).map_err(archive_error)?;
     std::io::copy(&mut Cursor::new(room_wire), &mut zip)?;
 
     for (tin_id, chunk) in chunks {
-        let chunk_tin = Tin::from_postcard_label(LABEL_ALHALTE_BANQUETTE_LOG_CHUNK, chunk)?;
+        let chunk_tin = TinContent::from_postcard_label(LABEL_ALHALTE_BANQUETTE_LOG_CHUNK, chunk)?;
         let chunk_wire = encode_entry(&chunk_tin)?;
         let entry = format!("{CHUNK_ENTRY_DIR}{}.tin", hex::encode(tin_id));
         zip.start_file(entry, options).map_err(archive_error)?;

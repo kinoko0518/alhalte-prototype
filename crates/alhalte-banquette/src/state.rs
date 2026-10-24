@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
-use tin::Tin;
+use tin::TinContent;
 
 use crate::error::{BanquetteError, Result};
 
@@ -27,8 +27,8 @@ pub fn is_reserved_key(key: &str) -> bool {
 }
 
 /// Checks that a `Tin` value does not exceed the 4KiB limit.
-pub fn validate_state_value(value: &Tin) -> Result<()> {
-    let size = value.to_plaintext().len();
+pub fn validate_state_value(value: &TinContent) -> Result<()> {
+    let size = value.to_bytes().len();
     if size > MAX_STATE_VALUE_SIZE {
         return Err(BanquetteError::StateValueTooLarge {
             size,
@@ -38,10 +38,10 @@ pub fn validate_state_value(value: &Tin) -> Result<()> {
     Ok(())
 }
 
-/// Scene state map backed by a sorted [`BTreeMap<String, Tin>`].
+/// Scene state map backed by a sorted [`BTreeMap<String, TinContent>`].
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SceneState {
-    entries: BTreeMap<String, Tin>,
+    entries: BTreeMap<String, TinContent>,
 }
 
 impl SceneState {
@@ -53,7 +53,7 @@ impl SceneState {
     }
 
     /// Creates a [`SceneState`] initialized with existing entries.
-    pub fn from_entries(entries: BTreeMap<String, Tin>) -> Result<Self> {
+    pub fn from_entries(entries: BTreeMap<String, TinContent>) -> Result<Self> {
         for (k, v) in &entries {
             validate_state_key(k)?;
             validate_state_value(v)?;
@@ -62,17 +62,17 @@ impl SceneState {
     }
 
     /// Retrieves a reference to the underlying [`BTreeMap`].
-    pub const fn as_map(&self) -> &BTreeMap<String, Tin> {
+    pub const fn as_map(&self) -> &BTreeMap<String, TinContent> {
         &self.entries
     }
 
     /// Consumes this [`SceneState`] into the underlying [`BTreeMap`].
-    pub fn into_inner(self) -> BTreeMap<String, Tin> {
+    pub fn into_inner(self) -> BTreeMap<String, TinContent> {
         self.entries
     }
 
     /// Retrieves a value by key.
-    pub fn get(&self, key: &str) -> Option<&Tin> {
+    pub fn get(&self, key: &str) -> Option<&TinContent> {
         self.entries.get(key)
     }
 
@@ -82,7 +82,7 @@ impl SceneState {
     /// [`crate::room::RoomData::permissions`], not in `"/"` state, so writes are
     /// authorized by the caller's [`crate::room::RoomPermissionLevel`] on the
     /// target scene before reaching this method.
-    pub fn update(&mut self, key: String, value: Tin) -> Result<Option<Tin>> {
+    pub fn update(&mut self, key: String, value: TinContent) -> Result<Option<TinContent>> {
         validate_state_key(&key)?;
         validate_state_value(&value)?;
 
@@ -93,7 +93,7 @@ impl SceneState {
     ///
     /// Like [`SceneState::update`], the caller-level authorization happens in
     /// [`crate::room::Room`], so this method only enforces key syntax.
-    pub fn delete(&mut self, key: &str) -> Result<Option<Tin>> {
+    pub fn delete(&mut self, key: &str) -> Result<Option<TinContent>> {
         Ok(self.entries.remove(key))
     }
 

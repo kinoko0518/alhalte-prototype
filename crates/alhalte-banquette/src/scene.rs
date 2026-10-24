@@ -4,7 +4,7 @@ use std::collections::{BTreeMap, HashSet};
 
 use serde::{Deserialize, Serialize};
 
-use tin::{Compression, Tin, TinId};
+use tin::{Compression, TinContent, TinId};
 
 use crate::cellar_sink::CellarSink;
 use crate::error::{BanquetteError, Result};
@@ -18,7 +18,7 @@ pub struct SceneData {
     /// Scene identifier (e.g. `"/"`, `"field"`, `"tavern"`).
     pub id: String,
     /// Scene states map.
-    pub states: BTreeMap<String, Tin>,
+    pub states: BTreeMap<String, TinContent>,
     /// Log chunk connection and head biblio.
     pub biblio: LogBiblio,
     /// Characters currently present in this scene.
@@ -59,18 +59,19 @@ impl Scene {
     }
 
     /// Serializes this scene's state and biblio into a `Tin` with label `alhalte/banquette/scene`.
-    pub fn to_tin(&self) -> Result<Tin> {
+    pub fn to_tin(&self) -> Result<TinContent> {
         let data = SceneData {
             id: self.id.clone(),
             states: self.state.as_map().clone(),
             biblio: self.log.biblio.clone(),
             present_characters: self.present_characters.iter().copied().collect(),
         };
-        Tin::from_postcard_label(LABEL_ALHALTE_BANQUETTE_SCENE, &data).map_err(BanquetteError::Tin)
+        TinContent::from_postcard_label(LABEL_ALHALTE_BANQUETTE_SCENE, &data)
+            .map_err(BanquetteError::Tin)
     }
 
     /// Reconstructs a [`Scene`] from a `Tin` with label `alhalte/banquette/scene`.
-    pub fn from_tin(tin: &Tin, chunk_exponent: u8) -> Result<Self> {
+    pub fn from_tin(tin: &TinContent, chunk_exponent: u8) -> Result<Self> {
         if tin.label != LABEL_ALHALTE_BANQUETTE_SCENE {
             return Err(BanquetteError::Tin(tin::TinError::LabelMismatch {
                 expected: LABEL_ALHALTE_BANQUETTE_SCENE,
@@ -135,7 +136,7 @@ impl Scene {
             .ok_or_else(|| BanquetteError::Cellar("No persisted tin ID for scene".to_string()))?;
 
         let bytes = cellar.download_tin(&tin_id, owner).await?;
-        let (tin, _, _) = Tin::decode(&bytes, None).map_err(BanquetteError::Tin)?;
+        let (tin, _, _) = TinContent::decode(&bytes, None).map_err(BanquetteError::Tin)?;
         let restored = Self::from_tin(&tin, self.log.exponent)?;
 
         self.state = restored.state;

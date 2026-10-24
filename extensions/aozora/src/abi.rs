@@ -1,7 +1,7 @@
 //! WebAssembly ABI export implementation for Alhalte extensions.
 
 use generast::{Generast, decode_ext_io, encode_ext_io};
-use tin::Tin;
+use tin::TinContent;
 
 /// Returns current Alhalte extension ABI version (`2`).
 #[unsafe(no_mangle)]
@@ -55,7 +55,7 @@ where
                 Ok(t) => t,
                 Err(_) => return Vec::new(),
             };
-            return tin.to_plaintext();
+            return tin.to_bytes();
         }
     };
 
@@ -74,10 +74,10 @@ where
     if had_opener {
         match out_tin.encode_plaintext(tin::Compression::None) {
             Ok((wire, _)) => wire,
-            Err(_) => out_tin.to_plaintext(),
+            Err(_) => out_tin.to_bytes(),
         }
     } else {
-        out_tin.to_plaintext()
+        out_tin.to_bytes()
     }
 }
 
@@ -85,11 +85,11 @@ fn parse_input(bytes: &[u8]) -> Result<(Generast, u64, bool), String> {
     if bytes.is_empty() {
         return Err("empty input bytes".to_string());
     }
-    if let Ok((tin, _opener, _)) = Tin::decode(bytes, None) {
+    if let Ok((tin, _opener, _)) = TinContent::decode(bytes, None) {
         let (ast, speaker_id) = decode_ext_io(&tin).map_err(|e| e.to_string())?;
         return Ok((ast, speaker_id, true));
     }
-    if let Ok(tin) = Tin::from_plaintext(bytes) {
+    if let Ok(tin) = TinContent::from_bytes(bytes) {
         let (ast, speaker_id) = decode_ext_io(&tin).map_err(|e| e.to_string())?;
         return Ok((ast, speaker_id, false));
     }

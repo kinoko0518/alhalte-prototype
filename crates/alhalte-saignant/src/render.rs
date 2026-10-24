@@ -16,7 +16,7 @@ use generast::{
     extract_indent, extract_judgement, extract_kerning, extract_pill, extract_ruby,
     extract_syntax_error, extract_text_color,
 };
-use tin::Tin;
+use tin::TinContent;
 
 use crate::error::SaignantResult;
 use crate::escape::{escape_html, sanitize_css_color};
@@ -44,8 +44,11 @@ pub fn render_generast(ast: &Generast, resolver: &impl CharacterResolver) -> Str
     out
 }
 
-/// Renders a `Tin` container holding an `alhalte/generast` payload into HTML.
-pub fn render_generast_tin(tin: &Tin, resolver: &impl CharacterResolver) -> SaignantResult<String> {
+/// Renders a `TinContent` container holding an `alhalte/generast` payload into HTML.
+pub fn render_generast_tin(
+    tin: &TinContent,
+    resolver: &impl CharacterResolver,
+) -> SaignantResult<String> {
     let ast = Generast::from_tin(tin)?;
     Ok(render_generast(&ast, resolver))
 }
@@ -196,7 +199,7 @@ fn render_nested_into(nested: &Nested, resolver: &impl CharacterResolver, out: &
     }
 }
 
-fn render_element_into(tin: &Tin, resolver: &impl CharacterResolver, out: &mut String) {
+fn render_element_into(tin: &TinContent, resolver: &impl CharacterResolver, out: &mut String) {
     match tin.label {
         LABEL_ALHALTE_GENERAST_DICEROLL => match extract_diceroll(tin) {
             Ok(data) => {

@@ -138,18 +138,18 @@ fn test_aozora_abi() {
     let speaker_id = 999u64;
     let input_ast = Generast::string("［＃太字］重要［＃太字終わり］");
     let input_tin = encode_ext_io(&input_ast, speaker_id).unwrap();
-    let input_bytes = input_tin.to_plaintext();
+    let input_bytes = input_tin.to_bytes();
 
     let out_bytes = aozora::abi::process_raw_bytes(&input_bytes, process_ast);
     assert!(!out_bytes.is_empty());
 
-    let (out_tin, _, _) = tin::Tin::decode(&out_bytes, None)
+    let (out_tin, _, _) = tin::TinContent::decode(&out_bytes, None)
         .or_else(|_| {
-            tin::Tin::from_plaintext(&out_bytes).map(|t| {
+            tin::TinContent::from_bytes(&out_bytes).map(|t| {
                 (
                     t,
                     tin::Opener::new(tin::Encryption::Plaintext, tin::Compression::None),
-                    [0u8; 32],
+                    tin::TinId([0u8; 32]),
                 )
             })
         })

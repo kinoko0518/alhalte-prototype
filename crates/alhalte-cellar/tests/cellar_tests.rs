@@ -19,12 +19,12 @@ use axum::body::Body;
 use axum::http::{Request, StatusCode};
 use http_body_util::BodyExt;
 use tempfile::tempdir;
-use tin::Tin;
+use tin::TinContent;
 use tower::ServiceExt;
 
 /// Helper to generate a dummy tin and its tin_id using `tin` crate.
 fn create_test_tin(text: &str) -> (Vec<u8>, tin::TinId) {
-    let t = Tin::from_string(text);
+    let t = TinContent::from(text);
     t.encode_plaintext(tin::Compression::Zstd).unwrap()
 }
 
@@ -431,7 +431,7 @@ async fn test_store_with_maitre_d_verifier_mock() {
     ));
     let payload_err = service
         .store_payload(
-            [0xAB; 32],
+            tin::TinId([0xAB; 32]),
             b"rejected",
             None,
             WriteCredentials::session(42, 999),
@@ -650,7 +650,7 @@ async fn test_download_tin_and_wrapped_key() {
     assert_eq!(downloaded_key, Some(wrapped_key));
 
     // Non-existent tin download returns NotFound
-    let missing_id = [0xFFu8; 32];
+    let missing_id = tin::TinId([0xFFu8; 32]);
     assert!(service.download(&missing_id, None).await.is_err());
 }
 
@@ -900,7 +900,7 @@ async fn test_store_accepts_body_larger_than_default_limit() {
 
     // Deliberately uncompressed so the wire body really exceeds 2 MiB.
     let text = "x".repeat(3 * 1024 * 1024 + 1);
-    let (tin_bytes, tin_id) = Tin::from_string(&text)
+    let (tin_bytes, tin_id) = TinContent::from(text.as_str())
         .encode_plaintext(tin::Compression::None)
         .unwrap();
     assert!(
@@ -1595,8 +1595,8 @@ fn test_alias_name_validation() {
 fn test_alias_database_round_trip() {
     let conn = Database::open_in_memory().unwrap();
     let name = "room/00000000000000aa/head";
-    let first = [0x01u8; 32];
-    let second = [0x02u8; 32];
+    let first = tin::TinId([0x01u8; 32]);
+    let second = tin::TinId([0x02u8; 32]);
 
     // An unset alias has no target.
     assert_eq!(Database::get_alias(&conn, name).unwrap(), None);

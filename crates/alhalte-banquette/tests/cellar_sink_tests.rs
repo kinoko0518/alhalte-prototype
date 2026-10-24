@@ -17,6 +17,7 @@ use axum::http::{HeaderMap, Method};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
+use tin::TinId;
 
 const SERVICE_TOKEN: &str = "test-service-token";
 
@@ -153,8 +154,8 @@ async fn spawn_mock_cellar(cellar: MockCellar) -> String {
     format!("http://{addr}")
 }
 
-fn tin_bytes() -> ([u8; 32], Vec<u8>) {
-    ([0x11u8; 32], b"room-state-wire-bytes".to_vec())
+fn tin_bytes() -> (TinId, Vec<u8>) {
+    (TinId([0x11u8; 32]), b"room-state-wire-bytes".to_vec())
 }
 
 // spec: alhalte-banquette/persistence 0010 store_tin sends identity in headers only (Issue #191)

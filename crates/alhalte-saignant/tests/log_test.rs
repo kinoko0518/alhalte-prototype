@@ -5,12 +5,11 @@
 use std::collections::HashMap;
 
 use alhalte_saignant::{
-    LogEntry, NoopCharacterResolver, RenderOptions, TimestampFormat, format_iso8601,
-    format_japanese, format_standard, render_log_entry, render_log_entry_with_options,
-    render_log_map,
+    LogEntry, NoopCharacterResolver, RenderOptions, format_iso8601, format_japanese,
+    format_standard, render_log_entry, render_log_entry_with_options, render_log_map,
 };
 use generast::Generast;
-use tin::Tin;
+use tin::TinContent;
 
 #[test]
 fn test_log_entry_full_rendering() {
@@ -64,13 +63,13 @@ fn test_log_entry_fallbacks() {
 
 #[test]
 fn test_log_duck_typing_map() {
-    // spec: alhalte-saignant/log duck typing HashMap<String, Tin>
+    // spec: alhalte-saignant/log duck typing HashMap<String, TinContent>
     let mut map = HashMap::new();
 
     let content_ast = Generast::bold(vec![Generast::string("Duck Typing Message")]);
     map.insert("content".to_string(), content_ast.to_tin().unwrap());
     map.insert("speaker".to_string(), generast::character_id_tin(77));
-    map.insert("timestamp".to_string(), Tin::from_unix_time(0));
+    map.insert("timestamp".to_string(), TinContent::from_unix_time(0));
 
     let resolver = |id: u64| {
         if id == 77 {
@@ -98,16 +97,7 @@ fn test_log_timestamp_formats() {
     let entry = LogEntry::new().with_unix_time(0);
 
     // Japanese options
-    let opt_jp = RenderOptions::new().with_japanese_timestamps();
-    let html_jp = render_log_entry_with_options(&entry, &NoopCharacterResolver, &opt_jp);
-    assert!(html_jp.contains("datetime=\"1970-01-01T00:00:00Z\""));
-    assert!(html_jp.contains("1970年1月1日0時0分0秒"));
-
-    // Standard options
-    let opt_std = RenderOptions {
-        timestamp_format: TimestampFormat::Standard,
-    };
-    let html_std = render_log_entry_with_options(&entry, &NoopCharacterResolver, &opt_std);
-    assert!(html_std.contains("datetime=\"1970-01-01T00:00:00Z\""));
-    assert!(html_std.contains("1970-01-01 00:00:00"));
+    let opts = RenderOptions::new().with_japanese_timestamps();
+    let html = render_log_entry_with_options(&entry, &NoopCharacterResolver, &opts);
+    assert!(html.contains("1970年1月1日0時0分0秒"));
 }

@@ -1,6 +1,6 @@
 //! Format identifier constants and typed helper functions for all 23 labels.
 
-use tin::Tin;
+use tin::TinContent;
 use xxhash_rust::const_xxh64::xxh64;
 
 use crate::dice::DiceExpr;
@@ -145,13 +145,13 @@ pub const LABEL_ALHALTE_GENERAST_SYNTAX_ERROR: u64 =
 
 macro_rules! impl_zero_payload_meta {
     ($meta_fn:ident, $is_fn:ident, $label:ident, $name:expr) => {
-        #[doc = concat!("Creates a 0-byte metadata `Tin` for `", $name, "`.")]
-        pub fn $meta_fn() -> Tin {
-            Tin::new($label, Vec::new())
+        #[doc = concat!("Creates a 0-byte metadata `TinContent` for `", $name, "`.")]
+        pub fn $meta_fn() -> TinContent {
+            TinContent::new($label, Vec::new())
         }
 
-        #[doc = concat!("Returns `true` if the `Tin` has the label for `", $name, "`.")]
-        pub fn $is_fn(tin: &Tin) -> bool {
+        #[doc = concat!("Returns `true` if the `TinContent` has the label for `", $name, "`.")]
+        pub fn $is_fn(tin: &TinContent) -> bool {
             tin.label == $label
         }
     };
@@ -200,16 +200,16 @@ impl_zero_payload_meta!(
 
 // --- Text color ---
 
-/// Creates a metadata `Tin` for text color.
-pub fn text_color_meta(color: impl Into<String>) -> Tin {
-    Tin::new(
+/// Creates a metadata `TinContent` for text color.
+pub fn text_color_meta(color: impl Into<String>) -> TinContent {
+    TinContent::new(
         LABEL_ALHALTE_GENERAST_STYLE_TEXT_COLOR,
         color.into().into_bytes(),
     )
 }
 
-/// Extracts the color string from a text color metadata `Tin`.
-pub fn extract_text_color(tin: &Tin) -> Result<&str, GenerastError> {
+/// Extracts the color string from a text color metadata `TinContent`.
+pub fn extract_text_color(tin: &TinContent) -> Result<&str, GenerastError> {
     if tin.label != LABEL_ALHALTE_GENERAST_STYLE_TEXT_COLOR {
         return Err(GenerastError::LabelMismatch {
             expected: LABEL_ALHALTE_GENERAST_STYLE_TEXT_COLOR,
@@ -221,16 +221,16 @@ pub fn extract_text_color(tin: &Tin) -> Result<&str, GenerastError> {
 
 // --- Pill ---
 
-/// Creates a metadata `Tin` for a pill with a custom background color.
-pub fn pill_meta(bg_color: impl Into<String>) -> Tin {
-    Tin::new(
+/// Creates a metadata `TinContent` for a pill with a custom background color.
+pub fn pill_meta(bg_color: impl Into<String>) -> TinContent {
+    TinContent::new(
         LABEL_ALHALTE_GENERAST_STYLE_PILL,
         bg_color.into().into_bytes(),
     )
 }
 
-/// Extracts the background color string from a pill metadata `Tin`.
-pub fn extract_pill(tin: &Tin) -> Result<&str, GenerastError> {
+/// Extracts the background color string from a pill metadata `TinContent`.
+pub fn extract_pill(tin: &TinContent) -> Result<&str, GenerastError> {
     if tin.label != LABEL_ALHALTE_GENERAST_STYLE_PILL {
         return Err(GenerastError::LabelMismatch {
             expected: LABEL_ALHALTE_GENERAST_STYLE_PILL,
@@ -242,13 +242,13 @@ pub fn extract_pill(tin: &Tin) -> Result<&str, GenerastError> {
 
 // --- Ruby ---
 
-/// Creates a metadata `Tin` for ruby annotation text.
-pub fn ruby_meta(ruby: impl Into<String>) -> Tin {
-    Tin::new(LABEL_ALHALTE_GENERAST_STYLE_RUBY, ruby.into().into_bytes())
+/// Creates a metadata `TinContent` for ruby annotation text.
+pub fn ruby_meta(ruby: impl Into<String>) -> TinContent {
+    TinContent::new(LABEL_ALHALTE_GENERAST_STYLE_RUBY, ruby.into().into_bytes())
 }
 
-/// Extracts the ruby string from a ruby metadata `Tin`.
-pub fn extract_ruby(tin: &Tin) -> Result<&str, GenerastError> {
+/// Extracts the ruby string from a ruby metadata `TinContent`.
+pub fn extract_ruby(tin: &TinContent) -> Result<&str, GenerastError> {
     if tin.label != LABEL_ALHALTE_GENERAST_STYLE_RUBY {
         return Err(GenerastError::LabelMismatch {
             expected: LABEL_ALHALTE_GENERAST_STYLE_RUBY,
@@ -260,16 +260,16 @@ pub fn extract_ruby(tin: &Tin) -> Result<&str, GenerastError> {
 
 // --- Indent ---
 
-/// Creates a metadata `Tin` for indentation by `n` characters (`u32` LE).
-pub fn indent_meta(n: u32) -> Tin {
-    Tin::new(
+/// Creates a metadata `TinContent` for indentation by `n` characters (`u32` LE).
+pub fn indent_meta(n: u32) -> TinContent {
+    TinContent::new(
         LABEL_ALHALTE_GENERAST_STYLE_INDENT,
         n.to_le_bytes().to_vec(),
     )
 }
 
-/// Extracts the indent amount (`u32`) from an indent metadata `Tin`.
-pub fn extract_indent(tin: &Tin) -> Result<u32, GenerastError> {
+/// Extracts the indent amount (`u32`) from an indent metadata `TinContent`.
+pub fn extract_indent(tin: &TinContent) -> Result<u32, GenerastError> {
     if tin.label != LABEL_ALHALTE_GENERAST_STYLE_INDENT {
         return Err(GenerastError::LabelMismatch {
             expected: LABEL_ALHALTE_GENERAST_STYLE_INDENT,
@@ -289,35 +289,37 @@ pub fn extract_indent(tin: &Tin) -> Result<u32, GenerastError> {
 
 // --- Hanging ---
 
-/// Creates a metadata `Tin` for hanging indent `(first, rest)` encoded with postcard.
-pub fn hanging_meta(first: u32, rest: u32) -> Result<Tin, GenerastError> {
-    let payload = postcard::to_allocvec(&(first, rest))?;
-    Ok(Tin::new(LABEL_ALHALTE_GENERAST_STYLE_HANGING, payload))
+/// Creates a metadata `TinContent` for hanging indent `(first, rest)` encoded with postcard.
+pub fn hanging_meta(first: u32, rest: u32) -> Result<TinContent, GenerastError> {
+    Ok(TinContent::from_postcard_label(
+        LABEL_ALHALTE_GENERAST_STYLE_HANGING,
+        &(first, rest),
+    )?)
 }
 
-/// Extracts `(first, rest)` indentation from a hanging indent metadata `Tin`.
-pub fn extract_hanging(tin: &Tin) -> Result<(u32, u32), GenerastError> {
+/// Extracts `(first, rest)` indentation from a hanging indent metadata `TinContent`.
+pub fn extract_hanging(tin: &TinContent) -> Result<(u32, u32), GenerastError> {
     if tin.label != LABEL_ALHALTE_GENERAST_STYLE_HANGING {
         return Err(GenerastError::LabelMismatch {
             expected: LABEL_ALHALTE_GENERAST_STYLE_HANGING,
             actual: tin.label,
         });
     }
-    postcard::from_bytes(&tin.payload).map_err(GenerastError::Postcard)
+    tin.to_postcard().map_err(GenerastError::Tin)
 }
 
 // --- Kerning ---
 
-/// Creates a metadata `Tin` for kerning / auto-wrap every `n` characters (`u32` LE).
-pub fn kerning_meta(n: u32) -> Tin {
-    Tin::new(
+/// Creates a metadata `TinContent` for kerning / auto-wrap every `n` characters (`u32` LE).
+pub fn kerning_meta(n: u32) -> TinContent {
+    TinContent::new(
         LABEL_ALHALTE_GENERAST_STYLE_KERNING,
         n.to_le_bytes().to_vec(),
     )
 }
 
-/// Extracts the kerning character count (`u32`) from a kerning metadata `Tin`.
-pub fn extract_kerning(tin: &Tin) -> Result<u32, GenerastError> {
+/// Extracts the kerning character count (`u32`) from a kerning metadata `TinContent`.
+pub fn extract_kerning(tin: &TinContent) -> Result<u32, GenerastError> {
     if tin.label != LABEL_ALHALTE_GENERAST_STYLE_KERNING {
         return Err(GenerastError::LabelMismatch {
             expected: LABEL_ALHALTE_GENERAST_STYLE_KERNING,
@@ -337,55 +339,59 @@ pub fn extract_kerning(tin: &Tin) -> Result<u32, GenerastError> {
 
 // --- Diceroll ---
 
-/// Encodes a [`DicerollData`] payload into a `Tin` with label `alhalte/generast/diceroll`.
-pub fn diceroll_tin(seed: [u8; 32], expr: DiceExpr) -> Result<Tin, GenerastError> {
+/// Encodes a [`DicerollData`] payload into a `TinContent` with label `alhalte/generast/diceroll`.
+pub fn diceroll_tin(seed: [u8; 32], expr: DiceExpr) -> Result<TinContent, GenerastError> {
     let data = DicerollData { seed, expr };
-    let payload = postcard::to_allocvec(&data)?;
-    Ok(Tin::new(LABEL_ALHALTE_GENERAST_DICEROLL, payload))
+    Ok(TinContent::from_postcard_label(
+        LABEL_ALHALTE_GENERAST_DICEROLL,
+        &data,
+    )?)
 }
 
-/// Extracts [`DicerollData`] from a `Tin` with label `alhalte/generast/diceroll`.
-pub fn extract_diceroll(tin: &Tin) -> Result<DicerollData, GenerastError> {
+/// Extracts [`DicerollData`] from a `TinContent` with label `alhalte/generast/diceroll`.
+pub fn extract_diceroll(tin: &TinContent) -> Result<DicerollData, GenerastError> {
     if tin.label != LABEL_ALHALTE_GENERAST_DICEROLL {
         return Err(GenerastError::LabelMismatch {
             expected: LABEL_ALHALTE_GENERAST_DICEROLL,
             actual: tin.label,
         });
     }
-    postcard::from_bytes(&tin.payload).map_err(GenerastError::Postcard)
+    tin.to_postcard().map_err(GenerastError::Tin)
 }
 
 // --- Judgement ---
 
-/// Encodes a [`JudgementData`] payload into a `Tin` with label `alhalte/generast/judgement`.
-pub fn judgement_tin(data: &JudgementData) -> Result<Tin, GenerastError> {
-    let payload = postcard::to_allocvec(data)?;
-    Ok(Tin::new(LABEL_ALHALTE_JUDGEMENT, payload))
+/// Encodes a [`JudgementData`] payload into a `TinContent` with label `alhalte/generast/judgement`.
+pub fn judgement_tin(data: &JudgementData) -> Result<TinContent, GenerastError> {
+    Ok(TinContent::from_postcard_label(
+        LABEL_ALHALTE_JUDGEMENT,
+        data,
+    )?)
 }
 
-/// Extracts [`JudgementData`] from a `Tin` with label `alhalte/generast/judgement`.
-pub fn extract_judgement(tin: &Tin) -> Result<JudgementData, GenerastError> {
+/// Extracts [`JudgementData`] from a `TinContent` with label `alhalte/generast/judgement`.
+pub fn extract_judgement(tin: &TinContent) -> Result<JudgementData, GenerastError> {
     if tin.label != LABEL_ALHALTE_JUDGEMENT {
         return Err(GenerastError::LabelMismatch {
             expected: LABEL_ALHALTE_JUDGEMENT,
             actual: tin.label,
         });
     }
-    postcard::from_bytes(&tin.payload).map_err(GenerastError::Postcard)
+    tin.to_postcard().map_err(GenerastError::Tin)
 }
 
 // --- Character ID ---
 
-/// Creates a `Tin` containing a character ID mention (`u64` LE).
-pub fn character_id_tin(id: u64) -> Tin {
-    Tin::new(
+/// Creates a `TinContent` containing a character ID mention (`u64` LE).
+pub fn character_id_tin(id: u64) -> TinContent {
+    TinContent::new(
         LABEL_ALHALTE_GENERAST_CHARACTER_ID,
         id.to_le_bytes().to_vec(),
     )
 }
 
-/// Extracts the character ID (`u64`) from a character ID `Tin`.
-pub fn extract_character_id(tin: &Tin) -> Result<u64, GenerastError> {
+/// Extracts the character ID (`u64`) from a character ID `TinContent`.
+pub fn extract_character_id(tin: &TinContent) -> Result<u64, GenerastError> {
     if tin.label != LABEL_ALHALTE_GENERAST_CHARACTER_ID {
         return Err(GenerastError::LabelMismatch {
             expected: LABEL_ALHALTE_GENERAST_CHARACTER_ID,
@@ -405,69 +411,73 @@ pub fn extract_character_id(tin: &Tin) -> Result<u64, GenerastError> {
 
 // --- Fluct ---
 
-/// Encodes a status fluctuation `(character_id, status, delta)` into a `Tin`.
+/// Encodes a status fluctuation `(character_id, status, delta)` into a `TinContent`.
 pub fn fluct_tin(
     character_id: u64,
     status: impl Into<String>,
     delta: i32,
-) -> Result<Tin, GenerastError> {
+) -> Result<TinContent, GenerastError> {
     let data = FluctData {
         character_id,
         status: status.into(),
         delta,
     };
-    let payload = postcard::to_allocvec(&data)?;
-    Ok(Tin::new(LABEL_ALHALTE_GENERAST_FLUCT, payload))
+    Ok(TinContent::from_postcard_label(
+        LABEL_ALHALTE_GENERAST_FLUCT,
+        &data,
+    )?)
 }
 
-/// Extracts [`FluctData`] from a status fluctuation `Tin`.
-pub fn extract_fluct(tin: &Tin) -> Result<FluctData, GenerastError> {
+/// Extracts [`FluctData`] from a status fluctuation `TinContent`.
+pub fn extract_fluct(tin: &TinContent) -> Result<FluctData, GenerastError> {
     if tin.label != LABEL_ALHALTE_GENERAST_FLUCT {
         return Err(GenerastError::LabelMismatch {
             expected: LABEL_ALHALTE_GENERAST_FLUCT,
             actual: tin.label,
         });
     }
-    postcard::from_bytes(&tin.payload).map_err(GenerastError::Postcard)
+    tin.to_postcard().map_err(GenerastError::Tin)
 }
 
 // --- Assign ---
 
-/// Encodes a status assignment `(character_id, status, value)` into a `Tin`.
+/// Encodes a status assignment `(character_id, status, value)` into a `TinContent`.
 pub fn assign_tin(
     character_id: u64,
     status: impl Into<String>,
     value: i32,
-) -> Result<Tin, GenerastError> {
+) -> Result<TinContent, GenerastError> {
     let data = AssignData {
         character_id,
         status: status.into(),
         value,
     };
-    let payload = postcard::to_allocvec(&data)?;
-    Ok(Tin::new(LABEL_ALHALTE_GENERAST_ASSIGN, payload))
+    Ok(TinContent::from_postcard_label(
+        LABEL_ALHALTE_GENERAST_ASSIGN,
+        &data,
+    )?)
 }
 
-/// Extracts [`AssignData`] from a status assignment `Tin`.
-pub fn extract_assign(tin: &Tin) -> Result<AssignData, GenerastError> {
+/// Extracts [`AssignData`] from a status assignment `TinContent`.
+pub fn extract_assign(tin: &TinContent) -> Result<AssignData, GenerastError> {
     if tin.label != LABEL_ALHALTE_GENERAST_ASSIGN {
         return Err(GenerastError::LabelMismatch {
             expected: LABEL_ALHALTE_GENERAST_ASSIGN,
             actual: tin.label,
         });
     }
-    postcard::from_bytes(&tin.payload).map_err(GenerastError::Postcard)
+    tin.to_postcard().map_err(GenerastError::Tin)
 }
 
 // --- Syntax Error ---
 
-/// Creates a `Tin` representing a syntax error with an error message string.
-pub fn syntax_error_tin(msg: impl Into<String>) -> Tin {
-    Tin::new(LABEL_ALHALTE_GENERAST_SYNTAX_ERROR, msg.into().into_bytes())
+/// Creates a `TinContent` representing a syntax error with an error message string.
+pub fn syntax_error_tin(msg: impl Into<String>) -> TinContent {
+    TinContent::new(LABEL_ALHALTE_GENERAST_SYNTAX_ERROR, msg.into().into_bytes())
 }
 
-/// Extracts the error message string from a syntax error `Tin`.
-pub fn extract_syntax_error(tin: &Tin) -> Result<String, GenerastError> {
+/// Extracts the error message string from a syntax error `TinContent`.
+pub fn extract_syntax_error(tin: &TinContent) -> Result<String, GenerastError> {
     if tin.label != LABEL_ALHALTE_GENERAST_SYNTAX_ERROR {
         return Err(GenerastError::LabelMismatch {
             expected: LABEL_ALHALTE_GENERAST_SYNTAX_ERROR,
@@ -476,6 +486,6 @@ pub fn extract_syntax_error(tin: &Tin) -> Result<String, GenerastError> {
     }
     match std::str::from_utf8(&tin.payload) {
         Ok(s) => Ok(s.to_string()),
-        Err(_) => postcard::from_bytes(&tin.payload).map_err(GenerastError::Postcard),
+        Err(_) => tin.to_postcard().map_err(GenerastError::Tin),
     }
 }

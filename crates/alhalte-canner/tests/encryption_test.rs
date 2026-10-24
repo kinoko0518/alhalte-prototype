@@ -4,14 +4,14 @@ use alhalte_canner::{
     decrypt_high_entropy, decrypt_low_entropy, encrypt_high_entropy, encrypt_high_entropy_random,
     encrypt_low_entropy, encrypt_low_entropy_random,
 };
-use tin::{Compression, Encryption, Tin};
+use tin::{Compression, Encryption, TinContent};
 
 // spec: alhalte-canner/encrypt-low-entropy
 #[test]
 fn test_encrypt_decrypt_low_entropy_roundtrip() {
     let room_key = [0x42u8; 32];
     let nonce = [0x07u8; 12];
-    let original_tin = Tin::from_string("Hello, low entropy chat message!");
+    let original_tin = TinContent::from("Hello, low entropy chat message!");
 
     for compression in [
         Compression::None,
@@ -31,15 +31,13 @@ fn test_encrypt_decrypt_low_entropy_roundtrip() {
         let (decrypted_tin, opener, decrypted_id) =
             decrypt_low_entropy(&wire_bytes, &room_key).expect("decryption should succeed");
 
-        assert_eq!(opener.encryption, Encryption::RoomKey);
+        assert_eq!(opener.encryption, Encryption::RoomKey(nonce));
         assert_eq!(opener.compression, compression);
         assert_eq!(tin_id, decrypted_id);
         assert_eq!(decrypted_tin.label, original_tin.label);
         assert_eq!(decrypted_tin.payload, original_tin.payload);
-        assert_eq!(
-            decrypted_tin.as_string().unwrap(),
-            "Hello, low entropy chat message!"
-        );
+        let s: String = decrypted_tin.try_into().unwrap();
+        assert_eq!(s, "Hello, low entropy chat message!");
     }
 }
 
@@ -47,7 +45,7 @@ fn test_encrypt_decrypt_low_entropy_roundtrip() {
 #[test]
 fn test_encrypt_low_entropy_random() {
     let room_key = [0x55u8; 32];
-    let original_tin = Tin::from_u64(123456789);
+    let original_tin = TinContent::from(123456789u64);
 
     let (wire1, id1) = encrypt_low_entropy_random(&original_tin, Compression::None, &room_key)
         .expect("encryption 1 should succeed");
@@ -60,8 +58,10 @@ fn test_encrypt_low_entropy_random() {
 
     let (dec1, _, _) = decrypt_low_entropy(&wire1, &room_key).unwrap();
     let (dec2, _, _) = decrypt_low_entropy(&wire2, &room_key).unwrap();
-    assert_eq!(dec1.as_u64().unwrap(), 123456789);
-    assert_eq!(dec2.as_u64().unwrap(), 123456789);
+    let v1: u64 = dec1.try_into().unwrap();
+    let v2: u64 = dec2.try_into().unwrap();
+    assert_eq!(v1, 123456789);
+    assert_eq!(v2, 123456789);
 }
 
 // spec: alhalte-canner/encrypt-low-entropy
@@ -70,7 +70,7 @@ fn test_decrypt_low_entropy_failures() {
     let room_key = [0x42u8; 32];
     let wrong_key = [0x99u8; 32];
     let nonce = [0x01u8; 12];
-    let original_tin = Tin::from_string("Test failure");
+    let original_tin = TinContent::from("Test failure");
 
     let (wire_bytes, _) =
         encrypt_low_entropy(&original_tin, Compression::None, &room_key, &nonce).unwrap();
@@ -91,7 +91,7 @@ fn test_encrypt_decrypt_high_entropy_roundtrip() {
     let room_key = [0xaau8; 32];
     let wrap_nonce = [0x11u8; 12];
     let payload = vec![0xa5u8; 1000]; // high-entropy-like payload
-    let original_tin = Tin::new(0x1234, payload);
+    let original_tin = TinContent::new(0x1234, payload);
 
     for compression in [
         Compression::None,
@@ -127,7 +127,7 @@ fn test_encrypt_high_entropy_convergent_deduplication() {
     let room_key2 = [0x02u8; 32];
     let wrap_nonce1 = [0xaa; 12];
     let wrap_nonce2 = [0xbb; 12];
-    let original_tin = Tin::from_string("Identical high entropy asset data");
+    let original_tin = TinContent::from("Identical high entropy asset data");
 
     // Two encryptions of identical content with different room keys / wrap nonces
     let out1 =
@@ -157,7 +157,7 @@ fn test_encrypt_high_entropy_convergent_deduplication() {
 #[test]
 fn test_encrypt_high_entropy_random() {
     let room_key = [0x77u8; 32];
-    let original_tin = Tin::from_string("Random wrap nonce test");
+    let original_tin = TinContent::from("Random wrap nonce test");
 
     let out1 = encrypt_high_entropy_random(&original_tin, Compression::Lz4, &room_key).unwrap();
     let out2 = encrypt_high_entropy_random(&original_tin, Compression::Lz4, &room_key).unwrap();
@@ -181,7 +181,7 @@ fn test_decrypt_high_entropy_failures() {
     let room_key = [0x11u8; 32];
     let wrong_key = [0x22u8; 32];
     let wrap_nonce = [0x33u8; 12];
-    let original_tin = Tin::from_string("Fail test");
+    let original_tin = TinContent::from("Fail test");
 
     let out =
         encrypt_high_entropy(&original_tin, Compression::None, &room_key, &wrap_nonce).unwrap();

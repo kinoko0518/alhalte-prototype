@@ -195,7 +195,7 @@ impl Database {
         let wrapped_key: Option<Vec<u8>> = row.get(2)?;
 
         Ok(TinReference {
-            tin_id,
+            tin_id: TinId(tin_id),
             owner: owner_i64 as u64,
             wrapped_key,
         })
@@ -240,7 +240,7 @@ impl Database {
             if blob.len() == 32 {
                 let mut id = [0u8; 32];
                 id.copy_from_slice(&blob);
-                ids.insert(id);
+                ids.insert(TinId(id));
             }
         }
         Ok(ids)

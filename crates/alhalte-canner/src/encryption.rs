@@ -1,7 +1,7 @@
-//! High-entropy and low-entropy encryption routines for `Tin` containers.
+//! High-entropy and low-entropy encryption routines for `TinContent` containers.
 
 use tin::{
-    Compression, Encryption, Opener, Tin, TinId, decode_raw_plaintext_bytes,
+    Compression, Encryption, Opener, TinContent, TinId, decode_raw_plaintext_bytes,
     decrypt_aes_256_gcm_siv, encode_raw_convergent, encode_raw_room_key, encrypt_aes_256_gcm_siv,
 };
 
@@ -27,12 +27,12 @@ pub struct HighEntropyOutput {
 ///
 /// // spec: alhalte-canner/encrypt-low-entropy
 pub fn encrypt_low_entropy(
-    tin: &Tin,
+    tin: &TinContent,
     compression: Compression,
     room_key: &[u8; 32],
     nonce: &[u8; 12],
 ) -> Result<(Vec<u8>, TinId)> {
-    let plaintext = tin.to_plaintext();
+    let plaintext = tin.to_bytes();
     let padded = pad_iso7816_4_padme(&plaintext);
     let (wire_bytes, tin_id) = encode_raw_room_key(&padded, compression, room_key, nonce)?;
     Ok((wire_bytes, tin_id))
@@ -42,7 +42,7 @@ pub fn encrypt_low_entropy(
 ///
 /// // spec: alhalte-canner/encrypt-low-entropy
 pub fn encrypt_low_entropy_random(
-    tin: &Tin,
+    tin: &TinContent,
     compression: Compression,
     room_key: &[u8; 32],
 ) -> Result<(Vec<u8>, TinId)> {
@@ -54,14 +54,17 @@ pub fn encrypt_low_entropy_random(
 /// Decrypts a low-entropy wire-format tin (`0010`) using `room_key` and removes PADMÉ padding.
 ///
 /// // spec: alhalte-canner/encrypt-low-entropy
-pub fn decrypt_low_entropy(wire_bytes: &[u8], room_key: &[u8; 32]) -> Result<(Tin, Opener, TinId)> {
+pub fn decrypt_low_entropy(
+    wire_bytes: &[u8],
+    room_key: &[u8; 32],
+) -> Result<(TinContent, Opener, TinId)> {
     let (padded_plaintext, opener, tin_id) =
         decode_raw_plaintext_bytes(wire_bytes, Some(room_key))?;
-    if opener.encryption != Encryption::RoomKey {
+    if !matches!(opener.encryption, Encryption::RoomKey(_)) {
         return Err(CannerError::InvalidEncryption(opener.encryption));
     }
     let unpadded = unpad_iso7816_4_padme(&padded_plaintext)?;
-    let tin = Tin::from_plaintext(unpadded)?;
+    let tin = TinContent::from_bytes(unpadded)?;
     Ok((tin, opener, tin_id))
 }
 
@@ -72,16 +75,16 @@ pub fn decrypt_low_entropy(wire_bytes: &[u8], room_key: &[u8; 32]) -> Result<(Ti
 ///
 /// // spec: alhalte-canner/encrypt-high-entropy
 pub fn encrypt_high_entropy(
-    tin: &Tin,
+    tin: &TinContent,
     compression: Compression,
     room_key: &[u8; 32],
     wrap_nonce: &[u8; 12],
 ) -> Result<HighEntropyOutput> {
-    let plaintext = tin.to_plaintext();
+    let plaintext = tin.to_bytes();
     let (tin_bytes, tin_id, convergent_key) = encode_raw_convergent(&plaintext, compression)?;
 
     // Wrap the 32-byte convergent key: AES-256-GCM-SIV produces 32B ciphertext + 16B tag = 48B
-    let ciphertext = encrypt_aes_256_gcm_siv(room_key, wrap_nonce, &convergent_key)?;
+    let ciphertext = encrypt_aes_256_gcm_siv(room_key, wrap_nonce, convergent_key.as_slice())?;
     let mut wrapped_key = Vec::with_capacity(12 + ciphertext.len());
     wrapped_key.extend_from_slice(wrap_nonce);
     wrapped_key.extend_from_slice(&ciphertext);
@@ -97,7 +100,7 @@ pub fn encrypt_high_entropy(
 ///
 /// // spec: alhalte-canner/encrypt-high-entropy
 pub fn encrypt_high_entropy_random(
-    tin: &Tin,
+    tin: &TinContent,
     compression: Compression,
     room_key: &[u8; 32],
 ) -> Result<HighEntropyOutput> {
@@ -114,7 +117,7 @@ pub fn decrypt_high_entropy(
     wire_bytes: &[u8],
     wrapped_key: &[u8],
     room_key: &[u8; 32],
-) -> Result<(Tin, Opener, TinId)> {
+) -> Result<(TinContent, Opener, TinId)> {
     if wrapped_key.len() < 28 {
         return Err(CannerError::InvalidWrappedKeyLength(wrapped_key.len()));
     }
@@ -129,7 +132,7 @@ pub fn decrypt_high_entropy(
     let mut convergent_key = [0u8; 32];
     convergent_key.copy_from_slice(&decrypted_key);
 
-    let (tin, opener, tin_id) = Tin::decode(wire_bytes, Some(&convergent_key))?;
+    let (tin, opener, tin_id) = TinContent::decode(wire_bytes, Some(&convergent_key))?;
     if opener.encryption != Encryption::Convergent {
         return Err(CannerError::InvalidEncryption(opener.encryption));
     }
