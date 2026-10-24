@@ -119,3 +119,7 @@ export const LABEL_PRIMITIVE_U32 = labelHash('primitive/u32');
 export const LABEL_PRIMITIVE_U64 = labelHash('primitive/u64');
 export const LABEL_ALHALTE_UNIX_TIME = labelHash('alhalte/unix-time');
 export const LABEL_ALHALTE_TIN_ID = labelHash('alhalte/tin-id');
+export const LABEL_IMAGE_WEBP = labelHash('vendor/image/webp');
+export const LABEL_AUDIO_OPUS = labelHash('vendor/audio/opus');
+export const LABEL_LOG_BIBLIO = labelHash('alhalte/banquette/log/biblio');
+export const LABEL_LOG_CHUNK = labelHash('alhalte/banquette/log/chunk');

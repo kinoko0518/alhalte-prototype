@@ -813,19 +813,16 @@ pub fn create_router(state: AppState) -> Router {
                 } else {
                     "no-cache"
                 };
-                spa_service
-                    .oneshot(request)
-                    .await
-                    .map(|response| {
-                        let mut response = axum::response::IntoResponse::into_response(response);
-                        if response.status().is_success() {
-                            response.headers_mut().insert(
-                                axum::http::header::CACHE_CONTROL,
-                                axum::http::HeaderValue::from_static(cache_control),
-                            );
-                        }
-                        response
-                    })
+                spa_service.oneshot(request).await.map(|response| {
+                    let mut response = axum::response::IntoResponse::into_response(response);
+                    if response.status().is_success() {
+                        response.headers_mut().insert(
+                            axum::http::header::CACHE_CONTROL,
+                            axum::http::HeaderValue::from_static(cache_control),
+                        );
+                    }
+                    response
+                })
             }
         });
         router = router.fallback_service(spa);

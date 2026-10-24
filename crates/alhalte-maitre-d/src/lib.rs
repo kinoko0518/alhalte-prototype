@@ -98,5 +98,6 @@ pub use session::{
 #[cfg(unix)]
 pub use spawner::InProcessBanquetteSpawner;
 pub use spawner::{
-    BanquetteEndpoint, BanquetteSpawner, ProcessBanquetteSpawner, resolve_banquette_bin,
+    BanquetteEndpoint, BanquetteSpawner, DEFAULT_SHUTDOWN_TIMEOUT, ProcessBanquetteSpawner,
+    resolve_banquette_bin,
 };

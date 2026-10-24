@@ -6,7 +6,8 @@
  */
 
 import { CellarError } from '../errors.js';
-import type { CellarClient, CellarResponse } from '../types.js';
+import { bytesToHex } from '../crypto.js';
+import type { CellarClient, CellarResponse, CellarStoreResponse } from '../types.js';
 
 export type { CellarClient, CellarResponse };
 
@@ -93,6 +94,70 @@ export class HttpCellarClient implements CellarClient {
 
     return { tinBytes, wrappedKey };
   }
+
+  async storeTin(
+    tinId: string,
+    tinBytes: Uint8Array,
+    wrappedKey?: Uint8Array | null,
+  ): Promise<CellarStoreResponse> {
+    const handshakeUrl = `${this.baseUrl}/store`;
+    let handshakeResp: Response;
+    try {
+      handshakeResp = await this.fetchFn(handshakeUrl, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          ...this.headers,
+        },
+        body: JSON.stringify({
+          tin_id: tinId.toLowerCase(),
+          size: tinBytes.length,
+          ...(wrappedKey ? { wrapped_key: bytesToHex(wrappedKey) } : {}),
+        }),
+      });
+    } catch (err) {
+      throw new CellarError(`Failed to connect to cellar store handshake: ${String(err)}`);
+    }
+
+    if (!handshakeResp.ok) {
+      throw new CellarError(
+        `Cellar store handshake failed with HTTP ${handshakeResp.status}`,
+        handshakeResp.status,
+      );
+    }
+
+    const handshakeData = (await handshakeResp.json()) as {
+      result?: 'upload_required' | 'deduplicated' | 'already_owned';
+    };
+
+    if (handshakeData.result === 'upload_required') {
+      const uploadUrl = `${this.baseUrl}/store/${encodeURIComponent(tinId.toLowerCase())}`;
+      let uploadResp: Response;
+      try {
+        uploadResp = await this.fetchFn(uploadUrl, {
+          method: 'PUT',
+          headers: {
+            'Content-Type': 'application/octet-stream',
+            ...this.headers,
+          },
+          body: tinBytes as unknown as BodyInit,
+        });
+      } catch (err) {
+        throw new CellarError(`Failed to upload tin to cellar: ${String(err)}`);
+      }
+      if (!uploadResp.ok) {
+        throw new CellarError(
+          `Cellar store upload failed with HTTP ${uploadResp.status}`,
+          uploadResp.status,
+        );
+      }
+    }
+
+    return {
+      tinId: tinId.toLowerCase(),
+      result: handshakeData.result ?? 'upload_required',
+    };
+  }
 }
 
 /**
@@ -115,6 +180,16 @@ export class InMemoryCellarClient implements CellarClient {
       wrappedKey: wrappedKey ? new Uint8Array(wrappedKey) : null,
     });
   }
+
+  async storeTin(
+    tinId: string,
+    tinBytes: Uint8Array,
+    wrappedKey?: Uint8Array | null,
+  ): Promise<CellarStoreResponse> {
+    this.store(tinId, tinBytes, wrappedKey);
+    return { tinId: tinId.toLowerCase(), result: 'already_owned' };
+  }
+
 
   async fetchTin(tinId: string): Promise<CellarResponse> {
     this.requestCount++;

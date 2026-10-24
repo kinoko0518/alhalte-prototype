@@ -1,13 +1,15 @@
 /**
- * Account profile retrieval, Google sign-in flow, and sign-out helpers for
+ * Account profile retrieval, sign-in flow, and sign-out helpers for
  * `@alhalte/argenterie`.
  *
  * Authentication is owned by `alhalte-maitre-d`. The browser navigates to
- * `GET /auth/login?return_to=<absolute-url>`; maitre-d issues a single-use
- * state, sends Google the fixed `{public_url}/auth/google/callback` redirect
- * URI (never the argenterie origin / port), and redirects back to `return_to`
- * with a `session_id` cookie. The app then calls `GET /api/session` to learn the
- * account and stores it in the same places the room socket reads.
+ * `GET /auth/login?return_to=<absolute-url>`; depending on server configuration,
+ * maitre-d either runs the Google OAuth flow (issuing a single-use state and
+ * using its fixed `{public_url}/auth/google/callback` redirect URI) or redirects
+ * to the local password login screen (`/login?return_to=...`). Once signed in
+ * with a `session_id` cookie and redirected back to `return_to`, the app calls
+ * `GET /api/session` (`completePendingSignIn`) to learn the account and stores
+ * it in the same places the room socket reads.
  *
  * Browsers cannot send a URL fragment to the server, so the complete return URL
  * (room key fragment included) is parked in `sessionStorage` before leaving and
@@ -15,10 +17,11 @@
  * loses an invitation URL.
  *
  * References:
- * - ARCHITECTURE.md: `## alhalte-argenterie -> ### アカウントUI / Googleサインイン`
- * - crates/alhalte-maitre-d/ARCHITECTURE.md: `### Google 認証`
+ * - web/alhalte-argenterie/ARCHITECTURE.md: `### ローカルログイン画面とサインイン復帰（Issue #294）`, `### アカウント UI / サインインフロー（Issue #294）`
+ * - crates/alhalte-maitre-d/ARCHITECTURE.md: `### サインイン（Google OAuth / ローカルログイン）とセッション復元（Issue #294）`
  * - GitHub Issue #116: アカウントに関するUIを追加
  * - GitHub Issue #188: Google サインインを maitre-d 経由にする
+ * - GitHub Issue #294: completeGoogleSignIn の命名が Google 固有でなく認証モード抽象化に反する
  */
 
 import {
@@ -30,8 +33,13 @@ import {
   saveSessionId,
 } from './session.js';
 
-/** sessionStorage key holding the full URL (fragment included) to restore after OAuth. */
-export const OAUTH_RETURN_URL_STORAGE_KEY = 'alhalte:oauth-return-url';
+/** sessionStorage key holding the full URL (fragment included) to restore after sign-in. */
+export const SIGN_IN_RETURN_URL_STORAGE_KEY = 'alhalte:oauth-return-url';
+
+/**
+ * Alias for [`SIGN_IN_RETURN_URL_STORAGE_KEY`] kept for compatibility.
+ */
+export const OAUTH_RETURN_URL_STORAGE_KEY = SIGN_IN_RETURN_URL_STORAGE_KEY;
 
 /** Account profile returned by `GET /api/account/{account_id}`. */
 export interface AccountProfile {
@@ -152,17 +160,22 @@ export async function getAccountProfile(
   return normalizeAccountProfile((await res.json()) as AccountProfile);
 }
 
-/** Options for starting Google OAuth. */
-export interface BeginGoogleSignInOptions {
+/** Options for starting sign-in via `maitre-d`. */
+export interface BeginSignInOptions {
   /** Optional API base URL (the origin that proxies `/auth` to maitre-d). */
   baseUrl?: string;
   /** Injectable navigation function for tests. */
   navigate?: (url: string) => void;
-  /** Google `prompt` parameter. `select_account` is used when switching. */
+  /** Optional `prompt` hint (`select_account` is used when switching accounts). */
   prompt?: 'select_account' | 'consent' | 'none' | null;
   /** Injectable storage for tests. */
   storage?: Storage;
 }
+
+/**
+ * @deprecated Use [`BeginSignInOptions`] instead (Issue #294).
+ */
+export type BeginGoogleSignInOptions = BeginSignInOptions;
 
 function getSessionStorage(storage?: Storage): Storage | null {
   if (storage) return storage;
@@ -174,7 +187,7 @@ function safeSessionSet(storage: Storage | null, key: string, value: string): vo
   try {
     storage?.setItem(key, value);
   } catch {
-    // Storage may be unavailable in private browsing; OAuth still works
+    // Storage may be unavailable in private browsing; sign-in still works
     // without the return-URL restore, which is best-effort.
   }
 }
@@ -212,17 +225,18 @@ function withoutFragment(url: string): string {
 }
 
 /**
- * Starts the Google OAuth redirect flow through `maitre-d`.
+ * Starts the sign-in flow through `maitre-d` (Issue #294).
  *
  * The complete return URL (fragment included) is stored in `sessionStorage`,
  * then the browser navigates to `GET /auth/login?return_to=<fragment-free URL>`.
- * maitre-d owns the OAuth state and sends Google its fixed callback URL, so the
- * argenterie origin / port is never part of the redirect URI.
+ * `maitre-d` handles the concrete authentication mode (Google OAuth redirect or
+ * local password `/login` screen), so callers stay independent of the active
+ * authentication backend.
  *
  * @returns The maitre-d login URL that was navigated to.
  */
-export async function beginGoogleSignIn(
-  options: BeginGoogleSignInOptions = {},
+export async function beginSignIn(
+  options: BeginSignInOptions = {},
 ): Promise<string> {
   if (typeof window === 'undefined') {
     throw new Error('window is not available');
@@ -230,7 +244,7 @@ export async function beginGoogleSignIn(
 
   const storage = getSessionStorage(options.storage);
   const returnUrl = currentReturnUrl(window.location);
-  safeSessionSet(storage, OAUTH_RETURN_URL_STORAGE_KEY, returnUrl);
+  safeSessionSet(storage, SIGN_IN_RETURN_URL_STORAGE_KEY, returnUrl);
 
   const params = new URLSearchParams({ return_to: withoutFragment(returnUrl) });
   if (options.prompt) {
@@ -249,8 +263,13 @@ export async function beginGoogleSignIn(
   return loginUrl;
 }
 
-/** Options for completing Google OAuth. */
-export interface CompleteGoogleSignInOptions {
+/**
+ * @deprecated Use [`beginSignIn`] instead (Issue #294).
+ */
+export const beginGoogleSignIn = beginSignIn;
+
+/** Options for completing a pending sign-in. */
+export interface CompletePendingSignInOptions {
   /** Optional API base URL. */
   baseUrl?: string;
   /** Injectable fetch implementation for tests. */
@@ -258,6 +277,11 @@ export interface CompleteGoogleSignInOptions {
   /** Injectable storage for tests. */
   storage?: Storage;
 }
+
+/**
+ * @deprecated Use [`CompletePendingSignInOptions`] instead (Issue #294).
+ */
+export type CompleteGoogleSignInOptions = CompletePendingSignInOptions;
 
 /** Converts a stored absolute URL into a same-origin path for `replaceState`. */
 function restoreTarget(stored: string, origin: string): string | null {
@@ -273,13 +297,14 @@ function restoreTarget(stored: string, origin: string): string | null {
 }
 
 /**
- * Completes Google OAuth after maitre-d redirects back to the app.
+ * Completes a pending sign-in after `maitre-d` (or `LoginScreen`) redirects
+ * back to the app (Issue #294).
  *
- * The callback sets the `session_id` cookie, so this calls `GET /api/session`
+ * Sign-in sets the `session_id` cookie, so this calls `GET /api/session`
  * (cookie only; a stale `X-Alhalte-Session` header must not win) to resolve the
  * account. It then stores the account and session in the same locations used by
- * the room socket, restores the pre-OAuth URL (including the room key fragment)
- * and returns the account profile.
+ * the room socket, restores the pre-sign-in URL (including the room key
+ * fragment), and returns the account profile.
  *
  * Returns `null` when no sign-in is pending or the callback left no valid
  * session. Never throws for an unsigned user.
@@ -289,8 +314,8 @@ function restoreTarget(stored: string, origin: string): string | null {
  * Throws when `/api/session` fails for a reason other than 401, or when the
  * response is missing the account/session.
  */
-export async function completeGoogleSignIn(
-  options: CompleteGoogleSignInOptions = {},
+export async function completePendingSignIn(
+  options: CompletePendingSignInOptions = {},
 ): Promise<AccountProfile | null> {
   if (typeof window === 'undefined') {
     return null;
@@ -299,7 +324,7 @@ export async function completeGoogleSignIn(
   const storage = getSessionStorage(options.storage);
   let returnUrl: string | null = null;
   try {
-    returnUrl = storage?.getItem(OAUTH_RETURN_URL_STORAGE_KEY) ?? null;
+    returnUrl = storage?.getItem(SIGN_IN_RETURN_URL_STORAGE_KEY) ?? null;
   } catch {
     // Ignore storage read errors; without a pending sign-in there is nothing
     // to complete.
@@ -320,19 +345,19 @@ export async function completeGoogleSignIn(
   });
 
   if (res.status === 401) {
-    safeSessionRemove(storage, OAUTH_RETURN_URL_STORAGE_KEY);
+    safeSessionRemove(storage, SIGN_IN_RETURN_URL_STORAGE_KEY);
     return null;
   }
   if (!res.ok) {
-    throw new Error(`Failed to complete Google sign-in: ${res.status} ${res.statusText}`);
+    throw new Error(`Failed to complete sign-in: ${res.status} ${res.statusText}`);
   }
 
   const data = (await res.json()) as SessionResponse;
   if (!data.account || data.session_id === undefined || data.session_id === null) {
-    throw new Error('Google sign-in response is missing account or session');
+    throw new Error('Sign-in response is missing account or session');
   }
 
-  // The callback already set the `session_id` cookie to the exact decimal
+  // The sign-in step already set the `session_id` cookie to the exact decimal
   // value. Prefer that value over the JSON body: an older maitre-d serialized
   // the 64-bit ID as a JSON number, which `JSON.parse` rounds above
   // `Number.MAX_SAFE_INTEGER`, and storing the rounded ID would make every
@@ -351,13 +376,18 @@ export async function completeGoogleSignIn(
     }
   }
 
-  safeSessionRemove(storage, OAUTH_RETURN_URL_STORAGE_KEY);
+  safeSessionRemove(storage, SIGN_IN_RETURN_URL_STORAGE_KEY);
 
   return normalizeAccountProfile(data.account);
 }
 
 /**
- * Removes the stored account, session, and pending OAuth return URL.
+ * @deprecated Use [`completePendingSignIn`] instead (Issue #294).
+ */
+export const completeGoogleSignIn = completePendingSignIn;
+
+/**
+ * Removes the stored account, session, and pending sign-in return URL.
  *
  * The room key fragment is intentionally untouched; signing out must not lose
  * an invitation URL.
@@ -375,6 +405,6 @@ export function signOut(): void {
     document.cookie = 'session_id=; path=/; max-age=0; SameSite=Lax';
   }
   if (typeof sessionStorage !== 'undefined') {
-    safeSessionRemove(sessionStorage, OAUTH_RETURN_URL_STORAGE_KEY);
+    safeSessionRemove(sessionStorage, SIGN_IN_RETURN_URL_STORAGE_KEY);
   }
 }
