@@ -49,6 +49,7 @@
     buildBgmTrackState,
     createDefaultJuices,
     downloadSceneBackground,
+    generateSceneId,
     getBgmRemovedSlots,
     getNormalizedBgmSlots,
     hasBgmTrack,
@@ -75,6 +76,7 @@
   import AssetPickerModal from './Control/AssetPickerModal.svelte';
   import CharacterEditModal from './Control/CharacterEditModal.svelte';
   import ControlPanel from './Control/ControlPanel.svelte';
+  import SceneMoveModal from './Control/SceneMoveModal.svelte';
   import FieldPanel from './Field/FieldPanel.svelte';
   import GateScreen from './Gate/GateScreen.svelte';
   import HomeScreen from './Home/HomeScreen.svelte';
@@ -95,7 +97,11 @@
     type SceneSummary,
   } from '../utils/roomSocket.js';
   import { getOutbox, type OutboxEntry } from '../utils/outbox.js';
-  import { isCharacterOwnedBy, normalizeAccountId } from '../utils/characterActions.js';
+  import {
+    isCharacterOwnedBy,
+    normalizeAccountId,
+    speakableCharacters,
+  } from '../utils/characterActions.js';
   import { resolveRoomKey } from '../utils/cellarTransfer.js';
   import {
     getSavedAccountId,
@@ -442,7 +448,42 @@
   // history reconstructed from the came/gone log records (Issue #162). The
   // reconciliation drops a live movement once its log record has loaded.
   let movements = $derived(reconcileMovements(liveMovements, logMovements));
-  let selectedCharacterId = $state<string | undefined>(characters[0]?.id);
+  let selectedCharacterId = $state<string | undefined>(undefined);
+
+  /**
+   * Characters the caller may speak as (Issue #271).
+   *
+   * Only these reach the footer's speaker picker; the character management tab
+   * keeps the full `characters` list. `selectedCharacterId` is kept inside this
+   * list so the default speaker can never be another account's character.
+   */
+  let speakable = $derived(
+    speakableCharacters(characters, effectiveRole, currentAccountId),
+  );
+
+  // Keep the selected speaker speakable (or `undefined` = narration) whenever
+  // the character list, the role or the account changes.
+  $effect(() => {
+    const available = speakable;
+    if (available.length === 0) {
+      if (selectedCharacterId !== undefined) selectedCharacterId = undefined;
+      return;
+    }
+    if (!selectedCharacterId || !available.some((c) => c.id === selectedCharacterId)) {
+      selectedCharacterId = available[0]?.id;
+    }
+  });
+
+  /**
+   * Selects the speaker from the footer picker (Issue #271).
+   *
+   * Only a speakable character may become the speaker; anything else is ignored
+   * so a stale click cannot select another account's character.
+   */
+  function handleSelectSpeaker(characterId: string): void {
+    if (!speakable.some((character) => character.id === characterId)) return;
+    selectedCharacterId = characterId;
+  }
 
   /**
    * Room key used for cellar transfers (Issue #109 / #145 / #156).
@@ -626,6 +667,83 @@
   function handleCloseCharacterEdit() {
     if (characterSaving) return;
     closeCharacterEditPanel();
+  }
+
+  // ---------------------------------------------------------------------------
+  // 「キャラクターを移動」 modal (Issue #269)
+  // ---------------------------------------------------------------------------
+  /**
+   * Character whose root-hoisted move modal is open (`null` = closed).
+   *
+   * Like `activeCharacterEdit`, this is a second slot next to `activeOverlay`:
+   * the character tab requests it, and the modal is rendered at the root so the
+   * scene switcher is not clipped by the control panel / sheet.
+   */
+  let activeMoveCharacter = $state<Character | null>(null);
+
+  /** Scene currently holding the modal's character (`null` = 未所属). */
+  let activeMoveCharacterSceneId = $derived.by(() => {
+    const character = activeMoveCharacter;
+    if (!character) return null;
+    return scenes.find((scene) => scene.members.includes(character.id))?.id ?? null;
+  });
+
+  /**
+   * Opens the move modal for a row (admin-only: moving is a scene management
+   * action). Participants and viewers have no move button at all.
+   */
+  function handleRequestMoveCharacter(character: Character) {
+    if (!canManageScenes) return;
+    activeMoveCharacter = character;
+  }
+
+  /** Closes the modal unless a move is still waiting for its acknowledgement. */
+  function handleCloseMoveCharacter() {
+    if (sceneActionPending !== null) return;
+    activeMoveCharacter = null;
+  }
+
+  /**
+   * Modal switcher → existing scene: move only (no `CreateScene`).
+   *
+   * Selecting the scene that already holds the character is a no-op: it must not
+   * emit a `MoveCharacter` that would write a self-loop into the scene graph.
+   * `currentSceneId` is never changed (Issue #228): moving a character is a
+   * curation action, not a view switch.
+   */
+  async function handleMoveCharacterToScene(
+    character: Character,
+    sceneId: string,
+  ): Promise<boolean> {
+    const target = scenes.find((scene) => scene.id === sceneId);
+    if (!target) return false;
+    if (target.members.includes(character.id)) {
+      activeMoveCharacter = null;
+      return true;
+    }
+    const result = await handleMoveMember(character.id, target.name, sceneId);
+    if (result !== true) return false;
+    activeMoveCharacter = null;
+    return true;
+  }
+
+  /**
+   * Modal switcher → unknown name: create the scene at the switcher-generated id
+   * and then move (both acknowledgements, in that order).
+   *
+   * If the `CreateScene` ack succeeds but the move fails, the (empty) scene stays
+   * on the server; the local list reflects it through the server's `SceneList`
+   * broadcast and the failure is reported without moving anything.
+   */
+  async function handleMoveCharacterToNewScene(
+    character: Character,
+    name: string,
+    sceneId: string,
+  ): Promise<boolean> {
+    const result = await handleMoveMember(character.id, name, undefined, sceneId);
+    if (result !== true) return false;
+    activeMoveCharacter = null;
+    return true;
   }
 
   const chunkManager = new ChunkLogManager();
@@ -866,6 +984,14 @@
    */
   let pipelineWarning = $state<string | null>(null);
   /**
+   * Visible reason for a message the server refused because the speaker belongs
+   * to another account (Issue #271). Cleared on the next send attempt.
+   */
+  let sendWarning = $state<string | null>(null);
+  /** Copy shown when banquette answers `SpeakerNotOwned`. */
+  const SPEAKER_NOT_OWNED_WARNING =
+    '他のアカウントのキャラクターを話者にしていたため、この発言は送信できませんでした。話者を選び直してください。';
+  /**
    * `kind: 'message'` entries of the active room's durable outbox, projected for
    * inline rendering in `LogTab` (Issue #148).
    *
@@ -993,7 +1119,36 @@
         if (!roomSocket || !roomSocket.isConnected) {
           throw new Error('room socket is not connected');
         }
-        await roomSocket.requestAppendLog(sceneId, record);
+        // Issue #271: a queued message may name a speaker the caller can no
+        // longer voice (character deleted, ownership changed, role downgraded).
+        // Convert it to narration once instead of replaying an impersonation.
+        const speakerId = record.speakerId;
+        const canSpeakAsSelected =
+          speakerId === undefined || speakable.some((c) => c.id === speakerId);
+        if (!canSpeakAsSelected) {
+          console.warn(
+            'Sending a queued message as narration; its speaker is not speakable (Issue #271):',
+            entry.id,
+          );
+        }
+        const deliverable: LogRecord = canSpeakAsSelected
+          ? record
+          : { ...record, speaker: 'Anonymous', speakerId: undefined };
+        try {
+          await roomSocket.requestAppendLog(sceneId, deliverable);
+        } catch (err) {
+          // Non-retryable: replaying cannot fix an ownership mismatch, so the
+          // entry is dropped instead of staying queued for up to 30 days.
+          if (err instanceof ServerOperationError && err.code === 'SpeakerNotOwned') {
+            console.warn(
+              'Dropping a queued message refused as SpeakerNotOwned (Issue #271):',
+              entry.id,
+            );
+            sendWarning = SPEAKER_NOT_OWNED_WARNING;
+            return true;
+          }
+          throw err;
+        }
         return true;
       });
     } catch (err) {
@@ -1120,9 +1275,10 @@
     // Replace even when the list is empty: the server list is authoritative and
     // a room may legitimately end up with zero characters.
     characters = list;
-    // Keep the selected character valid (or fall back to the first one).
-    if (!selectedCharacterId || !characters.some((c) => c.id === selectedCharacterId)) {
-      selectedCharacterId = characters[0]?.id;
+    // Keep the selected speaker inside the speakable list; the effect above also
+    // repairs it, but doing it here keeps the footer correct for the same tick.
+    if (!selectedCharacterId || !speakable.some((c) => c.id === selectedCharacterId)) {
+      selectedCharacterId = speakable[0]?.id;
     }
   }
 
@@ -1174,7 +1330,7 @@
       sc.members = sc.members.filter((id) => id !== characterId);
     }
     if (selectedCharacterId === characterId) {
-      selectedCharacterId = characters[0]?.id;
+      selectedCharacterId = speakable[0]?.id;
     }
     // Drop any pending piece state so a re-created id cannot inherit a ghost.
     for (const states of pieceStatesByScene.values()) {
@@ -1197,7 +1353,9 @@
     } else {
       characters = [...characters, decoded];
     }
-    if (!selectedCharacterId) selectedCharacterId = decoded.id;
+    if (!selectedCharacterId && speakable.some((character) => character.id === decoded.id)) {
+      selectedCharacterId = decoded.id;
+    }
     // The per-scene piece state (`piece::<id>::placed` / `pos`) stays
     // authoritative for placement; re-apply it after the character attributes.
     applyPieceStatesToCharacters(currentSceneId);
@@ -2843,8 +3001,7 @@
     if (!beginSceneAction('create')) return;
 
     try {
-      const newId = `scene-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
-      const juices = inheritJuice ? inheritJuices(currentScene.juices) : createDefaultJuices();
+      const newId = generateSceneId();
       const socket = roomSocket;
 
       if (!socket || !socket.isConnected) {
@@ -2852,21 +3009,74 @@
       }
 
       await socket.requestCreateScene(newId, inheritJuice, name);
-
-      pendingSceneListIds.add(newId);
-      const alreadyListed = scenes.find((scene) => scene.id === newId);
-      if (alreadyListed) {
-        // A `SceneList` broadcast created the placeholder while we were waiting.
-        alreadyListed.name = name;
-        alreadyListed.juices = juices;
-      } else {
-        scenes = [
-          ...scenes,
-          { id: newId, name, juices, viewTransform: { x: 0, y: 0, scale: 1 }, members: [] },
-        ];
-      }
+      createSceneAcked(newId, name, inheritJuice);
       currentSceneId = newId;
       applyPieceStatesToCharacters(newId);
+      return true;
+    } catch (error) {
+      return failSceneAction(error, 'create');
+    } finally {
+      sceneActionPending = null;
+    }
+  }
+
+  /**
+   * Commits a scene the server acknowledged with `SceneCreated`.
+   *
+   * Shared by every creation path (scene settings tab, header scene switcher,
+   * move modal) so the local placeholder, the `SceneList`-race protection and
+   * the inherited / default Juices cannot drift. A scene the `SceneList`
+   * broadcast already added is renamed / re-juiced in place instead of being
+   * duplicated.
+   */
+  function createSceneAcked(sceneId: string, name: string, inheritJuice: boolean): Scene {
+    const juices = inheritJuice ? inheritJuices(currentScene.juices) : createDefaultJuices();
+    // The server's `SceneList` broadcast may still be in flight; keep the freshly
+    // acknowledged scene until a list actually contains it.
+    pendingSceneListIds.add(sceneId);
+    const alreadyListed = scenes.find((scene) => scene.id === sceneId);
+    if (alreadyListed) {
+      alreadyListed.name = name;
+      alreadyListed.juices = juices;
+      return alreadyListed;
+    }
+    const created: Scene = {
+      id: sceneId,
+      name,
+      juices,
+      viewTransform: { x: 0, y: 0, scale: 1 },
+      members: [],
+    };
+    scenes = [...scenes, created];
+    return created;
+  }
+
+  /**
+   * Creates a scene at a caller-chosen id and switches to it (Issue #269).
+   *
+   * Used by the header's scene switcher (Enter on an unknown name, admin only)
+   * and by the move modal: the switcher generates the id so it can refer to the
+   * scene it just created. The switch happens with {@link handleSelectScene}
+   * after the `SceneCreated` ack, so the field enters the new scene exactly like
+   * a normal scene selection (the scene settings tab's own create path only
+   * sets `currentSceneId`).
+   */
+  async function handleCreateSceneAt(name: string, sceneId: string): Promise<boolean | void> {
+    // The switcher reports `false` as a failure, so a no-op for a non-admin or a
+    // concurrent action must not look like a successful creation.
+    if (!canManageScenes) return false;
+    if (!beginSceneAction('create')) return false;
+
+    try {
+      const socket = roomSocket;
+      if (!socket || !socket.isConnected) {
+        throw new Error('ルームに接続していないため、シーンを作成できません');
+      }
+      // Inherit the current scene's Juices: a scene created from the scene
+      // search is a sibling view of the current one (Issue #269).
+      await socket.requestCreateScene(sceneId, true, name);
+      createSceneAcked(sceneId, name, true);
+      handleSelectScene(sceneId);
       return true;
     } catch (error) {
       return failSceneAction(error, 'create');
@@ -2960,25 +3170,29 @@
 
   /**
    * Moves a character to another scene (Issue #109 / sub-issue #143, #159, #225,
-   * #228).
+   * #228, #269).
    *
-   * The target is resolved **id-first**: when `targetSceneId` is given (the
-   * character list's 「別シーンに配置」 menu), only an existing scene with that
-   * id is accepted and no scene is created. Without it the previous name-based
-   * path applies and an unknown name creates the scene first: `MoveCharacter`
-   * alone would let banquette name the implicit scene after its internal id
-   * (Issue #225).
+   * The target is resolved **id-first**: when `targetSceneId` is given (the move
+   * modal's existing-scene rows), only an existing scene with that id is
+   * accepted and no scene is created. Without it the name-based path applies and
+   * an unknown name creates the scene first: `MoveCharacter` alone would let
+   * banquette name the implicit scene after its internal id (Issue #225).
+   * `createSceneId` pins the id of that new scene (Issue #269), so the
+   * switcher-generated id is used for both `CreateScene` and `MoveCharacter`.
    *
    * The local model is only replaced after every request succeeded (the create
-   * when needed, then the move). Without a connected socket the move fails
-   * instead of mutating the local model. Scene membership is authoritative on
-   * the server (`SceneInfo`) since Issue #160, so no `character::<id>::scene`
-   * state mirror is written.
+   * when needed, then the move). If the create is acknowledged but the move
+   * fails, the (empty) destination scene stays on the server and reaches this
+   * client through `SceneList`; the character is not moved. Without a connected
+   * socket the move fails instead of mutating the local model. Scene membership
+   * is authoritative on the server (`SceneInfo`) since Issue #160, so no
+   * `character::<id>::scene` state mirror is written.
    */
   async function handleMoveMember(
     characterId: string,
     targetSceneName: string,
     targetSceneId?: string,
+    createSceneId?: string,
   ): Promise<boolean | void> {
     if (!canManageScenes) return;
     if (!beginSceneAction(`move:${characterId}`)) return;
@@ -2988,7 +3202,7 @@
         (scenes.find((scene) => scene.members.includes(characterId)) || currentScene).id;
       const result = targetSceneId
         ? moveMemberToSceneById(characterId, targetSceneId, scenes)
-        : moveMemberToScene(characterId, targetSceneName, currentScene, scenes);
+        : moveMemberToScene(characterId, targetSceneName, currentScene, scenes, createSceneId);
       if (!result) {
         // The id-first path operates on existing scenes only (Issue #228).
         return failSceneAction(
@@ -3030,8 +3244,8 @@
   /**
    * Resolves a member move against an **existing** target scene id.
    *
-   * Used by the character list's 「別シーンに配置」 menu so two scenes with the
-   * same display name can never be confused and no scene is created implicitly.
+   * Used by the move modal's existing-scene rows so two scenes with the same
+   * display name can never be confused and no scene is created implicitly.
    * Returns `null` when the id is not in the local authoritative list.
    */
   function moveMemberToSceneById(
@@ -3050,21 +3264,6 @@
       targetScene.members.push(characterId);
     }
     return { updatedScenes, targetScene, isNewSceneCreated: false };
-  }
-
-  /**
-   * Entry point for the character tab's 「別シーンに配置」 (Issue #228).
-   *
-   * Resolves the display name of the target scene so the App move path still
-   * carries a human-readable name, but keeps the id authoritative.
-   */
-  function handleCharacterMoveById(
-    characterId: string,
-    targetSceneId: string,
-  ): Promise<boolean | void> {
-    const target = scenes.find((scene) => scene.id === targetSceneId);
-    if (!target) return Promise.resolve(false);
-    return handleMoveMember(characterId, target.name, targetSceneId);
   }
 
   /**
@@ -3385,10 +3584,16 @@
     if (!canSendToScene(currentScene.id)) return;
     if (isSending) return; // prevent double sends while an echo is pending
 
-    const char = characters.find((c) => c.id === characterId);
+    // Issue #271: never send a speaker the caller may not voice. A stale picker
+    // selection (role change, character deleted, another account's character
+    // still selected) degrades to narration instead of being forwarded; the
+    // server rejects it anyway.
+    const char = speakable.find((candidate) => candidate.id === characterId);
     const speaker = char?.name || 'Anonymous';
+    const speakerId = char?.id;
     const sceneId = currentScene.id;
     pipelineWarning = null;
+    sendWarning = null;
     isSending = true;
 
     try {
@@ -3401,7 +3606,7 @@
           text,
           extensions,
           extensionPipeline,
-          characterId,
+          speakerId,
         );
         // Issue #165: an enabled extension without a wasm body is skipped with a
         // warning instead of disappearing silently. The message is still sent.
@@ -3449,6 +3654,16 @@
       } catch (err) {
         const isPermissionDenied =
           err instanceof ServerOperationError && err.code === 'PermissionDenied';
+        // Issue #271: the server refused the speaker. Retrying cannot succeed, so
+        // the message is neither queued nor rendered; the reason is shown instead
+        // of leaving a 30-day outbox entry that would be replayed forever.
+        const isSpeakerNotOwned =
+          err instanceof ServerOperationError && err.code === 'SpeakerNotOwned';
+        if (isSpeakerNotOwned) {
+          console.warn('Dropping a message refused as SpeakerNotOwned (Issue #271):', record.id);
+          sendWarning = SPEAKER_NOT_OWNED_WARNING;
+          return;
+        }
         const isRetryable =
           err instanceof OperationTimeoutError ||
           (err instanceof ServerOperationError && !isPermissionDenied);
@@ -3486,6 +3701,16 @@
       data-testid="pipeline-warning"
     >
       {pipelineWarning}
+    </div>
+  {/if}
+
+  {#if sendWarning}
+    <div
+      class="pipeline-warning"
+      role="alert"
+      data-testid="speaker-warning"
+    >
+      {sendWarning}
     </div>
   {/if}
 
@@ -3576,6 +3801,7 @@
                   {currentScene}
                   allScenes={scenes}
                   {characters}
+                  speakableCharacters={speakable}
                   {extensions}
                   {extensionPipeline}
                   {movements}
@@ -3594,11 +3820,13 @@
                   connectionState={currentConnectionState}
                   onCollapse={() => (isControlSheetOpen = false)}
                   onSelectScene={handleSelectScene}
-                  onSelectCharacter={(id) => (selectedCharacterId = id)}
+                  onSelectCharacter={handleSelectSpeaker}
                   onUpdateScene={handleUpdateScene}
                   onCreateScene={handleCreateScene}
+                  canCreateScene={canManageScenes}
+                  onCreateSceneAt={handleCreateSceneAt}
                   onDeleteScene={handleDeleteScene}
-                  onMoveCharacter={handleCharacterMoveById}
+                  onRequestMoveCharacter={handleRequestMoveCharacter}
                   onFocusCharacterScene={handleSelectScene}
                   {currentAccountId}
                   onDeleteCharacter={handleDeleteCharacter}
@@ -3672,6 +3900,7 @@
                 {currentScene}
                 allScenes={scenes}
                 {characters}
+                speakableCharacters={speakable}
                 {extensions}
                 {extensionPipeline}
                 {movements}
@@ -3690,11 +3919,13 @@
                 connectionState={currentConnectionState}
                 onCollapse={() => (isControlSheetOpen = false)}
                 onSelectScene={handleSelectScene}
-                onSelectCharacter={(id) => (selectedCharacterId = id)}
+                onSelectCharacter={handleSelectSpeaker}
                 onUpdateScene={handleUpdateScene}
                 onCreateScene={handleCreateScene}
+                canCreateScene={canManageScenes}
+                onCreateSceneAt={handleCreateSceneAt}
                 onDeleteScene={handleDeleteScene}
-                onMoveCharacter={handleCharacterMoveById}
+                onRequestMoveCharacter={handleRequestMoveCharacter}
                 onFocusCharacterScene={handleSelectScene}
                 {currentAccountId}
                 onDeleteCharacter={handleDeleteCharacter}
@@ -3912,6 +4143,28 @@
         onRequestAssetPicker={handleRequestAssetPicker}
         onSave={handleSaveCharacter}
         onClose={handleCloseCharacterEdit}
+      />
+    </div>
+  {/if}
+
+  <!-- 「キャラクターを移動」 modal at Root Viewport Level (Issue #269).
+       The scene search inside it is the shared `SceneSwitcher`, so a new scene
+       can be created from the same input that moves the character. -->
+  {#if activeMoveCharacter}
+    {@const movingCharacter = activeMoveCharacter}
+    <div
+      class="root-scene-move-wrapper"
+      data-testid="root-scene-move-wrapper"
+    >
+      <SceneMoveModal
+        character={movingCharacter}
+        scenes={scenes}
+        characterSceneId={activeMoveCharacterSceneId}
+        canCreate={canManageScenes}
+        onSelectScene={(sceneId) => handleMoveCharacterToScene(movingCharacter, sceneId)}
+        onCreateScene={(name, sceneId) =>
+          handleMoveCharacterToNewScene(movingCharacter, name, sceneId)}
+        onClose={handleCloseMoveCharacter}
       />
     </div>
   {/if}
