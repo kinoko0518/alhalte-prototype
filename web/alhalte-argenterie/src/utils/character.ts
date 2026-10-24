@@ -3,12 +3,15 @@
  *
  * References:
  * - ARCHITECTURE.md: `## alhalte-argenterie -> ### 部屋内 -> キャラクタータブ`
+ * - ARCHITECTURE.md: `## alhalte-argenterie -> ### キャラクター同期と ccfolia 駒互換読み込み（Issue #300）`
  */
 
 import type { Character } from '../types/index.js';
 
 export const MAX_DESCRIPTION_LENGTH = 120;
 export const DESCRIPTION_ELLIPSIS = '……';
+
+export { parseCcfoliaCharacter, parseCcfoliaClipboard } from './ccfolia.js';
 
 /**
  * Creates a default Character object with empty statuses, parameters, and isNarrative: false.
