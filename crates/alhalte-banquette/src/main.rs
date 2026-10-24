@@ -56,14 +56,15 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     };
 
     // Flush the final `RoomData` to cellar when the service manager or an
-    // operator stops the room with SIGTERM / SIGINT. The graceful path
-    // (`run_until_shutdown`) persists once more and moves the head alias.
+    // operator stops the room with SIGTERM / SIGINT (or Windows console events).
+    // The graceful path (`run_until_shutdown`) also accepts `ShutdownRoom`
+    // over the IPC stream, persists once more, and moves the head alias.
     let (shutdown_tx, shutdown_rx) = tokio::sync::watch::channel(false);
     tokio::spawn(async move {
         match wait_for_termination_signal().await {
             Ok(()) => {
                 tracing::info!(
-                    "SIGTERM/SIGINT received; persisting the final room state and shutting down"
+                    "Termination signal received; persisting the final room state and shutting down"
                 );
                 let _ = shutdown_tx.send(true);
             }
@@ -71,7 +72,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                 // Keep the sender alive so the server does not mistake this
                 // failure for a shutdown request; the process keeps running
                 // with the platform's default signal behaviour.
-                tracing::error!("Failed to install SIGTERM/SIGINT handlers: {e}");
+                tracing::error!("Failed to install termination signal handlers: {e}");
                 std::future::pending::<()>().await;
             }
         }
@@ -83,11 +84,11 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     Ok(())
 }
 
-/// Resolves when the process receives `SIGTERM` / `SIGINT` (Unix) or Ctrl+C
-/// (Windows).
+/// Resolves when the process receives `SIGTERM` / `SIGINT` (Unix) or Ctrl+C /
+/// console termination events (Windows).
 ///
 /// Used by the standalone binary only; tests drive [`BanquetteServer::run_until_shutdown`]
-/// directly with the same shutdown channel.
+/// directly with the same shutdown channel or via [`alhalte_banquette::MaitreDToBanquette::ShutdownRoom`].
 #[cfg(unix)]
 async fn wait_for_termination_signal() -> std::io::Result<()> {
     use tokio::signal::unix::{SignalKind, signal};
@@ -103,7 +104,26 @@ async fn wait_for_termination_signal() -> std::io::Result<()> {
     Ok(())
 }
 
-#[cfg(not(unix))]
+#[cfg(windows)]
+async fn wait_for_termination_signal() -> std::io::Result<()> {
+    use tokio::signal::windows::{ctrl_break, ctrl_c, ctrl_close, ctrl_shutdown};
+
+    let mut ctrl_c = ctrl_c()?;
+    let mut ctrl_break = ctrl_break()?;
+    let mut ctrl_close = ctrl_close()?;
+    let mut ctrl_shutdown = ctrl_shutdown()?;
+
+    tokio::select! {
+        _ = ctrl_c.recv() => {}
+        _ = ctrl_break.recv() => {}
+        _ = ctrl_close.recv() => {}
+        _ = ctrl_shutdown.recv() => {}
+    }
+
+    Ok(())
+}
+
+#[cfg(all(not(unix), not(windows)))]
 async fn wait_for_termination_signal() -> std::io::Result<()> {
     tokio::signal::ctrl_c().await
 }

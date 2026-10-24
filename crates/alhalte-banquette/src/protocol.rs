@@ -432,14 +432,21 @@ pub enum MaitreDToBanquette {
     /// account to be (`RoomData.permissions` is the source of truth, not the
     /// `maitre-d` database).
     ///
-    /// Declared last so that the postcard variant indices of pre-existing
-    /// frames stay stable; `SetAdmins` was removed by Issue #199.
+    /// Declared after the earlier variants so that the postcard variant indices
+    /// of pre-existing frames stay stable; `SetAdmins` was removed by Issue #199.
     QueryAccountPermission {
         /// Request correlation ID.
         request_id: u64,
         /// Account ID to look up.
         account_id: u64,
     },
+    /// Requests a graceful shutdown of the room (`maitre-d` -> `banquette`, Issue #291).
+    ///
+    /// On receipt, `banquette` stops its periodic heartbeat loop, persists the
+    /// final room state to `cellar` (moving `room/<room_id>/head` and releasing
+    /// the superseded head reference), emits [`BanquetteToMaitreD::RoomTerminated`],
+    /// and exits cleanly.
+    ShutdownRoom,
 }
 
 /// Outgoing responses and broadcasts from `banquette` to `maitre-d`.

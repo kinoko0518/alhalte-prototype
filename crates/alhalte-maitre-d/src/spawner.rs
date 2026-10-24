@@ -1,21 +1,43 @@
 //! Banquette process and server spawning abstractions.
 
+use std::collections::HashMap;
 use std::path::PathBuf;
-#[cfg(unix)]
 use std::sync::Arc;
+use std::time::Duration;
 
 use async_trait::async_trait;
+use tokio::sync::Mutex;
 
 use crate::error::{MaitreDError, Result};
 
 #[cfg(unix)]
 use alhalte_banquette::{BanquetteServer, CellarSink, InMemoryCellarSink, Room, ServerConfig};
 #[cfg(unix)]
-use std::collections::HashMap;
-#[cfg(unix)]
-use std::time::Duration;
-#[cfg(unix)]
-use tokio::sync::{Mutex, watch};
+use tokio::sync::watch;
+
+/// Grace period to wait for a `banquette` child process to exit after `ShutdownRoom`
+/// before forcibly killing and reaping it.
+const PROCESS_SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(10);
+
+/// Waits for a spawned `banquette` child process to exit cleanly, falling back
+/// to a forced kill + reap when the timeout expires.
+async fn wait_or_kill_child(mut child: tokio::process::Child, timeout: Duration) {
+    match tokio::time::timeout(timeout, child.wait()).await {
+        Ok(Ok(status)) => {
+            tracing::debug!("Banquette child process exited with status: {status}");
+        }
+        Ok(Err(e)) => {
+            tracing::warn!("Error waiting for banquette child process: {e}");
+        }
+        Err(_) => {
+            tracing::warn!(
+                "Banquette child process did not exit within {timeout:?}; killing and reaping"
+            );
+            let _ = child.kill().await;
+            let _ = child.wait().await;
+        }
+    }
+}
 
 /// How `alhalte-maitre-d` reaches a room's `alhalte-banquette` process.
 ///
@@ -57,6 +79,17 @@ pub trait BanquetteSpawner: Send + Sync {
     ///
     /// Returns the local transport endpoint where the `banquette` server listens.
     async fn spawn_banquette(&self, room_id: u64, admin_account: u64) -> Result<BanquetteEndpoint>;
+
+    /// Waits for the `banquette` instance of `room_id` to stop after a graceful
+    /// `ShutdownRoom` request, or terminates and reaps it on timeout (Issue #291).
+    async fn shutdown_banquette(&self, _room_id: u64) -> Result<()> {
+        Ok(())
+    }
+
+    /// Stops and reaps all remaining `banquette` instances tracked by this spawner (Issue #291).
+    async fn shutdown_all(&self) -> Result<()> {
+        Ok(())
+    }
 }
 
 /// Spawns external `alhalte-banquette` executable binaries as OS child processes.
@@ -74,6 +107,7 @@ pub struct ProcessBanquetteSpawner {
     heartbeat_interval_secs: u64,
     service_token: Option<String>,
     service_token_file: Option<PathBuf>,
+    children: Arc<Mutex<HashMap<u64, tokio::process::Child>>>,
 }
 
 impl std::fmt::Debug for ProcessBanquetteSpawner {
@@ -109,6 +143,7 @@ impl ProcessBanquetteSpawner {
             heartbeat_interval_secs: 240,
             service_token: None,
             service_token_file: None,
+            children: Arc::new(Mutex::new(HashMap::new())),
         }
     }
 
@@ -147,6 +182,36 @@ impl ProcessBanquetteSpawner {
     pub fn with_service_token_file(mut self, path: impl Into<PathBuf>) -> Self {
         self.service_token_file = Some(path.into());
         self
+    }
+
+    /// Waits for a tracked child process for `room_id` to exit, killing and
+    /// reaping it if it does not finish within [`PROCESS_SHUTDOWN_TIMEOUT`].
+    ///
+    /// Returns `true` when a child handle was tracked for `room_id`.
+    pub async fn shutdown_room(&self, room_id: u64) -> bool {
+        let child = {
+            let mut children = self.children.lock().await;
+            children.remove(&room_id)
+        };
+        match child {
+            Some(child) => {
+                wait_or_kill_child(child, PROCESS_SHUTDOWN_TIMEOUT).await;
+                true
+            }
+            None => false,
+        }
+    }
+
+    /// Waits for all tracked child processes to exit, killing and reaping any
+    /// that exceed [`PROCESS_SHUTDOWN_TIMEOUT`].
+    pub async fn shutdown_all(&self) {
+        let children = {
+            let mut guard = self.children.lock().await;
+            std::mem::take(&mut *guard)
+        };
+        for (_, child) in children {
+            wait_or_kill_child(child, PROCESS_SHUTDOWN_TIMEOUT).await;
+        }
     }
 
     /// Builds the argument list for a specific transport endpoint.
@@ -212,13 +277,19 @@ impl ProcessBanquetteSpawner {
         )
     }
 
-    /// Passes the service token to the child without putting it in argv.
-    fn configure_env(&self, cmd: &mut tokio::process::Command) {
+    /// Passes the service token to the child without putting it in argv, and
+    /// isolates the child in its own process group so console Ctrl+C is
+    /// coordinated by `maitre-d` via `ShutdownRoom`.
+    fn configure_command(&self, cmd: &mut tokio::process::Command) {
         if self.service_token_file.is_none()
             && let Some(token) = self.service_token.as_deref()
         {
             cmd.env("ALHALTE_SERVICE_TOKEN", token);
         }
+        #[cfg(unix)]
+        cmd.process_group(0);
+        #[cfg(windows)]
+        cmd.creation_flags(0x0000_0200); // CREATE_NEW_PROCESS_GROUP
     }
 }
 
@@ -289,6 +360,10 @@ pub fn resolve_banquette_bin(binary_path: &std::path::Path) -> PathBuf {
 #[async_trait]
 impl BanquetteSpawner for ProcessBanquetteSpawner {
     async fn spawn_banquette(&self, room_id: u64, admin_account: u64) -> Result<BanquetteEndpoint> {
+        // Stop and reap any previous child process for this room before
+        // binding the new socket / named pipe.
+        self.shutdown_room(room_id).await;
+
         let resolved_bin = resolve_banquette_bin(&self.binary_path);
         tracing::debug!(
             "Spawning banquette for room {room_id} with binary: {:?}",
@@ -309,13 +384,14 @@ impl BanquetteSpawner for ProcessBanquetteSpawner {
             let endpoint = BanquetteEndpoint::UnixSocket(socket_path);
             let mut cmd = tokio::process::Command::new(&resolved_bin);
             cmd.args(self.command_args_for_endpoint(room_id, admin_account, &endpoint));
-            self.configure_env(&mut cmd);
-            cmd.spawn().map_err(|e| {
+            self.configure_command(&mut cmd);
+            let child = cmd.spawn().map_err(|e| {
                 MaitreDError::Banquette(format!(
                     "Failed to spawn banquette binary at {:?} (resolved: {:?}): {e}",
                     self.binary_path, resolved_bin
                 ))
             })?;
+            self.children.lock().await.insert(room_id, child);
             Ok(endpoint)
         }
 
@@ -328,15 +404,26 @@ impl BanquetteSpawner for ProcessBanquetteSpawner {
             let endpoint = BanquetteEndpoint::NamedPipe(pipe_name);
             let mut cmd = tokio::process::Command::new(&resolved_bin);
             cmd.args(self.command_args_for_endpoint(room_id, admin_account, &endpoint));
-            self.configure_env(&mut cmd);
-            cmd.spawn().map_err(|e| {
+            self.configure_command(&mut cmd);
+            let child = cmd.spawn().map_err(|e| {
                 MaitreDError::Banquette(format!(
                     "Failed to spawn banquette binary at {:?} (resolved: {:?}): {e}",
                     self.binary_path, resolved_bin
                 ))
             })?;
+            self.children.lock().await.insert(room_id, child);
             Ok(endpoint)
         }
+    }
+
+    async fn shutdown_banquette(&self, room_id: u64) -> Result<()> {
+        self.shutdown_room(room_id).await;
+        Ok(())
+    }
+
+    async fn shutdown_all(&self) -> Result<()> {
+        ProcessBanquetteSpawner::shutdown_all(self).await;
+        Ok(())
     }
 }
 
@@ -484,5 +571,15 @@ impl BanquetteSpawner for InProcessBanquetteSpawner {
         );
 
         Ok(BanquetteEndpoint::UnixSocket(socket_path))
+    }
+
+    async fn shutdown_banquette(&self, room_id: u64) -> Result<()> {
+        self.shutdown_room(room_id).await;
+        Ok(())
+    }
+
+    async fn shutdown_all(&self) -> Result<()> {
+        InProcessBanquetteSpawner::shutdown_all(self).await;
+        Ok(())
     }
 }

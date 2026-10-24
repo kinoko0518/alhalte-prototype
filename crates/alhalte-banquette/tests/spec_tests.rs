@@ -1590,6 +1590,117 @@ async fn test_graceful_shutdown_moves_the_room_head_alias() {
     assert_eq!(restored.default_permission, RoomPermissionLevel::Viewer);
 }
 
+// spec: alhalte-banquette/persistence 0013 ShutdownRoom IPC frame triggers final persist and clean exit (Issue #291)
+#[cfg(unix)]
+#[tokio::test]
+async fn test_shutdown_room_frame_triggers_final_persist_and_termination() {
+    let dir = tempdir().unwrap();
+    let sock_path = dir.path().join("banquette-shutdown.sock");
+    let cellar = Arc::new(InMemoryCellarSink::new());
+    let room_id = 2091;
+
+    let room = Room::new(room_id, 10, 8).unwrap();
+    let server = BanquetteServer::new(
+        ServerConfig {
+            socket_path: sock_path.clone(),
+            pipe_name: None,
+            heartbeat_interval: Duration::from_secs(3600),
+        },
+        room,
+        Arc::clone(&cellar) as Arc<dyn CellarSink>,
+    );
+    let server_task = tokio::spawn(async move { server.run().await });
+
+    // Wait for the server socket to become available
+    let stream = loop {
+        if sock_path.exists()
+            && let Ok(s) = UnixStream::connect(&sock_path).await
+        {
+            break s;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    };
+
+    let (read_half, write_half) = tokio::io::split(stream);
+    let mut writer = Framed::new(write_half, ProtocolCodec::<MaitreDToBanquette>::new());
+    let mut reader = Framed::new(read_half, ProtocolCodec::<BanquetteToMaitreD>::new());
+
+    // Register a client and make a modification
+    writer
+        .send(MaitreDToBanquette::ClientConnected {
+            client_id: 1,
+            account_id: 10,
+            session_id: 1,
+        })
+        .await
+        .unwrap();
+
+    writer
+        .send(MaitreDToBanquette::ClientMessage {
+            client_id: 1,
+            frame: ClientFrame::SetDefaultPermission {
+                permission: RoomPermissionLevel::Participant,
+            },
+        })
+        .await
+        .unwrap();
+
+    // Consume frames until PermissionsUpdated is received
+    let mut modified = false;
+    while let Some(Ok(frame)) = reader.next().await {
+        if let BanquetteToMaitreD::SendToClient {
+            frame:
+                ServerFrame::PermissionsUpdated {
+                    default_permission, ..
+                },
+            ..
+        } = frame
+        {
+            assert_eq!(default_permission, RoomPermissionLevel::Participant);
+            modified = true;
+            break;
+        }
+    }
+    assert!(
+        modified,
+        "permissions must be updated before sending shutdown"
+    );
+
+    // Send ShutdownRoom request frame
+    writer.send(MaitreDToBanquette::ShutdownRoom).await.unwrap();
+
+    // Expect RoomTerminated response frame
+    let mut terminated = false;
+    while let Some(Ok(frame)) = reader.next().await {
+        if let BanquetteToMaitreD::RoomTerminated { reason } = frame {
+            assert_eq!(reason, "room shutdown");
+            terminated = true;
+            break;
+        }
+    }
+    assert!(terminated, "must receive RoomTerminated on ShutdownRoom");
+
+    // Server should exit cleanly
+    let server_result = server_task.await.unwrap();
+    assert!(server_result.is_ok(), "server must exit cleanly");
+
+    // Head alias must be set and reflect the mutation
+    let tin_id = cellar
+        .get_alias(&room_head_alias(room_id))
+        .await
+        .unwrap()
+        .expect("ShutdownRoom must move the head alias");
+    assert!(cellar.contains(&tin_id).await);
+
+    let restored = Room::load_from_cellar(&*cellar, &tin_id, room_id)
+        .await
+        .unwrap();
+    assert_eq!(
+        restored.default_permission,
+        RoomPermissionLevel::Participant
+    );
+}
+
 // spec: alhalte-banquette/persistence 0010 banquette restores itself from the head alias
 #[tokio::test]
 async fn test_load_or_create_restores_from_the_head_alias() {

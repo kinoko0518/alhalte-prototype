@@ -131,10 +131,23 @@ impl NamedPipeListener {
 async fn wait_for_shutdown(shutdown: Option<watch::Receiver<bool>>) {
     match shutdown {
         Some(mut rx) => {
+            if *rx.borrow_and_update() {
+                return;
+            }
             let _ = rx.changed().await;
         }
         None => std::future::pending::<()>().await,
     }
+}
+
+/// Shutdown coordination handles shared between `run_inner` and each accepted connection task.
+struct ConnectionShutdown {
+    /// Notifies `run_inner` when [`MaitreDToBanquette::ShutdownRoom`] arrives.
+    request_shutdown_tx: mpsc::Sender<()>,
+    /// Fires when `run_inner` begins shutting down so connections stop reading new frames.
+    closing_rx: watch::Receiver<bool>,
+    /// Fires after `persist_final` completes so connections can emit `RoomTerminated` and close.
+    persist_done_rx: watch::Receiver<bool>,
 }
 
 /// Sends a [`ServerFrame`] to a single client through the connection's outgoing channel.
@@ -198,14 +211,15 @@ impl BanquetteServer {
 
     /// Runs the server until shutdown.
     ///
-    /// On shutdown (idle timeout or socket error) the room is persisted once more,
-    /// which moves the `room/<room_id>/head` cellar alias, before the socket is
-    /// closed.
+    /// On shutdown (idle timeout, [`MaitreDToBanquette::ShutdownRoom`], or socket
+    /// error) the room is persisted once more, which moves the
+    /// `room/<room_id>/head` cellar alias, before the socket is closed.
     pub async fn run(&self) -> Result<()> {
         self.run_inner(None).await
     }
 
-    /// Runs the server until `shutdown` is notified, then persists the room once more.
+    /// Runs the server until `shutdown` is notified (or [`MaitreDToBanquette::ShutdownRoom`]
+    /// is received), then persists the room once more.
     ///
     /// Sending `true` (or dropping the sender) requests a graceful shutdown.
     /// Used by in-process spawners and tests to stop a room deterministically.
@@ -251,12 +265,17 @@ impl BanquetteServer {
         let mut listener = self.bind_listener()?;
 
         let (shutdown_tx, mut shutdown_rx) = mpsc::channel::<()>(1);
+        let (closing_tx, closing_rx) = watch::channel(false);
+        let (persist_done_tx, persist_done_rx) = watch::channel(false);
+        let mut connection_tasks: Vec<tokio::task::JoinHandle<()>> = Vec::new();
 
         // Spawn periodic heartbeat task
         let heartbeat_room = Arc::clone(&self.room);
         let heartbeat_cellar = Arc::clone(&self.cellar);
         let heartbeat_interval = self.config.heartbeat_interval;
         let heartbeat_shutdown = shutdown.clone();
+        let heartbeat_shutdown_tx = shutdown_tx.clone();
+        let heartbeat_closing_rx = closing_rx.clone();
 
         let heartbeat_task = tokio::spawn(async move {
             let mut interval = tokio::time::interval(heartbeat_interval);
@@ -266,13 +285,14 @@ impl BanquetteServer {
             loop {
                 tokio::select! {
                     _ = wait_for_shutdown(heartbeat_shutdown.clone()) => break,
+                    _ = wait_for_shutdown(Some(heartbeat_closing_rx.clone())) => break,
                     _ = interval.tick() => {
                         let mut room = heartbeat_room.write().await;
                         match room.step_heartbeat(heartbeat_cellar.as_ref()).await {
                             Ok(result) => {
                                 if result.outcome == HeartbeatOutcome::ShouldExit {
                                     tracing::warn!("3 consecutive missed heartbeats; initiating room shutdown");
-                                    let _ = shutdown_tx.send(()).await;
+                                    let _ = heartbeat_shutdown_tx.send(()).await;
                                     break;
                                 }
                             }
@@ -298,14 +318,28 @@ impl BanquetteServer {
                 accept_res = listener.accept() => {
                     match accept_res {
                         Ok(stream) => {
+                            connection_tasks.retain(|handle| !handle.is_finished());
                             let room = Arc::clone(&self.room);
                             let cellar = Arc::clone(&self.cellar);
                             let clients = Arc::clone(&self.clients);
-                            tokio::spawn(async move {
-                                if let Err(e) = Self::handle_connection(stream, room, cellar, clients).await {
+                            let conn_shutdown = ConnectionShutdown {
+                                request_shutdown_tx: shutdown_tx.clone(),
+                                closing_rx: closing_rx.clone(),
+                                persist_done_rx: persist_done_rx.clone(),
+                            };
+                            connection_tasks.push(tokio::spawn(async move {
+                                if let Err(e) = Self::handle_connection_inner(
+                                    stream,
+                                    room,
+                                    cellar,
+                                    clients,
+                                    Some(conn_shutdown),
+                                )
+                                .await
+                                {
                                     tracing::error!("Connection handler error: {:?}", e);
                                 }
-                            });
+                            }));
                         }
                         Err(e) => {
                             tracing::error!("Accept error: {:?}", e);
@@ -315,11 +349,24 @@ impl BanquetteServer {
             }
         }
 
+        drop(listener);
+        let _ = closing_tx.send(true);
+
         // Stop the heartbeat loop before the final persist so the two cannot interleave.
         heartbeat_task.abort();
         let _ = heartbeat_task.await;
 
         self.persist_final().await;
+
+        let _ = persist_done_tx.send(true);
+        for mut handle in connection_tasks {
+            if tokio::time::timeout(Duration::from_secs(2), &mut handle)
+                .await
+                .is_err()
+            {
+                handle.abort();
+            }
+        }
 
         #[cfg(unix)]
         if self.config.socket_path.exists() {
@@ -355,12 +402,25 @@ impl BanquetteServer {
     where
         S: AsyncRead + AsyncWrite + Unpin + Send + 'static,
     {
+        Self::handle_connection_inner(stream, room, cellar, clients, None).await
+    }
+
+    async fn handle_connection_inner<S>(
+        stream: S,
+        room: Arc<RwLock<Room>>,
+        cellar: Arc<dyn CellarSink>,
+        clients: Arc<RwLock<HashMap<u64, ConnectedClient>>>,
+        mut conn_shutdown: Option<ConnectionShutdown>,
+    ) -> Result<()>
+    where
+        S: AsyncRead + AsyncWrite + Unpin + Send + 'static,
+    {
         let (read_half, write_half) = tokio::io::split(stream);
         let mut reader = Framed::new(read_half, ProtocolCodec::<MaitreDToBanquette>::new());
         let (out_tx, mut out_rx) = mpsc::channel::<BanquetteToMaitreD>(128);
 
         // Task to write outgoing frames back to maitre-d
-        let write_task = tokio::spawn(async move {
+        let mut write_task = tokio::spawn(async move {
             let mut writer = Framed::new(write_half, ProtocolCodec::<BanquetteToMaitreD>::new());
             while let Some(msg) = out_rx.recv().await {
                 if let Err(e) = writer.send(msg).await {
@@ -368,9 +428,26 @@ impl BanquetteServer {
                     break;
                 }
             }
+            let _ = writer.flush().await;
         });
 
-        while let Some(item) = reader.next().await {
+        let mut shutdown_requested = false;
+        loop {
+            let next_item = match &mut conn_shutdown {
+                Some(cs) => {
+                    tokio::select! {
+                        biased;
+                        item = reader.next() => item,
+                        _ = wait_for_shutdown(Some(cs.closing_rx.clone())) => None,
+                    }
+                }
+                None => reader.next().await,
+            };
+
+            let Some(item) = next_item else {
+                break;
+            };
+
             let frame = item?;
             match frame {
                 MaitreDToBanquette::Ping => {
@@ -457,10 +534,48 @@ impl BanquetteServer {
                         })
                         .await;
                 }
+                MaitreDToBanquette::ShutdownRoom => {
+                    tracing::info!(
+                        "ShutdownRoom received from maitre-d; initiating graceful shutdown"
+                    );
+                    shutdown_requested = true;
+                    if let Some(cs) = &conn_shutdown {
+                        let _ = cs.request_shutdown_tx.send(()).await;
+                    } else {
+                        let mut r = room.write().await;
+                        if let Err(e) = r.persist(cellar.as_ref()).await {
+                            tracing::error!("Final room persist on ShutdownRoom failed: {e:?}");
+                        }
+                    }
+                    break;
+                }
             }
         }
 
-        write_task.abort();
+        if let Some(cs) = &mut conn_shutdown {
+            if shutdown_requested || *cs.closing_rx.borrow() {
+                wait_for_shutdown(Some(cs.persist_done_rx.clone())).await;
+                let _ = out_tx
+                    .send(BanquetteToMaitreD::RoomTerminated {
+                        reason: "room shutdown".to_string(),
+                    })
+                    .await;
+            }
+        } else if shutdown_requested {
+            let _ = out_tx
+                .send(BanquetteToMaitreD::RoomTerminated {
+                    reason: "room shutdown".to_string(),
+                })
+                .await;
+        }
+
+        drop(out_tx);
+        if tokio::time::timeout(Duration::from_secs(1), &mut write_task)
+            .await
+            .is_err()
+        {
+            write_task.abort();
+        }
         Ok(())
     }
 
