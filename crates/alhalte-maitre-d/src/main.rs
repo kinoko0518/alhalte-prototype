@@ -77,9 +77,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let spawner = Arc::new(spawner);
 
     let room_manager = RoomBridgeManager::new(spawner);
-    let shutdown_room_manager = room_manager.clone();
 
-    let mut state = AppState::new(db, args.salt, oauth, room_manager)
+    let mut state = AppState::new(db, args.salt, oauth, room_manager.clone())
         .with_public_url(&args.public_url)
         .with_cellar_proxy(CellarProxy::new(&args.cellar_url)?)
         .with_max_tin_size(args.max_tin_size);
@@ -107,17 +106,29 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
     let app = create_router(state);
 
-    let (shutdown_tx, shutdown_rx) = tokio::sync::watch::channel(false);
+    // Graceful shutdown channel: listens for OS termination signals (SIGINT /
+    // SIGTERM on Unix, console control events on Windows) and coordinates
+    // draining the HTTP listeners followed by graceful ShutdownRoom frames
+    // to every spawned banquette process (Issue #291).
+    let (shutdown_tx, mut shutdown_rx) = tokio::sync::watch::channel(false);
     tokio::spawn(async move {
-        if let Ok(()) = wait_for_termination_signal().await {
-            tracing::info!("Termination signal received; shutting down alhalte-maitre-d");
-            let _ = shutdown_tx.send(true);
+        match wait_for_termination_signal().await {
+            Ok(()) => {
+                tracing::info!(
+                    "Termination signal received; initiating graceful shutdown of HTTP server and rooms"
+                );
+                let _ = shutdown_tx.send(true);
+            }
+            Err(e) => {
+                tracing::error!("Failed to install termination signal handlers: {e}");
+                std::future::pending::<()>().await;
+            }
         }
     });
 
     // If an optional UNIX domain socket is specified, also serve on it.
     #[cfg(unix)]
-    if let Some(unix_path) = &args.unix_socket {
+    let unix_server = if let Some(unix_path) = &args.unix_socket {
         if unix_path.exists() {
             let _ = tokio::fs::remove_file(unix_path).await;
         }
@@ -128,19 +139,24 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         tracing::info!("Serving HTTP API on UNIX domain socket: {:?}", unix_path);
 
         let unix_app = app.clone();
-        let mut unix_shutdown = shutdown_rx.clone();
-        tokio::spawn(async move {
-            let signal = async move {
-                let _ = unix_shutdown.changed().await;
+        let mut rx = shutdown_rx.clone();
+        Some(tokio::spawn(async move {
+            let shutdown_signal = async move {
+                if *rx.borrow_and_update() {
+                    return;
+                }
+                let _ = rx.changed().await;
             };
             if let Err(e) = axum::serve(unix_listener, unix_app)
-                .with_graceful_shutdown(signal)
+                .with_graceful_shutdown(shutdown_signal)
                 .await
             {
                 tracing::error!("UNIX socket server error: {e:?}");
             }
-        });
-    }
+        }))
+    } else {
+        None
+    };
     #[cfg(not(unix))]
     if args.unix_socket.is_some() {
         return Err(std::io::Error::other(
@@ -153,19 +169,34 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let tcp_listener = tokio::net::TcpListener::bind(&addr).await?;
     tracing::info!("Listening on http://{}", addr);
 
-    let mut tcp_shutdown = shutdown_rx.clone();
+    let shutdown_signal = async move {
+        if *shutdown_rx.borrow_and_update() {
+            return;
+        }
+        let _ = shutdown_rx.changed().await;
+    };
     axum::serve(tcp_listener, app)
-        .with_graceful_shutdown(async move {
-            let _ = tcp_shutdown.changed().await;
-        })
+        .with_graceful_shutdown(shutdown_signal)
         .await?;
 
-    // Stop and reap all spawned banquette child processes before exiting (Issue #292).
-    shutdown_room_manager.shutdown_all().await;
+    #[cfg(unix)]
+    if let Some(handle) = unix_server {
+        let _ = handle.await;
+        if let Some(unix_path) = &args.unix_socket
+            && unix_path.exists()
+        {
+            let _ = tokio::fs::remove_file(unix_path).await;
+        }
+    }
+
+    tracing::info!("Shutting down active banquette rooms...");
+    room_manager.shutdown_all().await;
 
     Ok(())
 }
 
+/// Resolves when the process receives `SIGTERM` / `SIGINT` (Unix) or Ctrl+C /
+/// console termination events (Windows).
 #[cfg(unix)]
 async fn wait_for_termination_signal() -> std::io::Result<()> {
     use tokio::signal::unix::{SignalKind, signal};
@@ -181,7 +212,26 @@ async fn wait_for_termination_signal() -> std::io::Result<()> {
     Ok(())
 }
 
-#[cfg(not(unix))]
+#[cfg(windows)]
+async fn wait_for_termination_signal() -> std::io::Result<()> {
+    use tokio::signal::windows::{ctrl_break, ctrl_c, ctrl_close, ctrl_shutdown};
+
+    let mut ctrl_c = ctrl_c()?;
+    let mut ctrl_break = ctrl_break()?;
+    let mut ctrl_close = ctrl_close()?;
+    let mut ctrl_shutdown = ctrl_shutdown()?;
+
+    tokio::select! {
+        _ = ctrl_c.recv() => {}
+        _ = ctrl_break.recv() => {}
+        _ = ctrl_close.recv() => {}
+        _ = ctrl_shutdown.recv() => {}
+    }
+
+    Ok(())
+}
+
+#[cfg(all(not(unix), not(windows)))]
 async fn wait_for_termination_signal() -> std::io::Result<()> {
     tokio::signal::ctrl_c().await
 }

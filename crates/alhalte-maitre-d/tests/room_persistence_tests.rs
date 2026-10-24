@@ -698,6 +698,127 @@ async fn test_default_restaurant_config_authorizes_room_persistence() {
     assert!(restored.scene_biblio.contains_key("tavern"));
 }
 
+// spec: alhalte-maitre-d/room-head 0007 graceful shutdown_room sends ShutdownRoom and moves head (Issue #291)
+#[cfg(unix)]
+#[tokio::test]
+async fn test_manager_shutdown_room_gracefully_persists_final_state() {
+    let temp_dir = tempdir().unwrap();
+    let db = Database::new_in_memory().unwrap();
+    let (account_id, _session_id) = registered_room(&db);
+
+    let cellar = Arc::new(InMemoryCellarSink::new());
+    // Heartbeat is set long so the test persists only via ShutdownRoom
+    let spawner = Arc::new(
+        InProcessBanquetteSpawner::new(temp_dir.path().to_path_buf(), cellar.clone(), 8)
+            .with_heartbeat_interval(Duration::from_secs(3600)),
+    );
+    let manager = RoomBridgeManager::new(spawner);
+
+    let bridge = manager
+        .get_or_create_room(ROOM_ID, account_id)
+        .await
+        .expect("new room starts");
+    let mut rx = bridge.register_client(1, account_id, 1).await;
+    bridge.send_client_frame(
+        1,
+        ClientFrame::CreateScene {
+            scene_id: "parlor".to_string(),
+            inherit_juices: false,
+            name: None,
+        },
+    );
+    wait_for_frame(&mut rx, |frame| {
+        matches!(frame, ServerFrame::SceneCreated { .. })
+    })
+    .await;
+
+    // Gracefully shutting down the room via RoomBridgeManager sends ShutdownRoom
+    // frame over IPC, waits for banquette to persist the final state, and reaps it.
+    let had_room = manager.shutdown_room(ROOM_ID).await;
+    assert!(had_room, "the active room bridge must have been present");
+
+    // The head alias in cellar must be updated with the newly created scene
+    let head = wait_for_alias_head(cellar.as_ref(), ROOM_ID).await;
+    let restored = Room::load_from_cellar(cellar.as_ref(), &head, ROOM_ID)
+        .await
+        .expect("head must be loadable");
+    assert!(
+        restored.scene_biblio.contains_key("parlor"),
+        "the final scene state must be persisted"
+    );
+}
+
+// spec: alhalte-maitre-d/room-head 0008 graceful shutdown_all persists all active rooms (Issue #291)
+#[cfg(unix)]
+#[tokio::test]
+async fn test_manager_shutdown_all_gracefully_persists_all_active_rooms() {
+    let temp_dir = tempdir().unwrap();
+    let db = Database::new_in_memory().unwrap();
+    let (account_id, _session_id) = registered_room(&db);
+
+    let room_1: u64 = 0x1001;
+    let room_2: u64 = 0x1002;
+
+    let cellar = Arc::new(InMemoryCellarSink::new());
+    let spawner = Arc::new(
+        InProcessBanquetteSpawner::new(temp_dir.path().to_path_buf(), cellar.clone(), 8)
+            .with_heartbeat_interval(Duration::from_secs(3600)),
+    );
+    let manager = RoomBridgeManager::new(spawner);
+
+    let bridge_1 = manager
+        .get_or_create_room(room_1, account_id)
+        .await
+        .expect("room 1 starts");
+    let mut rx_1 = bridge_1.register_client(1, account_id, 1).await;
+    bridge_1.send_client_frame(
+        1,
+        ClientFrame::CreateScene {
+            scene_id: "library".to_string(),
+            inherit_juices: false,
+            name: None,
+        },
+    );
+    wait_for_frame(&mut rx_1, |frame| {
+        matches!(frame, ServerFrame::SceneCreated { .. })
+    })
+    .await;
+
+    let bridge_2 = manager
+        .get_or_create_room(room_2, account_id)
+        .await
+        .expect("room 2 starts");
+    let mut rx_2 = bridge_2.register_client(2, account_id, 1).await;
+    bridge_2.send_client_frame(
+        2,
+        ClientFrame::CreateScene {
+            scene_id: "observatory".to_string(),
+            inherit_juices: false,
+            name: None,
+        },
+    );
+    wait_for_frame(&mut rx_2, |frame| {
+        matches!(frame, ServerFrame::SceneCreated { .. })
+    })
+    .await;
+
+    // Shutdown all active rooms at once
+    manager.shutdown_all().await;
+
+    // Both room aliases must be present and contain their final states
+    let head_1 = wait_for_alias_head(cellar.as_ref(), room_1).await;
+    let restored_1 = Room::load_from_cellar(cellar.as_ref(), &head_1, room_1)
+        .await
+        .expect("room 1 head must be loadable");
+    assert!(restored_1.scene_biblio.contains_key("library"));
+
+    let head_2 = wait_for_alias_head(cellar.as_ref(), room_2).await;
+    let restored_2 = Room::load_from_cellar(cellar.as_ref(), &head_2, room_2)
+        .await
+        .expect("room 2 head must be loadable");
+    assert!(restored_2.scene_biblio.contains_key("observatory"));
+}
+
 #[cfg(unix)]
 fn write_executable_script(path: &std::path::Path, content: &str) {
     use std::os::unix::fs::PermissionsExt;

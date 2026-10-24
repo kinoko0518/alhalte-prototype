@@ -316,6 +316,10 @@ impl ProcessBanquetteSpawner {
         {
             cmd.env("ALHALTE_SERVICE_TOKEN", token);
         }
+        #[cfg(unix)]
+        cmd.process_group(0);
+        #[cfg(windows)]
+        cmd.creation_flags(0x0000_0200); // CREATE_NEW_PROCESS_GROUP
     }
 
     /// Spawns a background task that waits for `child` to exit, reaps it, and removes its entry.

@@ -18,7 +18,7 @@ use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::net::UnixStream;
 #[cfg(windows)]
 use tokio::net::windows::named_pipe::ClientOptions;
-use tokio::sync::{RwLock, mpsc, oneshot};
+use tokio::sync::{RwLock, mpsc, oneshot, watch};
 use tokio_util::codec::Framed;
 
 use crate::error::{MaitreDError, Result};
@@ -39,6 +39,9 @@ type BoxedStream = Box<dyn AsyncReadWrite>;
 /// permission mutation produces exactly one `PermissionsUpdated` or `Error`.
 /// The timeout only guards against a wedged room process.
 const PERMISSION_REQUEST_TIMEOUT: Duration = Duration::from_secs(10);
+/// Grace period to wait for a `banquette` instance to acknowledge `ShutdownRoom`
+/// and complete its final persist to `cellar` before reporting a timeout (Issue #291).
+const ROOM_SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(10);
 
 /// Active bidirectional bridge connecting WebSocket clients in a room with a `banquette` process.
 pub struct RoomBridge {
@@ -63,6 +66,8 @@ pub struct RoomBridge {
     /// Real WebSocket clients are allocated upward from 1, so this counter walks
     /// down from `u64::MAX`; the two namespaces cannot collide.
     proxy_client_counter: Arc<AtomicU64>,
+    /// Signaled when the banquette reader loop terminates (after final persist on graceful shutdown).
+    terminated_rx: watch::Receiver<bool>,
 }
 
 impl RoomBridge {
@@ -94,6 +99,7 @@ impl RoomBridge {
         let proxy_client_counter = Arc::new(AtomicU64::new(u64::MAX));
         let (to_banquette_tx, mut to_banquette_rx) =
             mpsc::unbounded_channel::<MaitreDToBanquette>();
+        let (terminated_tx, terminated_rx) = watch::channel(false);
 
         let bridge_clients = Arc::clone(&clients);
         let bridge_scenes = Arc::clone(&client_scenes);
@@ -128,8 +134,13 @@ impl RoomBridge {
         // Task to flush and stream outgoing frames to banquette
         let write_task = tokio::spawn(async move {
             while let Some(msg) = to_banquette_rx.recv().await {
+                let is_shutdown = matches!(msg, MaitreDToBanquette::ShutdownRoom);
                 if let Err(e) = writer.send(msg).await {
                     tracing::error!("Error writing frame to banquette: {e:?}");
+                    break;
+                }
+                if is_shutdown {
+                    let _ = writer.flush().await;
                     break;
                 }
             }
@@ -170,6 +181,7 @@ impl RoomBridge {
                 pending.clear();
             }
             on_terminated(room_id);
+            let _ = terminated_tx.send(true);
         });
 
         Ok(Self {
@@ -182,7 +194,30 @@ impl RoomBridge {
             export_counter,
             permission_counter,
             proxy_client_counter,
+            terminated_rx,
         })
+    }
+
+    /// Requests a graceful shutdown of the room's `banquette` process over the
+    /// local IPC transport and waits for the bridge to terminate (Issue #291).
+    ///
+    /// On receipt of [`MaitreDToBanquette::ShutdownRoom`], `banquette` stops its
+    /// heartbeat loop, persists the final room state to `cellar` (moving
+    /// `room/<room_id>/head` and releasing the superseded head reference), emits
+    /// [`BanquetteToMaitreD::RoomTerminated`], and closes the transport.
+    pub async fn shutdown(&self) -> Result<()> {
+        let _ = self.to_banquette_tx.send(MaitreDToBanquette::ShutdownRoom);
+        let mut rx = self.terminated_rx.clone();
+        if *rx.borrow_and_update() {
+            return Ok(());
+        }
+        match tokio::time::timeout(ROOM_SHUTDOWN_TIMEOUT, rx.changed()).await {
+            Ok(_) => Ok(()),
+            Err(_) => Err(MaitreDError::Banquette(format!(
+                "Timed out waiting for banquette room {:016x} to shut down",
+                self.room_id
+            ))),
+        }
     }
 
     /// Retries connecting to the banquette local transport until ready or timeout.
@@ -707,22 +742,40 @@ impl RoomBridgeManager {
         rooms.remove(&room_id);
     }
 
-    /// Stops and reaps the `banquette` instance for `room_id`, removing its active bridge.
+    /// Gracefully shuts down the active room for `room_id` by sending
+    /// [`MaitreDToBanquette::ShutdownRoom`] over IPC and waiting for the
+    /// spawner's instance to exit (Issue #291, #292).
     ///
-    /// Returns `true` when the spawner stopped a tracked `banquette` instance.
+    /// Returns `true` when an active [`RoomBridge`] was present or the spawner stopped a tracked instance.
     pub async fn shutdown_room(&self, room_id: u64) -> bool {
-        let mut rooms = self.rooms.write().await;
-        rooms.remove(&room_id);
+        let bridge = {
+            let mut rooms = self.rooms.write().await;
+            rooms.remove(&room_id)
+        };
+        let had_bridge = bridge.is_some();
+        if let Some(bridge) = bridge
+            && let Err(e) = bridge.shutdown().await
+        {
+            tracing::warn!("Graceful ShutdownRoom for room {room_id:016x} failed: {e}");
+        }
         let stopped = self.spawner.shutdown_room(room_id).await;
-        drop(rooms);
-        stopped
+        had_bridge || stopped
     }
 
-    /// Stops and reaps all tracked `banquette` instances and clears all active room bridges.
+    /// Gracefully shuts down all active rooms managed by this gateway (Issue #291, #292).
+    ///
+    /// Sends [`MaitreDToBanquette::ShutdownRoom`] to every active [`RoomBridge`]
+    /// so each `banquette` persists its final room state to `cellar` before
+    /// exiting, then stops and reaps all tracked spawner instances.
     pub async fn shutdown_all(&self) {
-        let mut rooms = self.rooms.write().await;
-        rooms.clear();
-        self.spawner.shutdown_all().await;
-        drop(rooms);
-    }
+        let bridges = {
+            let mut rooms = self.rooms.write().await;
+            std::mem::take(&mut *rooms)
+        };
+        for (room_id, bridge) in bridges {
+            if let Err(e) = bridge.shutdown().await {
+                tracing::warn!("Graceful ShutdownRoom for room {room_id:016x} failed: {e}");
+            }
+        }
+        self.spawner.shutdown_all().await;    }
 }
