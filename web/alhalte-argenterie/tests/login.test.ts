@@ -8,7 +8,11 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { mount, unmount } from 'svelte';
 import LoginScreen from '../src/components/Login/LoginScreen.svelte';
-import { OAUTH_RETURN_URL_STORAGE_KEY } from '../src/utils/account.js';
+import {
+  beginSignIn,
+  completePendingSignIn,
+  SIGN_IN_RETURN_URL_STORAGE_KEY,
+} from '../src/utils/account.js';
 
 type MockResponse = {
   ok: boolean;
@@ -58,7 +62,9 @@ describe('LoginScreen', () => {
   let target: HTMLDivElement;
 
   beforeEach(() => {
+    localStorage.clear();
     sessionStorage.clear();
+    document.cookie = 'session_id=; path=/; max-age=0; SameSite=Lax';
   });
 
   afterEach(() => {
@@ -111,7 +117,7 @@ describe('LoginScreen', () => {
     expect(navigate).toHaveBeenCalledWith('/rooms/abc?x=1#room-key');
     // A direct /login visit has no pending URL; the screen stores one so the
     // app mount calls /api/session and restores the session.
-    expect(sessionStorage.getItem(OAUTH_RETURN_URL_STORAGE_KEY)).toBe(
+    expect(sessionStorage.getItem(SIGN_IN_RETURN_URL_STORAGE_KEY)).toBe(
       '/rooms/abc?x=1#room-key',
     );
 
@@ -123,6 +129,68 @@ describe('LoginScreen', () => {
       account_name: 'Alice',
       password: 'correct horse',
     });
+  });
+
+  // spec: alhalte-argenterie/local-login 0006 beginSignIn -> LoginScreen -> completePendingSignIn roundtrip (Issue #294)
+  it('shares the beginSignIn / completePendingSignIn roundtrip with local-login and restores the room key fragment', async () => {
+    // 1. User is on an invited room URL with a fragment and starts sign-in.
+    window.history.replaceState({}, '', '/rooms/1122334455667788?invite=1#secret-room-key');
+    let loginRedirectUrl = '';
+    await beginSignIn({
+      navigate: (url) => {
+        loginRedirectUrl = url;
+      },
+    });
+    const authUrl = new URL(loginRedirectUrl, window.location.origin);
+    expect(authUrl.pathname).toBe('/auth/login');
+    const serverReturnTo = authUrl.searchParams.get('return_to')!;
+    expect(serverReturnTo).toBe(`${window.location.origin}/rooms/1122334455667788?invite=1`);
+
+    // 2. maitre-d (--local-login) redirects GET /auth/login to /login?return_to=...
+    setRoute(serverReturnTo);
+    target = document.createElement('div');
+    document.body.appendChild(target);
+
+    let postLoginDestination = '';
+    const loginFetch = vi.fn(async () => response(200));
+    instance = mount(LoginScreen, {
+      target,
+      props: {
+        fetchFn: loginFetch as unknown as typeof fetch,
+        navigate: (url) => {
+          postLoginDestination = url;
+        },
+      },
+    });
+
+    fillForm(target, 'Alice', 'correct horse');
+    submit(target);
+
+    await vi.waitFor(() => expect(postLoginDestination).toBe('/rooms/1122334455667788?invite=1'));
+    // LoginScreen must preserve the full fragment-bearing return URL that beginSignIn stored.
+    expect(sessionStorage.getItem(SIGN_IN_RETURN_URL_STORAGE_KEY)).toBe(
+      `${window.location.origin}/rooms/1122334455667788?invite=1#secret-room-key`,
+    );
+
+    // 3. Browser navigates back to return_to and main.ts calls completePendingSignIn().
+    window.history.replaceState({}, '', postLoginDestination);
+    const sessionFetch = vi.fn(async () =>
+      response(200, {
+        account: { account_id: 77, handle_name: 'Alice', icon_tin_id: null },
+        session_id: '9876543210',
+      }),
+    );
+    const profile = await completePendingSignIn({
+      fetchFn: sessionFetch as unknown as typeof fetch,
+    });
+
+    expect(profile?.account_id).toBe(77);
+    expect(localStorage.getItem('alhalte:account-id')).toBe('77');
+    expect(localStorage.getItem('alhalte:session-id')).toBe('9876543210');
+    expect(`${window.location.pathname}${window.location.search}${window.location.hash}`).toBe(
+      '/rooms/1122334455667788?invite=1#secret-room-key',
+    );
+    expect(sessionStorage.getItem(SIGN_IN_RETURN_URL_STORAGE_KEY)).toBeNull();
   });
 
   // spec: alhalte-argenterie/local-login 0003 a wrong password stays on the form

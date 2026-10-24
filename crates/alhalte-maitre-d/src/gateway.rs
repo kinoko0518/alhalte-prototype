@@ -111,7 +111,16 @@ impl RoomBridge {
 
         // Connect to the local transport with a retry loop. Named-pipe/server
         // startup can take longer than a UNIX socket bind, so allow 30 seconds.
-        let stream = Self::connect_with_retry(&endpoint, 600, Duration::from_millis(50)).await?;
+        let stream = match Self::connect_with_retry(&endpoint, 600, Duration::from_millis(50)).await
+        {
+            Ok(stream) => stream,
+            Err(err) => {
+                // Ensure any child process that failed to bind or wedged during startup
+                // is stopped and reaped instead of lingering (Issue #292).
+                let _ = spawner.shutdown_room(room_id).await;
+                return Err(err);
+            }
+        };
 
         tracing::info!(
             "Connected to banquette for room {room_id} at {}",
@@ -735,10 +744,10 @@ impl RoomBridgeManager {
 
     /// Gracefully shuts down the active room for `room_id` by sending
     /// [`MaitreDToBanquette::ShutdownRoom`] over IPC and waiting for the
-    /// spawner's instance to exit (Issue #291).
+    /// spawner's instance to exit (Issue #291, #292).
     ///
-    /// Returns `Ok(true)` when an active [`RoomBridge`] was present and shut down.
-    pub async fn shutdown_room(&self, room_id: u64) -> Result<bool> {
+    /// Returns `true` when an active [`RoomBridge`] was present or the spawner stopped a tracked instance.
+    pub async fn shutdown_room(&self, room_id: u64) -> bool {
         let bridge = {
             let mut rooms = self.rooms.write().await;
             rooms.remove(&room_id)
@@ -749,16 +758,16 @@ impl RoomBridgeManager {
         {
             tracing::warn!("Graceful ShutdownRoom for room {room_id:016x} failed: {e}");
         }
-        self.spawner.shutdown_banquette(room_id).await?;
-        Ok(had_bridge)
+        let stopped = self.spawner.shutdown_room(room_id).await;
+        had_bridge || stopped
     }
 
-    /// Gracefully shuts down all active rooms managed by this gateway (Issue #291).
+    /// Gracefully shuts down all active rooms managed by this gateway (Issue #291, #292).
     ///
     /// Sends [`MaitreDToBanquette::ShutdownRoom`] to every active [`RoomBridge`]
     /// so each `banquette` persists its final room state to `cellar` before
-    /// exiting, then waits for all spawner instances to finish.
-    pub async fn shutdown_all(&self) -> Result<()> {
+    /// exiting, then stops and reaps all tracked spawner instances.
+    pub async fn shutdown_all(&self) {
         let bridges = {
             let mut rooms = self.rooms.write().await;
             std::mem::take(&mut *rooms)
@@ -767,10 +776,6 @@ impl RoomBridgeManager {
             if let Err(e) = bridge.shutdown().await {
                 tracing::warn!("Graceful ShutdownRoom for room {room_id:016x} failed: {e}");
             }
-            if let Err(e) = self.spawner.shutdown_banquette(room_id).await {
-                tracing::warn!("Spawner shutdown for room {room_id:016x} failed: {e}");
-            }
         }
-        self.spawner.shutdown_all().await
-    }
+        self.spawner.shutdown_all().await;    }
 }

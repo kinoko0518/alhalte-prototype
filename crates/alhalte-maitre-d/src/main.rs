@@ -188,9 +188,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
 
     tracing::info!("Shutting down active banquette rooms...");
-    if let Err(e) = room_manager.shutdown_all().await {
-        tracing::error!("Error shutting down banquette rooms: {e}");
-    }
+    room_manager.shutdown_all().await;
 
     Ok(())
 }
