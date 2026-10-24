@@ -58,7 +58,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         &args.cellar_url,
         args.chunk_size_exponent,
     )
-    .with_heartbeat_interval_secs(args.banquette_heartbeat_interval_secs);
+    .with_heartbeat_interval_secs(args.banquette_heartbeat_interval_secs)
+    .with_max_tin_size(args.max_tin_size);
     match (service_token.as_deref(), args.service_token_file.as_deref()) {
         // Forward the injected file path so the child never holds the value in
         // its argument list.
@@ -79,7 +80,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     let mut state = AppState::new(db, args.salt, oauth, room_manager)
         .with_public_url(&args.public_url)
-        .with_cellar_proxy(CellarProxy::new(&args.cellar_url)?);
+        .with_cellar_proxy(CellarProxy::new(&args.cellar_url)?)
+        .with_max_tin_size(args.max_tin_size);
     if local_login {
         state = state.with_local_login();
     } else {

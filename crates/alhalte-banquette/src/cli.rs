@@ -62,6 +62,10 @@ pub struct CliArgs {
     #[arg(long, default_value = "240", env = "ALHALTE_HEARTBEAT_INTERVAL_SECS")]
     pub heartbeat_interval_secs: u64,
 
+    /// Maximum allowed size in bytes of a tin transferred to/from cellar (default 64 MiB).
+    #[arg(long, default_value_t = 67_108_864, env = "ALHALTE_MAX_TIN_SIZE")]
+    pub max_tin_size: u64,
+
     /// Internal cellar service token used for room state persistence.
     ///
     /// Sent as `X-Alhalte-Service-Token` so internal writes do not impersonate a
@@ -231,6 +235,27 @@ mod tests {
         ])
         .unwrap();
         assert_eq!(args.service_token.as_deref(), Some("internal-secret"));
+    }
+
+    // spec: alhalte-banquette/cli max-tin-size (Issue #299)
+    #[test]
+    fn parses_max_tin_size_flag() {
+        let default =
+            CliArgs::try_parse_from(["alhalte-banquette", "--room-id", "777", "--admin", "1"])
+                .unwrap();
+        assert_eq!(default.max_tin_size, 67_108_864);
+
+        let custom = CliArgs::try_parse_from([
+            "alhalte-banquette",
+            "--room-id",
+            "777",
+            "--admin",
+            "1",
+            "--max-tin-size",
+            "10485760",
+        ])
+        .unwrap();
+        assert_eq!(custom.max_tin_size, 10_485_760);
     }
 }
 

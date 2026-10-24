@@ -28,6 +28,9 @@ use crate::error::{BanquetteError, Result};
 /// boundary.
 pub const INTERNAL_WRITE_SESSION_ID: u64 = 0;
 
+/// Default maximum tin size in bytes (64 MiB).
+pub const DEFAULT_MAX_TIN_SIZE: u64 = 67_108_864;
+
 /// Storage abstraction for sending sealed chunks and persisted scene/room tins to cellar.
 #[async_trait]
 pub trait CellarSink: Send + Sync {
@@ -74,10 +77,17 @@ struct StoredTin {
 }
 
 /// In-memory implementation of [`CellarSink`] useful for unit tests and local operation.
-#[derive(Debug, Default, Clone)]
+#[derive(Debug, Clone)]
 pub struct InMemoryCellarSink {
     storage: Arc<RwLock<HashMap<TinId, StoredTin>>>,
     aliases: Arc<RwLock<HashMap<String, TinId>>>,
+    max_tin_size: u64,
+}
+
+impl Default for InMemoryCellarSink {
+    fn default() -> Self {
+        Self::new()
+    }
 }
 
 impl InMemoryCellarSink {
@@ -86,7 +96,15 @@ impl InMemoryCellarSink {
         Self {
             storage: Arc::new(RwLock::new(HashMap::new())),
             aliases: Arc::new(RwLock::new(HashMap::new())),
+            max_tin_size: DEFAULT_MAX_TIN_SIZE,
         }
+    }
+
+    /// Sets the maximum tin size allowed by this sink in bytes.
+    #[must_use]
+    pub fn with_max_tin_size(mut self, max_tin_size: u64) -> Self {
+        self.max_tin_size = max_tin_size;
+        self
     }
 
     /// Checks if a tin exists in the in-memory storage.
@@ -118,6 +136,14 @@ impl CellarSink for InMemoryCellarSink {
         tin_id: &TinId,
         wrapped_key: Option<Vec<u8>>,
     ) -> Result<StoreResult> {
+        if tin_bytes.len() as u64 > self.max_tin_size {
+            return Err(BanquetteError::Cellar(format!(
+                "Tin size {} bytes exceeds maximum allowed limit of {} bytes",
+                tin_bytes.len(),
+                self.max_tin_size
+            )));
+        }
+
         let mut write = self.storage.write().await;
         let reference_added = !write.contains_key(tin_id);
         write.insert(
@@ -180,6 +206,7 @@ pub struct HttpCellarSink {
     base_url: String,
     client: reqwest::Client,
     service_token: Option<String>,
+    max_tin_size: u64,
 }
 
 impl std::fmt::Debug for HttpCellarSink {
@@ -201,7 +228,15 @@ impl HttpCellarSink {
             base_url: base_url.into().trim_end_matches('/').to_string(),
             client: reqwest::Client::new(),
             service_token: None,
+            max_tin_size: DEFAULT_MAX_TIN_SIZE,
         }
+    }
+
+    /// Sets the maximum tin size allowed by this sink in bytes.
+    #[must_use]
+    pub fn with_max_tin_size(mut self, max_tin_size: u64) -> Self {
+        self.max_tin_size = max_tin_size;
+        self
     }
 
     /// Configures the internal cellar service token sent with internal writes.
@@ -267,6 +302,14 @@ impl CellarSink for HttpCellarSink {
         tin_id: &TinId,
         wrapped_key: Option<Vec<u8>>,
     ) -> Result<StoreResult> {
+        if tin_bytes.len() as u64 > self.max_tin_size {
+            return Err(BanquetteError::Cellar(format!(
+                "Tin size {} bytes exceeds maximum allowed limit of {} bytes",
+                tin_bytes.len(),
+                self.max_tin_size
+            )));
+        }
+
         let check_url = format!("{}/store", self.base_url);
         // The handshake body is metadata only: the writer's identity is in the
         // headers, so cellar never accepts an ownership claim from the body.
@@ -380,10 +423,27 @@ impl CellarSink for HttpCellarSink {
             )));
         }
 
+        if let Some(content_length) = resp.content_length()
+            && content_length > self.max_tin_size
+        {
+            return Err(BanquetteError::Cellar(format!(
+                "Downloaded tin size {content_length} bytes exceeds maximum allowed limit of {} bytes",
+                self.max_tin_size
+            )));
+        }
+
         let bytes = resp
             .bytes()
             .await
             .map_err(|e| BanquetteError::Cellar(e.to_string()))?;
+
+        if bytes.len() as u64 > self.max_tin_size {
+            return Err(BanquetteError::Cellar(format!(
+                "Downloaded tin size {} bytes exceeds maximum allowed limit of {} bytes",
+                bytes.len(),
+                self.max_tin_size
+            )));
+        }
 
         Ok(bytes.to_vec())
     }

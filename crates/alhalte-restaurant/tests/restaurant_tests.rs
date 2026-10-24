@@ -3,7 +3,8 @@
 use age::secrecy::ExposeSecret;
 use age::x25519::Identity;
 use alhalte_restaurant::args::{
-    MaitreDArgsOptions, generate_all_args, generate_cellar_args, generate_maitre_d_args,
+    MaitreDArgsOptions, generate_all_args, generate_banquette_args, generate_cellar_args,
+    generate_maitre_d_args,
 };
 use alhalte_restaurant::config::{
     BanquetteConfig, CellarConfig, ExtensionManifestEntry, MaitreDConfig, RestaurantConfig,
@@ -143,6 +144,7 @@ salt = "test-salt"
     assert_eq!(config.cellar.port, 8081);
     assert_eq!(config.banquette.chunk_size_exponent, 8);
     assert_eq!(config.banquette.heartbeat_interval_secs, 240);
+    assert_eq!(config.cellar.max_tin_size, 67_108_864);
 }
 
 // spec: alhalte-restaurant/config-parser
@@ -385,6 +387,8 @@ fn generates_maitre_d_and_cellar_arguments() {
         arg_after(&cellar, "--maitre-d-url"),
         Some("http://127.0.0.1:8080")
     );
+    assert_eq!(arg_after(&args, "--max-tin-size"), Some("67108864"));
+    assert_eq!(arg_after(&cellar, "--max-tin-size"), Some("67108864"));
     assert!(cellar.contains(&"--anti-oracle".to_string()));
     assert!(!cellar.contains(&"--allow-all-sessions".to_string()));
     assert!(!cellar.iter().any(|arg| arg == "--maitre-d-socket"));
@@ -658,6 +662,7 @@ fn writes_secret_files_with_restrictive_permissions() {
         cellar: CellarConfig {
             port: 8081,
             anti_oracle: false,
+            max_tin_size: 67_108_864,
             service_token: Some("service-token-value".to_string()),
         },
         banquette: BanquetteConfig::default(),
@@ -927,4 +932,43 @@ fn the_example_configuration_requires_a_key() {
             "expected AgeKeyMissing for the template, got {err:?}"
         );
     }
+}
+
+#[test]
+fn test_max_tin_size_configuration_and_validation() {
+    let toml = r#"
+[maitre-d]
+client-id = "test-client"
+client-secret = "test-secret"
+salt = "test-salt"
+
+[cellar]
+max-tin-size = 10485760
+"#;
+    let config = dev_parse(toml).unwrap();
+    assert_eq!(config.cellar.max_tin_size, 10_485_760);
+
+    let maitre_args = generate_maitre_d_args(&config, &MaitreDArgsOptions::default());
+    assert_eq!(arg_after(&maitre_args, "--max-tin-size"), Some("10485760"));
+
+    let cellar_args = generate_cellar_args(&config);
+    assert_eq!(arg_after(&cellar_args, "--max-tin-size"), Some("10485760"));
+
+    let banquette_args = generate_banquette_args(&config, 0x1234, 42);
+    assert_eq!(
+        arg_after(&banquette_args, "--max-tin-size"),
+        Some("10485760")
+    );
+
+    // Validation rejects 0
+    let zero_toml = r#"
+[maitre-d]
+client-id = "test-client"
+client-secret = "test-secret"
+salt = "test-salt"
+
+[cellar]
+max-tin-size = 0
+"#;
+    assert!(dev_parse(zero_toml).is_err());
 }

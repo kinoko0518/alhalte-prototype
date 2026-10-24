@@ -58,7 +58,9 @@ pub mod secret_file;
 pub mod server;
 pub mod state;
 
-pub use cellar_sink::{CellarSink, HttpCellarSink, INTERNAL_WRITE_SESSION_ID, InMemoryCellarSink};
+pub use cellar_sink::{
+    CellarSink, DEFAULT_MAX_TIN_SIZE, HttpCellarSink, INTERNAL_WRITE_SESSION_ID, InMemoryCellarSink,
+};
 pub use character::{
     Character, CharacterBiblio, get_character_name, get_character_owner, set_character_name,
     set_character_owner,

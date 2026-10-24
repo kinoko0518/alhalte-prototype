@@ -72,6 +72,8 @@ let
       (toString cfg.chunkSizeExponent)
       "--banquette-heartbeat-interval-secs"
       (toString cfg.heartbeatIntervalSecs)
+      "--max-tin-size"
+      (toString cfg.maxTinSize)
       "--web-root"
       "${cfg.webRoot}"
     ]
@@ -97,6 +99,8 @@ let
     "${cfg.dataDir}/cellar/cellar.sqlite3"
     "--maitre-d-url"
     "http://127.0.0.1:${toString cfg.maitreDPort}"
+    "--max-tin-size"
+    (toString cfg.maxTinSize)
   ] ++ optional cfg.antiOracle "--anti-oracle"
     ++ optional (cfg.serviceTokenFile != null) "--service-token-file"
     ++ optional (cfg.serviceTokenFile != null) (toString cfg.serviceTokenFile);
@@ -201,6 +205,12 @@ in
       type = types.bool;
       default = false;
       description = "Enable cellar anti-oracle mode.";
+    };
+
+    maxTinSize = mkOption {
+      type = types.ints.positive;
+      default = 67108864;
+      description = "Maximum tin size in bytes allowed by cellar and maitre-d (default 64 MiB).";
     };
 
     chunkSizeExponent = mkOption {

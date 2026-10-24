@@ -24,7 +24,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     // The token comes from a 0600 file when maitre-d forwards one; argv and
     // the environment stay backward compatible (Issue #194).
     let service_token = args.resolve_service_token()?;
-    let mut http_cellar = HttpCellarSink::new(args.cellar_url);
+    let mut http_cellar = HttpCellarSink::new(args.cellar_url).with_max_tin_size(args.max_tin_size);
     match service_token {
         Some(token) => http_cellar = http_cellar.with_service_token(token),
         // Head alias writes are service-token only, so a token is now

@@ -1008,6 +1008,16 @@ fn test_cli_bistrot_argument_compatibility() {
         Some(std::path::PathBuf::from("/run/alhalte/maitre-d.sock"))
     );
     assert!(!parsed6.allow_all_sessions);
+
+    let args7 = [
+        "alhalte-cellar",
+        "--port",
+        "8081",
+        "--max-tin-size",
+        "10485760",
+    ];
+    let parsed7 = alhalte_cellar::parse_cli_args(args7).unwrap();
+    assert_eq!(parsed7.max_tin_size, 10_485_760);
 }
 
 // ---------------------------------------------------------------------------
@@ -1886,4 +1896,69 @@ async fn test_gc_keeps_the_tin_an_alias_points_at() {
     let stats = service.run_gc().await.unwrap();
     assert_eq!(stats.deleted_files, 1);
     assert!(!service.storage().has_tin_file(&second_tin));
+}
+
+// spec: alhalte-cellar/max-tin-size (Issue #299)
+#[tokio::test]
+async fn test_max_tin_size_rejection() {
+    let dir = tempdir().unwrap();
+    let verifier = Arc::new(InMemorySessionVerifier::new());
+    verifier.allow(1, 10);
+    let limit = 100u64;
+    let service = Arc::new(
+        CellarService::new_with_in_memory_db(dir.path(), verifier, false)
+            .unwrap()
+            .with_max_tin_size(limit),
+    );
+    let app = Arc::clone(&service).into_router();
+
+    // 1. POST /store with size > max_tin_size should return 413 Payload Too Large
+    let (_tin_bytes, tin_id) = create_test_tin("small content");
+    let hex_id = format_tin_id(&tin_id);
+    let oversized_store_req = StoreRequest {
+        tin_id,
+        size: limit + 1,
+        wrapped_key: None,
+    };
+    let request = Request::builder()
+        .method("POST")
+        .uri("/store")
+        .header("Content-Type", "application/json")
+        .header("X-Alhalte-Owner", "1")
+        .header("X-Alhalte-Session-Id", "10")
+        .body(Body::from(
+            serde_json::to_vec(&oversized_store_req).unwrap(),
+        ))
+        .unwrap();
+    let resp = app.clone().oneshot(request).await.unwrap();
+    assert_eq!(resp.status(), StatusCode::PAYLOAD_TOO_LARGE);
+
+    // 2. PUT /store/{tin_id} with body > max_tin_size should return 413 Payload Too Large
+    let oversized_body = vec![0u8; (limit + 10) as usize];
+    let upload_req = Request::builder()
+        .method("PUT")
+        .uri(format!("/store/{hex_id}"))
+        .header("X-Alhalte-Owner", "1")
+        .header("X-Alhalte-Session-Id", "10")
+        .body(Body::from(oversized_body))
+        .unwrap();
+    let resp = app.clone().oneshot(upload_req).await.unwrap();
+    assert_eq!(resp.status(), StatusCode::PAYLOAD_TOO_LARGE);
+
+    // 3. Allowed size passes check
+    let allowed_store_req = StoreRequest {
+        tin_id,
+        size: limit,
+        wrapped_key: None,
+    };
+    let request = Request::builder()
+        .method("POST")
+        .uri("/store")
+        .header("Content-Type", "application/json")
+        .header("X-Alhalte-Owner", "1")
+        .header("X-Alhalte-Session-Id", "10")
+        .body(Body::from(serde_json::to_vec(&allowed_store_req).unwrap()))
+        .unwrap();
+    let resp = app.clone().oneshot(request).await.unwrap();
+    assert_store_check_result(resp, "upload_required").await;
 }

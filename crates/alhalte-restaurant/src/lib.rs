@@ -25,13 +25,14 @@ pub mod rops;
 pub mod secrets;
 
 pub use args::{
-    MaitreDArgsOptions, ModuleArgs, generate_all_args, generate_cellar_args, generate_maitre_d_args,
+    MaitreDArgsOptions, ModuleArgs, generate_all_args, generate_banquette_args,
+    generate_cellar_args, generate_maitre_d_args,
 };
 pub use config::{
     BanquetteConfig, CellarConfig, DEFAULT_BANQUETTE_HEARTBEAT_INTERVAL_SECS, DEFAULT_CELLAR_PORT,
     DEFAULT_CHUNK_SIZE_EXPONENT, DEFAULT_DATA_DIR, DEFAULT_DOMAIN, DEFAULT_HOST,
-    DEFAULT_MAITRE_D_PORT, DEFAULT_SOCKET_DIR, DEFAULT_VITE_DEV_PORT, ExtensionConfig,
-    ExtensionManifestEntry, MaitreDConfig, RestaurantConfig, RestaurantToml,
+    DEFAULT_MAITRE_D_PORT, DEFAULT_MAX_TIN_SIZE, DEFAULT_SOCKET_DIR, DEFAULT_VITE_DEV_PORT,
+    ExtensionConfig, ExtensionManifestEntry, MaitreDConfig, RestaurantConfig, RestaurantToml,
 };
 pub use error::{RestaurantError, Result};
 pub use rops::{

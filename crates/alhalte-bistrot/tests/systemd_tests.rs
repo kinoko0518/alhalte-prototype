@@ -60,6 +60,7 @@ fn generates_two_services_and_a_target() {
         maitre.contains("ExecStart=/opt/alhalte/bin/alhalte-maitre-d --host 127.0.0.1 --port 8080")
     );
     assert!(maitre.contains("--web-root /srv/alhalte/spa"));
+    assert!(maitre.contains("--max-tin-size 67108864"));
     assert!(maitre.contains("User=alhalte"));
     assert!(maitre.contains("Group=alhalte"));
     assert!(maitre.contains("WorkingDirectory=/var/lib/alhalte"));
@@ -77,6 +78,7 @@ fn generates_two_services_and_a_target() {
         cellar.contains("ExecStart=/opt/alhalte/bin/alhalte-cellar --host 127.0.0.1 --port 8081")
     );
     assert!(cellar.contains("--anti-oracle"));
+    assert!(cellar.contains("--max-tin-size 67108864"));
     assert!(cellar.contains("--maitre-d-url http://127.0.0.1:8080"));
     assert!(cellar.contains("WantedBy=alhalte.target"));
     assert!(!cellar.contains("internal-service-token"));

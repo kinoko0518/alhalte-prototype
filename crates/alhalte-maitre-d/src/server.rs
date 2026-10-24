@@ -154,6 +154,8 @@ pub struct AppState {
     /// same origin as `/api` and `/auth`. The Windows package sets this to the
     /// bundled `web/` directory.
     pub web_root: Option<PathBuf>,
+    /// Maximum accepted request body for cellar transfer routes in bytes.
+    pub max_tin_size: u64,
     /// Client ID monotonic counter.
     client_counter: Arc<AtomicU64>,
 }
@@ -188,8 +190,16 @@ impl AppState {
             lan_origin_ports: Vec::new(),
             public_url: DEFAULT_PUBLIC_URL.to_string(),
             web_root: None,
+            max_tin_size: 67_108_864,
             client_counter: Arc::new(AtomicU64::new(1)),
         }
+    }
+
+    /// Sets the maximum accepted request body for cellar transfer routes in bytes.
+    #[must_use]
+    pub fn with_max_tin_size(mut self, max_tin_size: u64) -> Self {
+        self.max_tin_size = max_tin_size;
+        self
     }
 
     /// Switches the authentication path to the local password login.
@@ -702,6 +712,7 @@ pub const MAX_CELLAR_TRANSFER_BODY_BYTES: usize = 64 * 1024 * 1024;
 pub fn create_router(state: AppState) -> Router {
     let local_login = state.is_local_login();
     let web_root = state.web_root.clone();
+    let max_cellar_body_limit = usize::try_from(state.max_tin_size).unwrap_or(usize::MAX);
     let mut router = Router::new()
         .route("/api/verify-session", get(verify_session_handler))
         .route("/api/session", get(session_handler))
@@ -754,14 +765,13 @@ pub fn create_router(state: AppState) -> Router {
         // body limit. Everything else keeps the default.
         .route(
             "/api/cellar/store",
-            post(cellar_store_check_handler)
-                .layer(DefaultBodyLimit::max(MAX_CELLAR_TRANSFER_BODY_BYTES)),
+            post(cellar_store_check_handler).layer(DefaultBodyLimit::max(max_cellar_body_limit)),
         )
         .route(
             "/api/cellar/store/{tin_id}",
             post(cellar_store_upload_handler)
                 .put(cellar_store_upload_handler)
-                .layer(DefaultBodyLimit::max(MAX_CELLAR_TRANSFER_BODY_BYTES)),
+                .layer(DefaultBodyLimit::max(max_cellar_body_limit)),
         )
         .route("/api/cellar/tin/{tin_id}", get(cellar_download_handler));
 
@@ -813,19 +823,16 @@ pub fn create_router(state: AppState) -> Router {
                 } else {
                     "no-cache"
                 };
-                spa_service
-                    .oneshot(request)
-                    .await
-                    .map(|response| {
-                        let mut response = axum::response::IntoResponse::into_response(response);
-                        if response.status().is_success() {
-                            response.headers_mut().insert(
-                                axum::http::header::CACHE_CONTROL,
-                                axum::http::HeaderValue::from_static(cache_control),
-                            );
-                        }
-                        response
-                    })
+                spa_service.oneshot(request).await.map(|response| {
+                    let mut response = axum::response::IntoResponse::into_response(response);
+                    if response.status().is_success() {
+                        response.headers_mut().insert(
+                            axum::http::header::CACHE_CONTROL,
+                            axum::http::HeaderValue::from_static(cache_control),
+                        );
+                    }
+                    response
+                })
             }
         });
         router = router.fallback_service(spa);
@@ -2923,6 +2930,21 @@ async fn cellar_store_check_handler(
         return proxy_not_configured_response();
     };
 
+    if body.len() as u64 > state.max_tin_size {
+        return (
+            StatusCode::PAYLOAD_TOO_LARGE,
+            Json(serde_json::json!({
+                "error": format!(
+                    "payload size {} exceeds maximum allowed limit of {} bytes",
+                    body.len(),
+                    state.max_tin_size
+                ),
+                "status": 413,
+            })),
+        )
+            .into_response();
+    }
+
     let caller = match resolve_caller(&state, &headers, &query) {
         Ok(caller) => caller,
         Err(err) => return auth_error_response(err),
@@ -2946,6 +2968,22 @@ async fn cellar_store_check_handler(
                 "error": format!(
                     "`{claim}` must not be sent in the body; ownership is derived from the session"
                 ),
+            })),
+        )
+            .into_response();
+    }
+
+    if let Some(size) = payload.get("size").and_then(|v| v.as_u64())
+        && size > state.max_tin_size
+    {
+        return (
+            StatusCode::PAYLOAD_TOO_LARGE,
+            Json(serde_json::json!({
+                "error": format!(
+                    "declared tin size {size} exceeds maximum allowed limit of {} bytes",
+                    state.max_tin_size
+                ),
+                "status": 413,
             })),
         )
             .into_response();

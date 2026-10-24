@@ -259,7 +259,16 @@ fn base_app_state(db: Database) -> AppState {
 
 /// Spawns maitre-d with an optional cellar proxy and returns its address.
 async fn spawn_maitre_d(db: Database, cellar: Option<CellarProxy>) -> SocketAddr {
-    let state = base_app_state(db);
+    spawn_maitre_d_with_max_tin_size(db, cellar, 67_108_864).await
+}
+
+/// Spawns maitre-d with an explicit max tin size and returns its address.
+async fn spawn_maitre_d_with_max_tin_size(
+    db: Database,
+    cellar: Option<CellarProxy>,
+    max_tin_size: u64,
+) -> SocketAddr {
+    let state = base_app_state(db).with_max_tin_size(max_tin_size);
     let state = match cellar {
         Some(cellar) => state.with_cellar_proxy(cellar),
         None => state,
@@ -948,4 +957,54 @@ async fn test_cellar_proxy_end_to_end_with_real_cellar() {
         response.bytes().await.unwrap().as_ref(),
         wire_bytes.as_slice()
     );
+}
+
+// spec: alhalte-maitre-d/cellar-proxy max-tin-size (Issue #299)
+#[tokio::test]
+async fn test_cellar_proxy_max_tin_size_rejection() {
+    let mock = MockCellar::new();
+    let cellar_addr = spawn_mock_cellar(mock.clone()).await;
+
+    let (db, _account_id, session_id) = test_identity();
+    let proxy = CellarProxy::new(format!("http://{cellar_addr}")).unwrap();
+    let limit = 100u64;
+    let addr = spawn_maitre_d_with_max_tin_size(db, Some(proxy), limit).await;
+    let client = reqwest::Client::new();
+
+    // 1. Store check with declared size > max_tin_size -> 413
+    let store_req = serde_json::json!({
+        "tin_id": TIN_ID,
+        "size": limit + 1,
+        "wrapped_key": null,
+    });
+    let response = client
+        .post(format!("http://{addr}/api/cellar/store"))
+        .header("Cookie", cookie_header(session_id))
+        .json(&store_req)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status(), reqwest::StatusCode::PAYLOAD_TOO_LARGE);
+
+    // 2. Upload with body > max_tin_size -> 413
+    let oversized_body = vec![0u8; (limit + 10) as usize];
+    let response = client
+        .put(format!("http://{addr}/api/cellar/store/{TIN_ID}"))
+        .header("Cookie", cookie_header(session_id))
+        .body(oversized_body)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status(), reqwest::StatusCode::PAYLOAD_TOO_LARGE);
+
+    // 3. Upload with body <= max_tin_size succeeds
+    let allowed_body = vec![0u8; limit as usize];
+    let response = client
+        .put(format!("http://{addr}/api/cellar/store/{TIN_ID}"))
+        .header("Cookie", cookie_header(session_id))
+        .body(allowed_body)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status(), reqwest::StatusCode::CREATED);
 }
