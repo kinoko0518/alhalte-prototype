@@ -10,10 +10,11 @@
    * References:
    * - ARCHITECTURE.md: `## alhalte-argenterie -> ### 門前払い画面`
    * - GitHub Issue #115: 門前払い画面の実装
+   * - GitHub Issue #294: completeGoogleSignIn の命名が Google 固有でなく認証モード抽象化に反する
    */
   import { Button } from 'noph-ui';
   import AccountMenu from '../Control/AccountMenu.svelte';
-  import { beginGoogleSignIn, isSignedIn, signOut } from '../../utils/account.js';
+  import { beginSignIn, isSignedIn, signOut } from '../../utils/account.js';
 
   let {
     baseUrl = '',
@@ -40,7 +41,7 @@
     }
 
     // Switching from an existing account must discard the old session before
-    // Google can choose another account.
+    // signing in with another account.
     const switching = isSignedIn();
     if (switching) {
       signOut();
@@ -48,7 +49,7 @@
 
     isBusy = true;
     try {
-      await beginGoogleSignIn({ baseUrl, navigate, prompt: 'select_account' });
+      await beginSignIn({ baseUrl, navigate, prompt: 'select_account' });
     } catch {
       authError = 'サインインを開始できませんでした';
       isBusy = false;

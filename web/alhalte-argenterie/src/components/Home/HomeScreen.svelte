@@ -6,6 +6,7 @@
    * References:
    * - ARCHITECTURE.md: `## alhalte-argenterie -> ### ホーム画面`
    * - GitHub Issue #32: Rich Material 3 Expressive HomeScreen & theme selection
+   * - GitHub Issue #294: completeGoogleSignIn の命名が Google 固有でなく認証モード抽象化に反する
    */
   import { hexToBytes } from '@alhalte/pantry';
   import { Button, Card, ExtendedFab, IconButton, TextField } from 'noph-ui';
@@ -28,7 +29,7 @@
     RoomApiError,
     saveVisitedRoom,
   } from '../../utils/home.js';
-  import { beginGoogleSignIn, isSignedIn } from '../../utils/account.js';
+  import { beginSignIn, isSignedIn } from '../../utils/account.js';
   import AccountMenu from '../Control/AccountMenu.svelte';
 
   let {
@@ -56,7 +57,7 @@
   let createError = $state('');
   /** True when the user must sign in before a room can be created. */
   let createNeedsSignIn = $state(false);
-  /** True while the OAuth redirect is being started from the dialog. */
+  /** True while the sign-in redirect is being started from the dialog. */
   let isStartingSignIn = $state(false);
 
   function loadRooms() {
@@ -107,13 +108,13 @@
     }
   }
 
-  /** Starts (or restarts) Google OAuth from the create dialog. */
+  /** Starts (or restarts) sign-in from the create dialog. */
   async function handleCreateSignIn() {
     if (isStartingSignIn) return;
     isStartingSignIn = true;
     createError = '';
     try {
-      await beginGoogleSignIn({ baseUrl });
+      await beginSignIn({ baseUrl });
     } catch {
       createError = 'サインインを開始できませんでした。右上のアカウントメニューから再試行してください。';
       isStartingSignIn = false;
