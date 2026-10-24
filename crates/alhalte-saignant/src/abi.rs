@@ -19,7 +19,7 @@ use std::collections::HashMap;
 use crate::resolver::{CharacterResolver, NoopCharacterResolver};
 use crate::{full_css, render_generast};
 use generast::Generast;
-use tin::Tin;
+use tin::TinContent;
 
 /// Current Alhalte Saignant ABI version (`2`).
 ///
@@ -140,7 +140,7 @@ fn decode_character_names(names_ptr: *const u8, names_len: usize) -> HashMap<u64
 
 /// Renders a `Generast` Tin / postcard payload with the given resolver.
 fn render_input(input_bytes: &[u8], resolver: &impl CharacterResolver) -> String {
-    match Tin::from_plaintext(input_bytes) {
+    match TinContent::from_bytes(input_bytes) {
         Ok(tin) if tin.label == generast::LABEL_ALHALTE_GENERAST => {
             match Generast::from_tin(&tin) {
                 Ok(ast) => render_generast(&ast, resolver),

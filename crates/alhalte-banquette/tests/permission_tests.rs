@@ -21,7 +21,7 @@ use alhalte_banquette::log::LogOperationEvent;
 use alhalte_banquette::room::{Room, RoomData, RoomPermissionLevel};
 use alhalte_banquette::scene::SceneData;
 use serde::Serialize;
-use tin::Tin;
+use tin::TinContent;
 use tin::TinId;
 
 /// Builds a room exercising every permission level.
@@ -157,7 +157,7 @@ fn test_last_admin_demotion_is_rejected() {
         .unwrap();
     data.permissions.clear();
     data.default_permission = RoomPermissionLevel::Denied;
-    let tin = Tin::from_postcard_label(LABEL_ALHALTE_BANQUETTE, &data).unwrap();
+    let tin = TinContent::from_postcard_label(LABEL_ALHALTE_BANQUETTE, &data).unwrap();
     assert!(matches!(
         Room::from_tin(&tin),
         Err(BanquetteError::InvalidRoomData(_))
@@ -197,7 +197,7 @@ fn test_accessible_scenes_invariant() {
     // A persisted room referencing a missing scene is invalid.
     let mut data: RoomData = room.to_tin().unwrap().to_postcard().unwrap();
     data.accessible_scenes.insert(3, vec!["ghost".to_string()]);
-    let tin = Tin::from_postcard_label(LABEL_ALHALTE_BANQUETTE, &data).unwrap();
+    let tin = TinContent::from_postcard_label(LABEL_ALHALTE_BANQUETTE, &data).unwrap();
     assert!(matches!(
         Room::from_tin(&tin),
         Err(BanquetteError::InvalidRoomData(_))
@@ -207,7 +207,7 @@ fn test_accessible_scenes_invariant() {
     let mut data: RoomData = room.to_tin().unwrap().to_postcard().unwrap();
     data.permissions.insert(2, RoomPermissionLevel::Viewer);
     data.accessible_scenes.insert(2, vec!["/".to_string()]);
-    let tin = Tin::from_postcard_label(LABEL_ALHALTE_BANQUETTE, &data).unwrap();
+    let tin = TinContent::from_postcard_label(LABEL_ALHALTE_BANQUETTE, &data).unwrap();
     assert!(matches!(
         Room::from_tin(&tin),
         Err(BanquetteError::InvalidRoomData(_))
@@ -272,7 +272,7 @@ async fn test_legacy_room_data_is_rejected_not_empty() {
         character_biblio: current.character_biblio.clone(),
         scenes: current.scenes.clone(),
     };
-    let tin = Tin::from_postcard_label(LABEL_ALHALTE_BANQUETTE, &legacy).unwrap();
+    let tin = TinContent::from_postcard_label(LABEL_ALHALTE_BANQUETTE, &legacy).unwrap();
 
     let direct = Room::from_tin(&tin);
     assert!(
@@ -298,18 +298,18 @@ async fn test_mutate_frames_are_authorized() {
     let (mut room, character_id) = permission_fixture();
 
     // Seed a log entry so edit / delete / rewind have a reachable target.
-    room.append_log(1, 1, "alpha", Some(Tin::from_string("hello")), &cellar)
+    room.append_log(1, 1, "alpha", Some(TinContent::from("hello")), &cellar)
         .await
         .unwrap();
 
     // Viewer (2) is receive-only: every mutate is refused.
     assert!(matches!(
-        room.append_log(2, 1, "alpha", Some(Tin::from_string("x")), &cellar)
+        room.append_log(2, 1, "alpha", Some(TinContent::from("x")), &cellar)
             .await,
         Err(BanquetteError::PermissionDenied)
     ));
     assert!(matches!(
-        room.edit_log(2, 1, "alpha", 0, 0, Tin::from_string("x"), &cellar)
+        room.edit_log(2, 1, "alpha", 0, 0, TinContent::from("x"), &cellar)
             .await,
         Err(BanquetteError::PermissionDenied)
     ));
@@ -322,7 +322,7 @@ async fn test_mutate_frames_are_authorized() {
         Err(BanquetteError::PermissionDenied)
     ));
     assert!(matches!(
-        room.update_scene_state(2, "alpha", "custom::k".to_string(), Tin::from_string("v")),
+        room.update_scene_state(2, "alpha", "custom::k".to_string(), TinContent::from("v")),
         Err(BanquetteError::PermissionDenied)
     ));
     assert!(matches!(
@@ -356,26 +356,26 @@ async fn test_mutate_frames_are_authorized() {
 
     // Participant (3) writes the granted scene and the root scene only.
     assert!(matches!(
-        room.append_log(3, 1, "beta", Some(Tin::from_string("x")), &cellar)
+        room.append_log(3, 1, "beta", Some(TinContent::from("x")), &cellar)
             .await,
         Err(BanquetteError::PermissionDenied)
     ));
     assert!(
-        room.append_log(3, 1, "alpha", Some(Tin::from_string("x")), &cellar)
+        room.append_log(3, 1, "alpha", Some(TinContent::from("x")), &cellar)
             .await
             .is_ok()
     );
     assert!(
-        room.append_log(3, 1, "/", Some(Tin::from_string("x")), &cellar)
+        room.append_log(3, 1, "/", Some(TinContent::from("x")), &cellar)
             .await
             .is_ok()
     );
     assert!(matches!(
-        room.update_scene_state(3, "beta", "custom::k".to_string(), Tin::from_string("v")),
+        room.update_scene_state(3, "beta", "custom::k".to_string(), TinContent::from("v")),
         Err(BanquetteError::PermissionDenied)
     ));
     assert!(
-        room.update_scene_state(3, "alpha", "custom::k".to_string(), Tin::from_string("v"))
+        room.update_scene_state(3, "alpha", "custom::k".to_string(), TinContent::from("v"))
             .is_ok()
     );
     // Scene structure stays an administrator operation.
@@ -397,12 +397,12 @@ async fn test_mutate_frames_are_authorized() {
 
     // Admin (4) may do all of it.
     assert!(
-        room.append_log(4, 1, "beta", Some(Tin::from_string("x")), &cellar)
+        room.append_log(4, 1, "beta", Some(TinContent::from("x")), &cellar)
             .await
             .is_ok()
     );
     assert!(
-        room.edit_log(4, 1, "beta", 0, 0, Tin::from_string("y"), &cellar)
+        room.edit_log(4, 1, "beta", 0, 0, TinContent::from("y"), &cellar)
             .await
             .is_ok()
     );
@@ -498,8 +498,8 @@ fn test_removed_done_symbols_are_absent() {
 // ---------------------------------------------------------------------------
 
 /// Builds a duck-typed log record entry claiming `speaker_id` as its speaker.
-fn speaker_entry(speaker_id: u64) -> Tin {
-    Tin::new(
+fn speaker_entry(speaker_id: u64) -> TinContent {
+    TinContent::new(
         tin::label_hash("alhalte/argenterie/log-record"),
         format!(r#"{{"content":"hi","speaker":"x","speakerId":{speaker_id},"clientOpId":"op"}}"#)
             .into_bytes(),
@@ -507,8 +507,8 @@ fn speaker_entry(speaker_id: u64) -> Tin {
 }
 
 /// Builds a duck-typed log record entry that carries no `speakerId` key.
-fn narration_entry() -> Tin {
-    Tin::new(
+fn narration_entry() -> TinContent {
+    TinContent::new(
         tin::label_hash("alhalte/argenterie/log-record"),
         br#"{"content":"narrated","speaker":"GM","clientOpId":"op"}"#.to_vec(),
     )
@@ -606,7 +606,7 @@ async fn test_append_without_speaker_id_is_narration() {
     room.append_log(3, 1, "alpha", Some(narration_entry()), &cellar)
         .await
         .expect("a record without speakerId is narration");
-    room.append_log(3, 1, "alpha", Some(Tin::from_string("narration")), &cellar)
+    room.append_log(3, 1, "alpha", Some(TinContent::from("narration")), &cellar)
         .await
         .expect("an opaque non-JSON entry is narration");
     room.append_log(3, 1, "alpha", None, &cellar)
@@ -707,27 +707,27 @@ async fn test_edit_log_cannot_change_the_speaker() {
 #[test]
 // spec: alhalte-banquette/permissions log speaker ownership (Issue #271)
 fn test_entry_speaker_id_parses_numbers_and_strings() {
-    let numeric = Tin::need_not_know(br#"{"speakerId":42}"#.to_vec());
+    let numeric = TinContent::need_not_know(br#"{"speakerId":42}"#.to_vec());
     assert_eq!(
         alhalte_banquette::entry_speaker_id(&numeric).unwrap(),
         Some(42)
     );
 
-    let stringly = Tin::need_not_know(br#"{"speakerId":"42"}"#.to_vec());
+    let stringly = TinContent::need_not_know(br#"{"speakerId":"42"}"#.to_vec());
     assert_eq!(
         alhalte_banquette::entry_speaker_id(&stringly).unwrap(),
         Some(42)
     );
 
-    let absent = Tin::need_not_know(br#"{"content":"hi"}"#.to_vec());
+    let absent = TinContent::need_not_know(br#"{"content":"hi"}"#.to_vec());
     assert_eq!(alhalte_banquette::entry_speaker_id(&absent).unwrap(), None);
 
-    let null = Tin::need_not_know(br#"{"speakerId":null}"#.to_vec());
+    let null = TinContent::need_not_know(br#"{"speakerId":null}"#.to_vec());
     assert_eq!(alhalte_banquette::entry_speaker_id(&null).unwrap(), None);
 
     // JSON that is not an object is not a log record.
     for payload in [&b"42"[..], b"\"text\"", b"[1,2]"] {
-        let not_object = Tin::need_not_know(payload.to_vec());
+        let not_object = TinContent::need_not_know(payload.to_vec());
         assert_eq!(
             alhalte_banquette::entry_speaker_id(&not_object).unwrap(),
             None
@@ -735,7 +735,7 @@ fn test_entry_speaker_id_parses_numbers_and_strings() {
     }
 
     // Non-JSON payloads stay opaque.
-    let opaque = Tin::from_string("hello");
+    let opaque = TinContent::from("hello");
     assert_eq!(alhalte_banquette::entry_speaker_id(&opaque).unwrap(), None);
 
     // A malformed speakerId is an error, not narration.
@@ -748,7 +748,7 @@ fn test_entry_speaker_id_parses_numbers_and_strings() {
         br#"{"speakerId":"-1"}"#,
         br#"{"speakerId":18446744073709551616}"#,
     ] {
-        let malformed = Tin::need_not_know(payload.to_vec());
+        let malformed = TinContent::need_not_know(payload.to_vec());
         assert!(
             matches!(
                 alhalte_banquette::entry_speaker_id(&malformed),

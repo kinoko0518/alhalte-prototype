@@ -22,7 +22,7 @@ use alhalte_maitre_d::{
     hash_sub,
 };
 use tempfile::tempdir;
-use tin::Tin;
+use tin::{TinContent, TinId};
 
 /// Room ID used by the persistence tests (canonical 16-hex form).
 /// Hashes a test `sub` the way the OAuth path does (Issue #190).
@@ -166,7 +166,7 @@ async fn test_room_state_restored_after_banquette_restart() {
         ClientFrame::UpdateState {
             scene_id: "tavern".to_string(),
             key: "custom::weather".to_string(),
-            value: Tin::from_string("rain"),
+            value: TinContent::from("rain"),
         },
     );
     wait_for_frame(
@@ -178,7 +178,7 @@ async fn test_room_state_restored_after_banquette_restart() {
     bridge.send_client_frame(
         1,
         ClientFrame::CreateCharacter {
-            data: HashMap::from([("std::name".to_string(), Tin::from_string("Alice"))]),
+            data: HashMap::from([("std::name".to_string(), TinContent::from("Alice"))]),
         },
     );
     let created = wait_for_frame(&mut rx, |frame| {
@@ -209,7 +209,7 @@ async fn test_room_state_restored_after_banquette_restart() {
         1,
         ClientFrame::AppendLog {
             scene_id: "/".to_string(),
-            entry: Some(Tin::from_string("hello")),
+            entry: Some(TinContent::from("hello")),
         },
     );
     wait_for_frame(&mut rx, |frame| {
@@ -264,12 +264,7 @@ async fn test_room_state_restored_after_banquette_restart() {
     assert!(room_data.scenes.contains_key("/"));
     let tavern = room_data.scenes.get("tavern").expect("tavern restored");
     assert_eq!(
-        tavern
-            .states
-            .get("custom::weather")
-            .unwrap()
-            .as_string()
-            .unwrap(),
+        <&str>::try_from(tavern.states.get("custom::weather").unwrap()).unwrap(),
         "rain"
     );
     assert_eq!(tavern.biblio.head, (0, 1));
@@ -331,7 +326,7 @@ async fn test_room_state_restored_after_banquette_restart() {
     match snapshot {
         ServerFrame::StateSnapshot { states, .. } => {
             assert_eq!(
-                states.get("custom::weather").unwrap().as_string().unwrap(),
+                <&str>::try_from(states.get("custom::weather").unwrap()).unwrap(),
                 "rain"
             );
         }
@@ -433,7 +428,7 @@ async fn test_missing_or_corrupt_head_is_not_replaced_by_an_empty_room() {
     });
 
     // 1. The alias points at a tin that is not stored.
-    let missing = [0xABu8; 32];
+    let missing = TinId([0xABu8; 32]);
     cellar.set_alias(&alias, &missing).await.unwrap();
     let err = manager
         .get_or_create_room(ROOM_ID, account_id)
@@ -463,7 +458,7 @@ async fn test_missing_or_corrupt_head_is_not_replaced_by_an_empty_room() {
     assert_eq!(cellar.get_alias(&alias).await.unwrap(), Some(missing));
 
     // 2. The aliased tin exists but does not decode into a RoomData tin.
-    let garbage = [0xCDu8; 32];
+    let garbage = TinId([0xCDu8; 32]);
     cellar
         .store_tin(ADMIN, 0, b"garbled room head", &garbage, None)
         .await
@@ -495,7 +490,7 @@ async fn test_internal_service_token_store_and_old_head_retention() {
         ADMIN,
         "tavern",
         "custom::weather".to_string(),
-        Tin::from_string("rain"),
+        TinContent::from("rain"),
     )
     .unwrap();
 
@@ -512,7 +507,7 @@ async fn test_internal_service_token_store_and_old_head_retention() {
         ADMIN,
         "tavern",
         "custom::weather".to_string(),
-        Tin::from_string("snow"),
+        TinContent::from("snow"),
     )
     .unwrap();
     let second_head = room.persist(&sink).await.expect("token store");
@@ -537,15 +532,16 @@ async fn test_internal_service_token_store_and_old_head_retention() {
         .await
         .expect("the alias must restore through the internal credential");
     assert_eq!(
-        restored
-            .scene_biblio
-            .get("tavern")
-            .unwrap()
-            .state
-            .get("custom::weather")
-            .unwrap()
-            .as_string()
-            .unwrap(),
+        <&str>::try_from(
+            restored
+                .scene_biblio
+                .get("tavern")
+                .unwrap()
+                .state
+                .get("custom::weather")
+                .unwrap()
+        )
+        .unwrap(),
         "snow"
     );
 

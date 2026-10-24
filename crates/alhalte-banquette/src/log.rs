@@ -5,7 +5,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
 
-use tin::{Compression, Tin, TinId};
+use tin::{Compression, TinContent, TinId};
 
 use crate::cellar_sink::CellarSink;
 use crate::error::{BanquetteError, Result};
@@ -35,13 +35,13 @@ impl LogBiblio {
     }
 
     /// Serializes this biblio into a `Tin` with label `alhalte/banquette/log/biblio`.
-    pub fn to_tin(&self) -> Result<Tin> {
-        Tin::from_postcard_label(LABEL_ALHALTE_BANQUETTE_LOG_BIBLIO, self)
+    pub fn to_tin(&self) -> Result<TinContent> {
+        TinContent::from_postcard_label(LABEL_ALHALTE_BANQUETTE_LOG_BIBLIO, self)
             .map_err(BanquetteError::Tin)
     }
 
     /// Deserializes a `LogBiblio` from a `Tin`.
-    pub fn from_tin(tin: &Tin) -> Result<Self> {
+    pub fn from_tin(tin: &TinContent) -> Result<Self> {
         if tin.label != LABEL_ALHALTE_BANQUETTE_LOG_BIBLIO {
             return Err(BanquetteError::Tin(tin::TinError::LabelMismatch {
                 expected: LABEL_ALHALTE_BANQUETTE_LOG_BIBLIO,
@@ -64,23 +64,23 @@ impl Default for LogBiblio {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct LogChunk {
     /// Log entries. `None` represents a tombstone.
-    pub entries: Vec<Option<Tin>>,
+    pub entries: Vec<Option<TinContent>>,
 }
 
 impl LogChunk {
     /// Creates a new [`LogChunk`] from a list of entries.
-    pub const fn new(entries: Vec<Option<Tin>>) -> Self {
+    pub const fn new(entries: Vec<Option<TinContent>>) -> Self {
         Self { entries }
     }
 
     /// Serializes this chunk into a `Tin` with label `alhalte/banquette/log/chunk`.
-    pub fn to_tin(&self) -> Result<Tin> {
-        Tin::from_postcard_label(LABEL_ALHALTE_BANQUETTE_LOG_CHUNK, self)
+    pub fn to_tin(&self) -> Result<TinContent> {
+        TinContent::from_postcard_label(LABEL_ALHALTE_BANQUETTE_LOG_CHUNK, self)
             .map_err(BanquetteError::Tin)
     }
 
     /// Deserializes a `LogChunk` from a `Tin`.
-    pub fn from_tin(tin: &Tin) -> Result<Self> {
+    pub fn from_tin(tin: &TinContent) -> Result<Self> {
         if tin.label != LABEL_ALHALTE_BANQUETTE_LOG_CHUNK {
             return Err(BanquetteError::Tin(tin::TinError::LabelMismatch {
                 expected: LABEL_ALHALTE_BANQUETTE_LOG_CHUNK,
@@ -133,8 +133,8 @@ impl CharacterCameEvent {
     /// The payload is the postcard serialization of `(character_id, timestamp)`.
     /// Readers must also accept the legacy id-only payload (see
     /// [`Self::from_tin`]).
-    pub fn to_tin(&self) -> Result<Tin> {
-        Tin::from_postcard_label(LABEL_ALHALTE_BANQUETTE_LOG_CHARACTER_CAME, self)
+    pub fn to_tin(&self) -> Result<TinContent> {
+        TinContent::from_postcard_label(LABEL_ALHALTE_BANQUETTE_LOG_CHARACTER_CAME, self)
             .map_err(BanquetteError::Tin)
     }
 
@@ -143,7 +143,7 @@ impl CharacterCameEvent {
     /// Tries the current `character_id` + `timestamp` payload first and falls
     /// back to the legacy payload that carries only `character_id`, decoding it
     /// with `timestamp: 0`. A payload that decodes in neither form is an error.
-    pub fn from_tin(tin: &Tin) -> Result<Self> {
+    pub fn from_tin(tin: &TinContent) -> Result<Self> {
         if tin.label != LABEL_ALHALTE_BANQUETTE_LOG_CHARACTER_CAME {
             return Err(BanquetteError::Tin(tin::TinError::LabelMismatch {
                 expected: LABEL_ALHALTE_BANQUETTE_LOG_CHARACTER_CAME,
@@ -162,27 +162,30 @@ impl CharacterCameEvent {
         }
     }
 
-    /// Duck-typing helper converting this event to `HashMap<String, Tin>`.
+    /// Duck-typing helper converting this event to `HashMap<String, TinContent>`.
     ///
     /// The map holds `character_id` and `timestamp` as primitive `u64` tins.
-    pub fn to_duck_typed_map(&self) -> HashMap<String, Tin> {
+    pub fn to_duck_typed_map(&self) -> HashMap<String, TinContent> {
         let mut map = HashMap::new();
-        map.insert("character_id".to_string(), Tin::from_u64(self.character_id));
-        map.insert("timestamp".to_string(), Tin::from_u64(self.timestamp));
+        map.insert(
+            "character_id".to_string(),
+            TinContent::from(self.character_id),
+        );
+        map.insert("timestamp".to_string(), TinContent::from(self.timestamp));
         map
     }
 
-    /// Duck-typing helper reconstructing this event from `HashMap<String, Tin>`.
+    /// Duck-typing helper reconstructing this event from `HashMap<String, TinContent>`.
     ///
     /// A missing `timestamp` key (a map written before Issue #227) decodes as
     /// `0`, matching [`Self::from_tin`]'s legacy fallback.
-    pub fn from_duck_typed_map(map: &HashMap<String, Tin>) -> Result<Self> {
+    pub fn from_duck_typed_map(map: &HashMap<String, TinContent>) -> Result<Self> {
         let t = map
             .get("character_id")
             .ok_or_else(|| BanquetteError::Serialization("missing character_id".to_string()))?;
-        let character_id = t.as_u64().map_err(BanquetteError::Tin)?;
+        let character_id = u64::try_from(t).map_err(BanquetteError::Tin)?;
         let timestamp = match map.get("timestamp") {
-            Some(t) => t.as_u64().map_err(BanquetteError::Tin)?,
+            Some(t) => u64::try_from(t).map_err(BanquetteError::Tin)?,
             None => 0,
         };
         Ok(Self {
@@ -221,8 +224,8 @@ impl CharacterGoneEvent {
     /// The payload is the postcard serialization of `(character_id, timestamp)`.
     /// Readers must also accept the legacy id-only payload (see
     /// [`Self::from_tin`]).
-    pub fn to_tin(&self) -> Result<Tin> {
-        Tin::from_postcard_label(LABEL_ALHALTE_BANQUETTE_LOG_CHARACTER_GONE, self)
+    pub fn to_tin(&self) -> Result<TinContent> {
+        TinContent::from_postcard_label(LABEL_ALHALTE_BANQUETTE_LOG_CHARACTER_GONE, self)
             .map_err(BanquetteError::Tin)
     }
 
@@ -231,7 +234,7 @@ impl CharacterGoneEvent {
     /// Tries the current `character_id` + `timestamp` payload first and falls
     /// back to the legacy payload that carries only `character_id`, decoding it
     /// with `timestamp: 0`. A payload that decodes in neither form is an error.
-    pub fn from_tin(tin: &Tin) -> Result<Self> {
+    pub fn from_tin(tin: &TinContent) -> Result<Self> {
         if tin.label != LABEL_ALHALTE_BANQUETTE_LOG_CHARACTER_GONE {
             return Err(BanquetteError::Tin(tin::TinError::LabelMismatch {
                 expected: LABEL_ALHALTE_BANQUETTE_LOG_CHARACTER_GONE,
@@ -250,27 +253,30 @@ impl CharacterGoneEvent {
         }
     }
 
-    /// Duck-typing helper converting this event to `HashMap<String, Tin>`.
+    /// Duck-typing helper converting this event to `HashMap<String, TinContent>`.
     ///
     /// The map holds `character_id` and `timestamp` as primitive `u64` tins.
-    pub fn to_duck_typed_map(&self) -> HashMap<String, Tin> {
+    pub fn to_duck_typed_map(&self) -> HashMap<String, TinContent> {
         let mut map = HashMap::new();
-        map.insert("character_id".to_string(), Tin::from_u64(self.character_id));
-        map.insert("timestamp".to_string(), Tin::from_u64(self.timestamp));
+        map.insert(
+            "character_id".to_string(),
+            TinContent::from(self.character_id),
+        );
+        map.insert("timestamp".to_string(), TinContent::from(self.timestamp));
         map
     }
 
-    /// Duck-typing helper reconstructing this event from `HashMap<String, Tin>`.
+    /// Duck-typing helper reconstructing this event from `HashMap<String, TinContent>`.
     ///
     /// A missing `timestamp` key (a map written before Issue #227) decodes as
     /// `0`, matching [`Self::from_tin`]'s legacy fallback.
-    pub fn from_duck_typed_map(map: &HashMap<String, Tin>) -> Result<Self> {
+    pub fn from_duck_typed_map(map: &HashMap<String, TinContent>) -> Result<Self> {
         let t = map
             .get("character_id")
             .ok_or_else(|| BanquetteError::Serialization("missing character_id".to_string()))?;
-        let character_id = t.as_u64().map_err(BanquetteError::Tin)?;
+        let character_id = u64::try_from(t).map_err(BanquetteError::Tin)?;
         let timestamp = match map.get("timestamp") {
-            Some(t) => t.as_u64().map_err(BanquetteError::Tin)?,
+            Some(t) => u64::try_from(t).map_err(BanquetteError::Tin)?,
             None => 0,
         };
         Ok(Self {
@@ -288,14 +294,14 @@ pub enum LogOperationEvent {
         /// Position `(chunk_index, position_in_chunk)`.
         position: (u32, u32),
         /// The appended entry (or tombstone).
-        entry: Option<Tin>,
+        entry: Option<TinContent>,
     },
     /// An existing entry before the head was edited.
     Edited {
         /// Position `(chunk_index, position_in_chunk)`.
         position: (u32, u32),
         /// The new entry value.
-        entry: Tin,
+        entry: TinContent,
     },
     /// An existing entry before the head was deleted (tombstone).
     Deleted {
@@ -317,9 +323,9 @@ pub struct SceneLog {
     /// Biblio describing sealed chunks in cellar and the current head.
     pub biblio: LogBiblio,
     /// Current unsealed chunk buffer.
-    pub active_chunk: Vec<Option<Tin>>,
+    pub active_chunk: Vec<Option<TinContent>>,
     /// In-memory cache of historical sealed chunks for fast reading and editing.
-    pub sealed_cache: HashMap<u32, Vec<Option<Tin>>>,
+    pub sealed_cache: HashMap<u32, Vec<Option<TinContent>>>,
 }
 
 impl SceneLog {
@@ -349,7 +355,7 @@ impl SceneLog {
     /// uploaded to `cellar`, and a new empty chunk is started.
     pub async fn append(
         &mut self,
-        entry: Option<Tin>,
+        entry: Option<TinContent>,
         cellar: &dyn CellarSink,
         owner: u64,
         session_id: u64,
@@ -391,7 +397,7 @@ impl SceneLog {
         &mut self,
         chunk: u32,
         pos: u32,
-        entry: Tin,
+        entry: TinContent,
         cellar: &dyn CellarSink,
         owner: u64,
         session_id: u64,
@@ -555,7 +561,7 @@ impl SceneLog {
         chunk: u32,
         cellar: &dyn CellarSink,
         owner: Option<u64>,
-    ) -> Result<Vec<Option<Tin>>> {
+    ) -> Result<Vec<Option<TinContent>>> {
         let (head_chunk, _) = self.biblio.head;
         if chunk == head_chunk {
             Ok(self.active_chunk.clone())
@@ -564,7 +570,7 @@ impl SceneLog {
         } else if (chunk as usize) < self.biblio.chunks.len() {
             let tin_id = &self.biblio.chunks[chunk as usize];
             let raw_bytes = cellar.download_tin(tin_id, owner).await?;
-            let (tin, _, _) = Tin::decode(&raw_bytes, None).map_err(BanquetteError::Tin)?;
+            let (tin, _, _) = TinContent::decode(&raw_bytes, None).map_err(BanquetteError::Tin)?;
             let chunk_obj = LogChunk::from_tin(&tin)?;
             Ok(chunk_obj.entries)
         } else {
@@ -582,12 +588,13 @@ impl SceneLog {
         chunk: u32,
         cellar: &dyn CellarSink,
         owner: u64,
-    ) -> Result<&mut Vec<Option<Tin>>> {
+    ) -> Result<&mut Vec<Option<TinContent>>> {
         if !self.sealed_cache.contains_key(&chunk) {
             if (chunk as usize) < self.biblio.chunks.len() {
                 let tin_id = &self.biblio.chunks[chunk as usize];
                 let raw_bytes = cellar.download_tin(tin_id, Some(owner)).await?;
-                let (tin, _, _) = Tin::decode(&raw_bytes, None).map_err(BanquetteError::Tin)?;
+                let (tin, _, _) =
+                    TinContent::decode(&raw_bytes, None).map_err(BanquetteError::Tin)?;
                 let chunk_obj = LogChunk::from_tin(&tin)?;
                 self.sealed_cache.insert(chunk, chunk_obj.entries);
             } else {

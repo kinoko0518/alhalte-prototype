@@ -169,7 +169,7 @@ pub fn parse_coc7_string(input: &str, speaker_id: u64) -> Result<Generast, Coc7E
         let elem = Generast::element(judgement_tin(&judgement)?);
         if !cursor.is_empty() {
             return Ok(Generast::nested(
-                tin::Tin::need_not_know(Vec::new()),
+                tin::TinContent::need_not_know(Vec::new()),
                 vec![elem, Generast::string(cursor)],
             ));
         }

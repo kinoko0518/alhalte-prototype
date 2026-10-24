@@ -280,12 +280,12 @@ fn test_labels_and_tin_conversions() {
     assert_eq!(decoded_session_id, session_id);
 
     // Invalid label error
-    let invalid_tin = tin::Tin::from_u64(42);
+    let invalid_tin = tin::TinContent::from(42u64);
     assert!(account_id_from_tin(&invalid_tin).is_err());
     assert!(session_id_from_tin(&invalid_tin).is_err());
 
     // Invalid length error
-    let short_tin = tin::Tin::new(LABEL_ALHALTE_MAITRE_D_ACCOUNT_ID, vec![1, 2, 3]);
+    let short_tin = tin::TinContent::new(LABEL_ALHALTE_MAITRE_D_ACCOUNT_ID, vec![1, 2, 3]);
     assert!(account_id_from_tin(&short_tin).is_err());
 }
 
@@ -1395,7 +1395,7 @@ async fn test_room_zip_export_endpoints() {
         .unwrap();
 
     // 3. Update scene state in "dungeon"
-    let state_tin = tin::Tin::from_string("Dark and damp");
+    let state_tin = tin::TinContent::from("Dark and damp");
     let update_state_frame = serde_json::to_string(&ClientFrame::UpdateState {
         scene_id: "dungeon".to_string(),
         key: "atmosphere::desc".to_string(),
@@ -1408,7 +1408,7 @@ async fn test_room_zip_export_endpoints() {
         .unwrap();
 
     // 4. Append a log entry in "dungeon"
-    let log_tin = tin::Tin::from_string("A torch flickers on the stone wall.");
+    let log_tin = tin::TinContent::from("A torch flickers on the stone wall.");
     let append_log_frame = serde_json::to_string(&ClientFrame::AppendLog {
         scene_id: "dungeon".to_string(),
         entry: Some(log_tin),
@@ -3118,7 +3118,7 @@ async fn test_websocket_viewer_mutate_blocking() {
     // 3. Viewer attempts to AppendLog (MUTATE) -> MUST be blocked and return ServerFrame::Error!
     let append_frame = serde_json::to_string(&ClientFrame::AppendLog {
         scene_id: "/".to_string(),
-        entry: Some(tin::Tin::from_string("Hello from spectator")),
+        entry: Some(tin::TinContent::from("Hello from spectator")),
     })
     .unwrap();
     viewer_stream
@@ -3151,7 +3151,7 @@ async fn test_websocket_viewer_mutate_blocking() {
     let update_state_frame = serde_json::to_string(&ClientFrame::UpdateState {
         scene_id: "/".to_string(),
         key: "test::key".to_string(),
-        value: tin::Tin::from_string("evil update"),
+        value: tin::TinContent::from("evil update"),
     })
     .unwrap();
     viewer_stream
@@ -3233,7 +3233,7 @@ async fn test_websocket_viewer_mutate_blocking() {
     let gm_update = serde_json::to_string(&ClientFrame::UpdateState {
         scene_id: "/".to_string(),
         key: "system::title".to_string(),
-        value: tin::Tin::from_string("Campaign One"),
+        value: tin::TinContent::from("Campaign One"),
     })
     .unwrap();
     gm_stream
@@ -3304,7 +3304,7 @@ async fn test_initial_scene_demultiplexing_and_root_broadcasts() {
 
     // The client is connected and registered into root scene "/" by default.
     // Send an update to root scene state
-    let state_tin = tin::Tin::from_string("Initial Root Scene State");
+    let state_tin = tin::TinContent::from("Initial Root Scene State");
     let update_frame = serde_json::to_string(&ClientFrame::UpdateState {
         scene_id: "/".to_string(),
         key: "system::welcome".to_string(),
@@ -3343,7 +3343,7 @@ async fn test_initial_scene_demultiplexing_and_root_broadcasts() {
     );
 
     // Send log entry to root scene "/"
-    let log_entry = tin::Tin::from_string("Welcome to the room!");
+    let log_entry = tin::TinContent::from("Welcome to the room!");
     let log_frame = serde_json::to_string(&ClientFrame::AppendLog {
         scene_id: "/".to_string(),
         entry: Some(log_entry.clone()),
@@ -3401,7 +3401,7 @@ async fn test_initial_scene_demultiplexing_and_root_broadcasts() {
     tokio::time::sleep(Duration::from_millis(100)).await;
 
     // Update "side-room" state
-    let side_state = tin::Tin::from_string("Side Room Ambient");
+    let side_state = tin::TinContent::from("Side Room Ambient");
     let side_update = serde_json::to_string(&ClientFrame::UpdateState {
         scene_id: "side-room".to_string(),
         key: "side::ambient".to_string(),

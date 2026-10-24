@@ -6,7 +6,7 @@ use bytes::{Buf, BufMut, BytesMut};
 use serde::{Deserialize, Serialize};
 use tokio_util::codec::{Decoder, Encoder};
 
-use tin::Tin;
+use tin::TinContent;
 
 use crate::character::Character;
 use crate::error::{BanquetteError, Result};
@@ -74,7 +74,7 @@ pub enum ClientFrame {
         /// State key (must contain `::`, max size 4KiB).
         key: String,
         /// Value Tin container.
-        value: Tin,
+        value: TinContent,
     },
     /// Delete a key from scene state.
     DeleteState {
@@ -88,7 +88,7 @@ pub enum ClientFrame {
         /// Target scene ID.
         scene_id: String,
         /// Log entry (or tombstone).
-        entry: Option<Tin>,
+        entry: Option<TinContent>,
     },
     /// Edit an existing entry before the head.
     EditLog {
@@ -99,7 +99,7 @@ pub enum ClientFrame {
         /// Position in chunk.
         position: u32,
         /// New entry.
-        entry: Tin,
+        entry: TinContent,
     },
     /// Delete an existing entry before the head (tombstone).
     DeleteLog {
@@ -221,7 +221,7 @@ pub enum ServerFrame {
         /// Target scene ID.
         scene_id: String,
         /// States map.
-        states: BTreeMap<String, Tin>,
+        states: BTreeMap<String, TinContent>,
     },
     /// Notification of updated state key.
     StateUpdated {
@@ -230,7 +230,7 @@ pub enum ServerFrame {
         /// State key.
         key: String,
         /// New value.
-        value: Tin,
+        value: TinContent,
     },
     /// Notification of deleted state key.
     StateDeleted {
@@ -253,7 +253,7 @@ pub enum ServerFrame {
         /// Chunk index.
         chunk_index: u32,
         /// Chunk entries.
-        entries: Vec<Option<Tin>>,
+        entries: Vec<Option<TinContent>>,
     },
     /// Notification that a new entry was appended.
     LogEventAppended {
@@ -264,7 +264,7 @@ pub enum ServerFrame {
         /// Position in chunk.
         position: u32,
         /// Entry value.
-        entry: Option<Tin>,
+        entry: Option<TinContent>,
     },
     /// Notification that an entry was edited.
     LogEventEdited {
@@ -275,7 +275,7 @@ pub enum ServerFrame {
         /// Position in chunk.
         position: u32,
         /// New entry value.
-        entry: Tin,
+        entry: TinContent,
     },
     /// Notification that an entry was deleted.
     LogEventDeleted {

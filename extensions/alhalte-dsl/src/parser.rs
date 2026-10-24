@@ -75,7 +75,7 @@ pub fn parse_dsl(input: &str, speaker_id: u64) -> Result<Generast, DslError> {
             return Ok(nodes.into_iter().next().unwrap_or(Generast::string(input)));
         }
         return Ok(Generast::Nested(generast::Nested::new(
-            tin::Tin::need_not_know(Vec::new()),
+            tin::TinContent::need_not_know(Vec::new()),
             nodes,
         )));
     }

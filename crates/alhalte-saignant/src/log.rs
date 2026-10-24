@@ -3,7 +3,7 @@
 use std::collections::HashMap;
 
 use generast::{Generast, LABEL_ALHALTE_GENERAST, extract_character_id};
-use tin::Tin;
+use tin::TinContent;
 use tin::label::{LABEL_ALHALTE_UNIX_TIME, LABEL_PRIMITIVE_U64};
 
 use crate::datetime::{TimestampFormat, format_iso8601, format_timestamp};
@@ -35,20 +35,20 @@ impl RenderOptions {
 
 /// Structured representation of a scene log entry.
 ///
-/// Log entries follow duck-typing via `HashMap<String, Tin>` with three standard fields:
+/// Log entries follow duck-typing via `HashMap<String, TinContent>` with three standard fields:
 /// - `"content"`: `alhalte/generast` container (fallback: empty string `""`)
 /// - `"speaker"`: `alhalte/generast/character-id` container (fallback: `"Anonymous"`)
 /// - `"timestamp"`: `alhalte/unix-time` container (fallback: `0` / `1970-01-01T00:00:00Z`)
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct LogEntry {
-    /// Message content AST wrapped in a [`Tin`].
-    pub content: Option<Tin>,
-    /// Speaker character ID wrapped in a [`Tin`].
-    pub speaker: Option<Tin>,
-    /// Creation timestamp in UNIX seconds wrapped in a [`Tin`].
-    pub timestamp: Option<Tin>,
+    /// Message content AST wrapped in a [`TinContent`].
+    pub content: Option<TinContent>,
+    /// Speaker character ID wrapped in a [`TinContent`].
+    pub speaker: Option<TinContent>,
+    /// Creation timestamp in UNIX seconds wrapped in a [`TinContent`].
+    pub timestamp: Option<TinContent>,
     /// Additional or extension-specific log fields.
-    pub extra: HashMap<String, Tin>,
+    pub extra: HashMap<String, TinContent>,
 }
 
 impl LogEntry {
@@ -57,8 +57,8 @@ impl LogEntry {
         Self::default()
     }
 
-    /// Creates a log entry from a duck-typed map `HashMap<String, Tin>`.
-    pub fn from_map(mut map: HashMap<String, Tin>) -> Self {
+    /// Creates a log entry from a duck-typed map `HashMap<String, TinContent>`.
+    pub fn from_map(mut map: HashMap<String, TinContent>) -> Self {
         let content = map.remove("content");
         let speaker = map.remove("speaker");
         let timestamp = map.remove("timestamp");
@@ -70,8 +70,8 @@ impl LogEntry {
         }
     }
 
-    /// Converts this log entry back into a duck-typed map `HashMap<String, Tin>`.
-    pub fn to_map(&self) -> HashMap<String, Tin> {
+    /// Converts this log entry back into a duck-typed map `HashMap<String, TinContent>`.
+    pub fn to_map(&self) -> HashMap<String, TinContent> {
         let mut map = self.extra.clone();
         if let Some(ref c) = self.content {
             map.insert("content".to_string(), c.clone());
@@ -101,7 +101,7 @@ impl LogEntry {
 
     /// Sets the `"timestamp"` field to UNIX time seconds.
     pub fn with_unix_time(mut self, secs: u64) -> Self {
-        self.timestamp = Some(Tin::from_unix_time(secs));
+        self.timestamp = Some(TinContent::from_unix_time(secs));
         self
     }
 
@@ -218,15 +218,18 @@ pub fn render_log_entry_with_options(
     out
 }
 
-/// Renders a duck-typed log map `HashMap<String, Tin>` to HTML using the specified [`CharacterResolver`].
-pub fn render_log_map(map: &HashMap<String, Tin>, resolver: &impl CharacterResolver) -> String {
+/// Renders a duck-typed log map `HashMap<String, TinContent>` to HTML using the specified [`CharacterResolver`].
+pub fn render_log_map(
+    map: &HashMap<String, TinContent>,
+    resolver: &impl CharacterResolver,
+) -> String {
     let entry = LogEntry::from_map(map.clone());
     render_log_entry(&entry, resolver)
 }
 
 /// Renders a duck-typed log map with custom [`RenderOptions`].
 pub fn render_log_map_with_options(
-    map: &HashMap<String, Tin>,
+    map: &HashMap<String, TinContent>,
     resolver: &impl CharacterResolver,
     options: &RenderOptions,
 ) -> String {

@@ -1,6 +1,6 @@
 //! Format identifiers, 64-bit labels, and `Tin` conversion helpers for `alhalte-maitre-d`.
 
-use tin::{Label, Tin};
+use tin::{Label, TinContent};
 
 use crate::error::{MaitreDError, Result};
 
@@ -20,8 +20,8 @@ pub const LABEL_ALHALTE_MAITRE_D_SESSION_ID: Label =
 
 /// Encodes a 64-bit account ID into a `Tin` container with label `alhalte/maitre-d/account-id`.
 #[must_use]
-pub fn account_id_to_tin(account_id: u64) -> Tin {
-    Tin::new(
+pub fn account_id_to_tin(account_id: u64) -> TinContent {
+    TinContent::new(
         LABEL_ALHALTE_MAITRE_D_ACCOUNT_ID,
         account_id.to_le_bytes().to_vec(),
     )
@@ -33,7 +33,7 @@ pub fn account_id_to_tin(account_id: u64) -> Tin {
 ///
 /// Returns [`MaitreDError::InvalidTin`] if the label is not `alhalte/maitre-d/account-id`
 /// or if the payload is not exactly 8 bytes.
-pub fn account_id_from_tin(tin: &Tin) -> Result<u64> {
+pub fn account_id_from_tin(tin: &TinContent) -> Result<u64> {
     if tin.label != LABEL_ALHALTE_MAITRE_D_ACCOUNT_ID {
         return Err(MaitreDError::InvalidTin(format!(
             "Expected account-id label 0x{:016x}, got 0x{:016x}",
@@ -53,8 +53,8 @@ pub fn account_id_from_tin(tin: &Tin) -> Result<u64> {
 
 /// Encodes a 64-bit session ID into a `Tin` container with label `alhalte/maitre-d/session-id`.
 #[must_use]
-pub fn session_id_to_tin(session_id: u64) -> Tin {
-    Tin::new(
+pub fn session_id_to_tin(session_id: u64) -> TinContent {
+    TinContent::new(
         LABEL_ALHALTE_MAITRE_D_SESSION_ID,
         session_id.to_le_bytes().to_vec(),
     )
@@ -66,7 +66,7 @@ pub fn session_id_to_tin(session_id: u64) -> Tin {
 ///
 /// Returns [`MaitreDError::InvalidTin`] if the label is not `alhalte/maitre-d/session-id`
 /// or if the payload is not exactly 8 bytes.
-pub fn session_id_from_tin(tin: &Tin) -> Result<u64> {
+pub fn session_id_from_tin(tin: &TinContent) -> Result<u64> {
     if tin.label != LABEL_ALHALTE_MAITRE_D_SESSION_ID {
         return Err(MaitreDError::InvalidTin(format!(
             "Expected session-id label 0x{:016x}, got 0x{:016x}",

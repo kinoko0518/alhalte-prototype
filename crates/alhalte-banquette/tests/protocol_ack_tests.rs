@@ -22,7 +22,7 @@ use alhalte_banquette::protocol::{
 };
 use alhalte_banquette::room::{Room, RoomPermissionLevel};
 use alhalte_banquette::server::{BanquetteServer, ServerConfig};
-use tin::Tin;
+use tin::TinContent;
 
 type ServerStream = Framed<OwnedReadHalf, ProtocolCodec<BanquetteToMaitreD>>;
 type ClientSink = Framed<OwnedWriteHalf, ProtocolCodec<MaitreDToBanquette>>;
@@ -818,7 +818,7 @@ async fn test_character_crud_broadcasts_and_scene_membership() {
         ClientFrame::UpdateState {
             scene_id: "/".to_string(),
             key: placed_key.clone(),
-            value: Tin::from_bool(true),
+            value: TinContent::from(true),
         },
     )
     .await;
@@ -970,7 +970,7 @@ async fn test_append_log_ack() {
 
     // A JSON payload carrying `clientOpId` must survive the roundtrip unchanged.
     let log_payload = br#"{"content":"hello","speaker":"Hero","clientOpId":"op-1"}"#.to_vec();
-    let log_tin = Tin::need_not_know(log_payload.clone());
+    let log_tin = TinContent::need_not_know(log_payload.clone());
     send_frame(
         &mut sink,
         100,
@@ -1050,7 +1050,7 @@ async fn test_state_acks_are_direct_and_broadcast() {
         ClientFrame::UpdateState {
             scene_id: "tavern".to_string(),
             key: "atmos::fog".to_string(),
-            value: Tin::from_string("thick"),
+            value: TinContent::from("thick"),
         },
     )
     .await;
@@ -1076,7 +1076,7 @@ async fn test_state_acks_are_direct_and_broadcast() {
         } => {
             assert_eq!(scene_id, "tavern");
             assert_eq!(key, "atmos::fog");
-            assert_eq!(value.as_string().unwrap(), "thick");
+            assert_eq!(<&str>::try_from(&value).unwrap(), "thick");
         }
         other => panic!("expected StateUpdated, got {other:?}"),
     }
@@ -1107,7 +1107,7 @@ async fn test_state_acks_are_direct_and_broadcast() {
         ClientFrame::UpdateState {
             scene_id: "tavern".to_string(),
             key: "invalid".to_string(),
-            value: Tin::from_string("x"),
+            value: TinContent::from("x"),
         },
     )
     .await;
@@ -1364,17 +1364,17 @@ async fn test_enter_scene_sends_state_snapshot() {
 
     // Populate the root scene state with the keys the client hydrates.
     let states = [
-        ("std::name", Tin::from_string("広間")),
-        ("std::custom", Tin::from_string(&tin_id_hex(0x11))),
-        ("std::custom4", Tin::from_string(&tin_id_hex(0x44))),
-        ("std::asset", Tin::from_string(r#"{"tinId":"deadbeef"}"#)),
-        ("std::asset::width", Tin::from_u64(1280)),
-        ("std::asset::height", Tin::from_u64(720)),
+        ("std::name", TinContent::from("広間")),
+        ("std::custom", TinContent::from(tin_id_hex(0x11))),
+        ("std::custom4", TinContent::from(tin_id_hex(0x44))),
+        ("std::asset", TinContent::from(r#"{"tinId":"deadbeef"}"#)),
+        ("std::asset::width", TinContent::from(1280u64)),
+        ("std::asset::height", TinContent::from(720u64)),
         (
             "view::transform",
-            Tin::from_string(r#"{"x":1,"y":2,"scale":1.5}"#),
+            TinContent::from(r#"{"x":1,"y":2,"scale":1.5}"#),
         ),
-        ("piece::7::placed", Tin::from_u64(1)),
+        ("piece::7::placed", TinContent::from(1u64)),
     ];
     for (key, value) in states {
         send_frame(
@@ -1427,13 +1427,15 @@ async fn test_enter_scene_sends_state_snapshot() {
         ServerFrame::StateSnapshot { scene_id, states } => {
             assert_eq!(scene_id, "/");
             assert_eq!(
-                states.get("std::name").and_then(|tin| tin.as_string().ok()),
+                states
+                    .get("std::name")
+                    .and_then(|tin| <&str>::try_from(tin).ok()),
                 Some("広間")
             );
             assert_eq!(
                 states
                     .get("std::custom4")
-                    .and_then(|tin| tin.as_string().ok()),
+                    .and_then(|tin| <&str>::try_from(tin).ok()),
                 Some(tin_id_hex(0x44).as_str())
             );
             assert!(states.contains_key("std::asset"));
@@ -1554,7 +1556,7 @@ async fn test_scene_name_is_summarized_and_broadcast() {
         ClientFrame::UpdateState {
             scene_id: "tavern".to_string(),
             key: "std::name".to_string(),
-            value: Tin::from_string("大酒場"),
+            value: TinContent::from("大酒場"),
         },
     )
     .await;
@@ -1581,8 +1583,8 @@ async fn test_scene_name_is_summarized_and_broadcast() {
 }
 
 /// Builds a duck-typed log record entry claiming `speaker_id` as its speaker.
-fn speaker_log_entry(speaker_id: u64, content: &str) -> Tin {
-    Tin::need_not_know(
+fn speaker_log_entry(speaker_id: u64, content: &str) -> TinContent {
+    TinContent::need_not_know(
         format!(r#"{{"content":"{content}","speakerId":{speaker_id},"clientOpId":"op-271"}}"#)
             .into_bytes(),
     )

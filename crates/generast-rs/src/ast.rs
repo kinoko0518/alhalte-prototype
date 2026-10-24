@@ -1,7 +1,7 @@
 //! Core syntax tree data types and encoding/decoding functions.
 
 use serde::{Deserialize, Serialize};
-use tin::Tin;
+use tin::TinContent;
 
 use crate::error::GenerastError;
 use crate::label::{
@@ -15,14 +15,14 @@ use crate::label::{
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Nested {
     /// Formatting or semantics metadata container.
-    pub meta: Tin,
+    pub meta: TinContent,
     /// Ordered child nodes.
     pub contents: Vec<Generast>,
 }
 
 impl Nested {
     /// Creates a new `Nested` node.
-    pub const fn new(meta: Tin, contents: Vec<Generast>) -> Self {
+    pub const fn new(meta: TinContent, contents: Vec<Generast>) -> Self {
         Self { meta, contents }
     }
 }
@@ -30,8 +30,8 @@ impl Nested {
 /// Generic abstract syntax tree node for chat messages and rich text.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Generast {
-    /// Leaf element container wrapping a typed [`Tin`].
-    Element(Tin),
+    /// Leaf element container wrapping a typed [`TinContent`].
+    Element(TinContent),
     /// Plain text string.
     String(String),
     /// Nested formatting block.
@@ -44,23 +44,23 @@ impl Generast {
         Self::String(s.into())
     }
 
-    /// Creates an element node from a [`Tin`].
-    pub const fn element(tin: Tin) -> Self {
+    /// Creates an element node from a [`TinContent`].
+    pub const fn element(tin: TinContent) -> Self {
         Self::Element(tin)
     }
 
     /// Creates a nested node with metadata and contents.
-    pub const fn nested(meta: Tin, contents: Vec<Generast>) -> Self {
+    pub const fn nested(meta: TinContent, contents: Vec<Generast>) -> Self {
         Self::Nested(Nested::new(meta, contents))
     }
 
-    /// Encodes this AST into a [`Tin`] with label `alhalte/generast`.
-    pub fn to_tin(&self) -> Result<Tin, GenerastError> {
+    /// Encodes this AST into a [`TinContent`] with label `alhalte/generast`.
+    pub fn to_tin(&self) -> Result<TinContent, GenerastError> {
         encode_generast(self)
     }
 
-    /// Decodes an AST from a [`Tin`] with label `alhalte/generast`.
-    pub fn from_tin(tin: &Tin) -> Result<Self, GenerastError> {
+    /// Decodes an AST from a [`TinContent`] with label `alhalte/generast`.
+    pub fn from_tin(tin: &TinContent) -> Result<Self, GenerastError> {
         decode_generast(tin)
     }
 
@@ -173,36 +173,40 @@ impl Generast {
     }
 }
 
-/// Encodes a [`Generast`] syntax tree into a [`Tin`] with label `alhalte/generast`.
-pub fn encode_generast(generast: &Generast) -> Result<Tin, GenerastError> {
-    let payload = postcard::to_allocvec(generast)?;
-    Ok(Tin::new(LABEL_ALHALTE_GENERAST, payload))
+/// Encodes a [`Generast`] syntax tree into a [`TinContent`] with label `alhalte/generast`.
+pub fn encode_generast(generast: &Generast) -> Result<TinContent, GenerastError> {
+    Ok(TinContent::from_postcard_label(
+        LABEL_ALHALTE_GENERAST,
+        generast,
+    )?)
 }
 
-/// Decodes a [`Generast`] syntax tree from a [`Tin`] with label `alhalte/generast`.
-pub fn decode_generast(tin: &Tin) -> Result<Generast, GenerastError> {
+/// Decodes a [`Generast`] syntax tree from a [`TinContent`] with label `alhalte/generast`.
+pub fn decode_generast(tin: &TinContent) -> Result<Generast, GenerastError> {
     if tin.label != LABEL_ALHALTE_GENERAST {
         return Err(GenerastError::LabelMismatch {
             expected: LABEL_ALHALTE_GENERAST,
             actual: tin.label,
         });
     }
-    postcard::from_bytes(&tin.payload).map_err(GenerastError::Postcard)
+    tin.to_postcard().map_err(GenerastError::Tin)
 }
 
-/// Encodes a `(Generast, speaker_character_id)` pair for extension ABI I/O into a `Tin`.
-pub fn encode_ext_io(generast: &Generast, speaker_id: u64) -> Result<Tin, GenerastError> {
-    let payload = postcard::to_allocvec(&(generast, speaker_id))?;
-    Ok(Tin::new(LABEL_ALHALTE_GENERAST, payload))
+/// Encodes a `(Generast, speaker_character_id)` pair for extension ABI I/O into a [`TinContent`].
+pub fn encode_ext_io(generast: &Generast, speaker_id: u64) -> Result<TinContent, GenerastError> {
+    Ok(TinContent::from_postcard_label(
+        LABEL_ALHALTE_GENERAST,
+        &(generast, speaker_id),
+    )?)
 }
 
-/// Decodes a `(Generast, speaker_character_id)` pair for extension ABI I/O from a `Tin`.
-pub fn decode_ext_io(tin: &Tin) -> Result<(Generast, u64), GenerastError> {
+/// Decodes a `(Generast, speaker_character_id)` pair for extension ABI I/O from a [`TinContent`].
+pub fn decode_ext_io(tin: &TinContent) -> Result<(Generast, u64), GenerastError> {
     if tin.label != LABEL_ALHALTE_GENERAST {
         return Err(GenerastError::LabelMismatch {
             expected: LABEL_ALHALTE_GENERAST,
             actual: tin.label,
         });
     }
-    postcard::from_bytes(&tin.payload).map_err(GenerastError::Postcard)
+    tin.to_postcard().map_err(GenerastError::Tin)
 }

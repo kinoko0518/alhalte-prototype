@@ -4,7 +4,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 
 use serde::{Deserialize, Serialize};
 
-use tin::{Compression, Tin, TinId};
+use tin::{Compression, TinContent, TinId};
 
 use crate::cellar_sink::{CellarSink, INTERNAL_WRITE_SESSION_ID};
 use crate::character::{Character, CharacterBiblio, get_character_owner};
@@ -217,7 +217,7 @@ impl Room {
         let mut root_scene = Scene::new("/", chunk_exponent);
         root_scene.state.update(
             KEY_STD_NAME.to_string(),
-            Tin::from_string(DEFAULT_ROOT_SCENE_NAME),
+            TinContent::from(DEFAULT_ROOT_SCENE_NAME),
         )?;
         room.scene_biblio.insert("/".to_string(), root_scene);
 
@@ -525,7 +525,7 @@ impl Room {
     /// Non-JSON entries and JSON objects without a `speakerId` key stay opaque
     /// (see [`crate::log_record::entry_speaker_id`]). A malformed `speakerId` is
     /// rejected instead of being treated as narration.
-    fn authorize_speaker(&self, caller_account: u64, entry: &Tin) -> Result<()> {
+    fn authorize_speaker(&self, caller_account: u64, entry: &TinContent) -> Result<()> {
         let Some(character_id) = entry_speaker_id(entry)? else {
             return Ok(());
         };
@@ -602,7 +602,7 @@ impl Room {
         &self,
         caller_account: u64,
         scene_id: &str,
-    ) -> Option<&BTreeMap<String, Tin>> {
+    ) -> Option<&BTreeMap<String, TinContent>> {
         if !self.can_access_scene(caller_account, scene_id) {
             return None;
         }
@@ -632,7 +632,7 @@ impl Room {
         scene_id: &str,
         chunk_index: u32,
         cellar: &dyn CellarSink,
-    ) -> Option<Vec<Option<Tin>>> {
+    ) -> Option<Vec<Option<TinContent>>> {
         if !self.can_access_scene(caller_account, scene_id) {
             return None;
         }
@@ -682,7 +682,7 @@ impl Room {
             if let Some(name) = name {
                 existing
                     .state
-                    .update(KEY_STD_NAME.to_string(), Tin::from_string(name))?;
+                    .update(KEY_STD_NAME.to_string(), TinContent::from(name))?;
             }
             return Ok(());
         }
@@ -703,7 +703,7 @@ impl Room {
         if let Some(name) = name {
             new_scene
                 .state
-                .update(KEY_STD_NAME.to_string(), Tin::from_string(name))?;
+                .update(KEY_STD_NAME.to_string(), TinContent::from(name))?;
         }
 
         self.scene_biblio.insert(scene_id.to_string(), new_scene);
@@ -737,8 +737,8 @@ impl Room {
         caller_account: u64,
         scene_id: &str,
         key: String,
-        value: Tin,
-    ) -> Result<Option<Tin>> {
+        value: TinContent,
+    ) -> Result<Option<TinContent>> {
         self.authorize_send(caller_account, scene_id)?;
 
         let scene = self
@@ -757,7 +757,7 @@ impl Room {
         caller_account: u64,
         scene_id: &str,
         key: &str,
-    ) -> Result<Option<Tin>> {
+    ) -> Result<Option<TinContent>> {
         self.authorize_send(caller_account, scene_id)?;
 
         let scene = self
@@ -782,7 +782,7 @@ impl Room {
         caller_account: u64,
         session_id: u64,
         scene_id: &str,
-        entry: Option<Tin>,
+        entry: Option<TinContent>,
         cellar: &dyn CellarSink,
     ) -> Result<LogOperationEvent> {
         self.authorize_send(caller_account, scene_id)?;
@@ -817,7 +817,7 @@ impl Room {
         scene_id: &str,
         chunk_index: u32,
         position: u32,
-        entry: Tin,
+        entry: TinContent,
         cellar: &dyn CellarSink,
     ) -> Result<LogOperationEvent> {
         self.authorize_send(caller_account, scene_id)?;
@@ -1290,7 +1290,7 @@ impl Room {
     // -----------------------------------------------------------------------
 
     /// Serializes whole room state into a `Tin` with label `alhalte/banquette`.
-    pub fn to_tin(&self) -> Result<Tin> {
+    pub fn to_tin(&self) -> Result<TinContent> {
         let mut scenes_data = HashMap::new();
         for (sid, scene) in &self.scene_biblio {
             scenes_data.insert(
@@ -1314,7 +1314,7 @@ impl Room {
             scenes: scenes_data,
         };
 
-        Tin::from_postcard_label(LABEL_ALHALTE_BANQUETTE, &data).map_err(BanquetteError::Tin)
+        TinContent::from_postcard_label(LABEL_ALHALTE_BANQUETTE, &data).map_err(BanquetteError::Tin)
     }
 
     /// Reconstructs a [`Room`] from a `Tin` with label `alhalte/banquette`.
@@ -1323,7 +1323,7 @@ impl Room {
     /// `permissions` / `accessible_scenes`, so it either fails to decode
     /// ([`BanquetteError::Tin`]) or fails [`Room::validate`]. The old form is
     /// never converted and never silently accepted as an empty room.
-    pub fn from_tin(tin: &Tin) -> Result<Self> {
+    pub fn from_tin(tin: &TinContent) -> Result<Self> {
         if tin.label != LABEL_ALHALTE_BANQUETTE {
             return Err(BanquetteError::Tin(tin::TinError::LabelMismatch {
                 expected: LABEL_ALHALTE_BANQUETTE,
@@ -1376,7 +1376,7 @@ impl Room {
     ///
     /// The head is kept so that the first successful re-persist can unregister
     /// the superseded head from cellar (retention).
-    pub fn from_tin_with_head(tin: &Tin, head_tin: TinId) -> Result<Self> {
+    pub fn from_tin_with_head(tin: &TinContent, head_tin: TinId) -> Result<Self> {
         let mut room = Self::from_tin(tin)?;
         room.head_tin = Some(head_tin);
         Ok(room)
@@ -1402,7 +1402,7 @@ impl Room {
             ))
         })?;
 
-        let (tin, _opener, decoded_tin_id) = Tin::decode(&bytes, None).map_err(|e| {
+        let (tin, _opener, decoded_tin_id) = TinContent::decode(&bytes, None).map_err(|e| {
             BanquetteError::Cellar(format!(
                 "failed to decode room tin {}: {e}",
                 alhalte_cellar::format_tin_id(tin_id)

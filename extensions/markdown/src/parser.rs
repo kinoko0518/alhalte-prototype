@@ -28,7 +28,7 @@ pub fn parse_markdown(input: &str) -> Result<Generast, MarkdownError> {
         Ok(blocks.remove(0))
     } else {
         Ok(Generast::nested(
-            tin::Tin::need_not_know(Vec::new()),
+            tin::TinContent::need_not_know(Vec::new()),
             blocks,
         ))
     }
@@ -49,7 +49,7 @@ fn parse_line(line: &str) -> Generast {
         if inlines.len() == 1 {
             inlines.into_iter().next().unwrap_or(Generast::string(""))
         } else {
-            Generast::nested(tin::Tin::need_not_know(Vec::new()), inlines)
+            Generast::nested(tin::TinContent::need_not_know(Vec::new()), inlines)
         }
     }
 }

@@ -87,7 +87,10 @@ pub fn parse_aozora(text: &str) -> Result<Generast, AozoraError> {
                                 .next()
                                 .unwrap_or(Generast::string(""))
                         } else {
-                            Generast::nested(tin::Tin::need_not_know(Vec::new()), frame.children)
+                            Generast::nested(
+                                tin::TinContent::need_not_know(Vec::new()),
+                                frame.children,
+                            )
                         };
                         if let Some(top) = stack.last_mut() {
                             top.children.push(node);
@@ -110,7 +113,7 @@ pub fn parse_aozora(text: &str) -> Result<Generast, AozoraError> {
                     .next()
                     .unwrap_or(Generast::string(""))
             } else {
-                Generast::nested(tin::Tin::need_not_know(Vec::new()), frame.children)
+                Generast::nested(tin::TinContent::need_not_know(Vec::new()), frame.children)
             };
             if let Some(top) = stack.last_mut() {
                 top.children.push(node);
@@ -126,7 +129,7 @@ pub fn parse_aozora(text: &str) -> Result<Generast, AozoraError> {
         Ok(Generast::string(""))
     } else {
         Ok(Generast::nested(
-            tin::Tin::need_not_know(Vec::new()),
+            tin::TinContent::need_not_know(Vec::new()),
             root_children,
         ))
     }
@@ -144,12 +147,13 @@ fn convert_deco_to_generast(deco: Deco, children: Vec<Generast>) -> Generast {
         Deco::Indent(n) => Generast::indent(n as u32, children),
         Deco::Hanging((f, r)) => {
             let fallback = children.clone();
-            Generast::hanging(f as u32, r as u32, children)
-                .unwrap_or_else(|_| Generast::nested(tin::Tin::need_not_know(Vec::new()), fallback))
+            Generast::hanging(f as u32, r as u32, children).unwrap_or_else(|_| {
+                Generast::nested(tin::TinContent::need_not_know(Vec::new()), fallback)
+            })
         }
         Deco::Grounded => Generast::grounded(children),
         Deco::Kerning(k) => Generast::kerning(k as u32, children),
         Deco::HinV => Generast::h_in_v(children),
-        _ => Generast::nested(tin::Tin::need_not_know(Vec::new()), children),
+        _ => Generast::nested(tin::TinContent::need_not_know(Vec::new()), children),
     }
 }
