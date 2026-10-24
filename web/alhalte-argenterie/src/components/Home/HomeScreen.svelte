@@ -6,9 +6,10 @@
    * References:
    * - ARCHITECTURE.md: `## alhalte-argenterie -> ### ホーム画面`
    * - GitHub Issue #32: Rich Material 3 Expressive HomeScreen & theme selection
+   * - GitHub Issue #294: completeGoogleSignIn の命名が Google 固有でなく認証モード抽象化に反する
    */
   import { hexToBytes } from '@alhalte/pantry';
-  import { Button, Card, ExtendedFab, IconButton, TextField } from 'noph-ui';
+  import { AppBar, Button, Card, ExtendedFab, IconButton, TextField } from 'noph-ui';
   import { Icon } from 'noph-ui/icons';
   import logoWhite from '../../../assets/logo-white.png';
   import logoBlack from '../../../assets/logo-black.png';
@@ -28,7 +29,7 @@
     RoomApiError,
     saveVisitedRoom,
   } from '../../utils/home.js';
-  import { beginGoogleSignIn, isSignedIn } from '../../utils/account.js';
+  import { beginSignIn, isSignedIn } from '../../utils/account.js';
   import AccountMenu from '../Control/AccountMenu.svelte';
 
   let {
@@ -56,7 +57,7 @@
   let createError = $state('');
   /** True when the user must sign in before a room can be created. */
   let createNeedsSignIn = $state(false);
-  /** True while the OAuth redirect is being started from the dialog. */
+  /** True while the sign-in redirect is being started from the dialog. */
   let isStartingSignIn = $state(false);
 
   function loadRooms() {
@@ -107,13 +108,13 @@
     }
   }
 
-  /** Starts (or restarts) Google OAuth from the create dialog. */
+  /** Starts (or restarts) sign-in from the create dialog. */
   async function handleCreateSignIn() {
     if (isStartingSignIn) return;
     isStartingSignIn = true;
     createError = '';
     try {
-      await beginGoogleSignIn({ baseUrl });
+      await beginSignIn({ baseUrl });
     } catch {
       createError = 'サインインを開始できませんでした。右上のアカウントメニューから再試行してください。';
       isStartingSignIn = false;
@@ -209,14 +210,30 @@
   }
 </script>
 
+{#snippet appBarLeading()}
+  <div class="brand-emblem" aria-hidden="true">
+    <Icon>casino</Icon>
+  </div>
+{/snippet}
+
+{#snippet appBarTrailing()}
+  <div class="home-account-controls" data-testid="home-account-controls">
+    <AccountMenu />
+  </div>
+{/snippet}
+
 {#snippet fabAddIcon()}
   <Icon>add</Icon>
 {/snippet}
 
 <div class="home-container" data-testid="home-screen">
-  <div class="home-account-controls" data-testid="home-account-controls">
-    <AccountMenu />
-  </div>
+  <AppBar
+    variant="small"
+    headline="Alhalte"
+    subtitle="Self-Hosted TRPG Virtual Tabletop"
+    leading={appBarLeading}
+    trailing={appBarTrailing}
+  />
 
   <div class="home-content-wrapper">
     <!-- Expressive Hero Banner -->
@@ -429,6 +446,17 @@
     color: var(--np-color-on-background);
     font-family: Roboto, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
     overflow-y: auto;
+  }
+  .brand-emblem {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: 40px;
+    height: 40px;
+    margin-inline-start: 8px;
+    border-radius: var(--np-shape-corner-medium);
+    background: var(--np-color-primary-container);
+    color: var(--np-color-on-primary-container);
   }
   .home-account-controls {
     display: flex;

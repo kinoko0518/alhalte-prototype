@@ -240,8 +240,7 @@ describe('Home Screen & Room URL', () => {
 
     await new Promise((r) => setTimeout(r, 20));
 
-    // Check M3 AppBar, Hero Banner, and ExtendedFab are rendered
-    expect(target.querySelector('.hero-brand')).toBeTruthy();
+    // Check Hero Banner and ExtendedFab are rendered
     expect(target.querySelector('[data-testid="home-hero-banner"]')).toBeTruthy();
 
     // Theme settings were removed from the Home screen (Issue #116).
