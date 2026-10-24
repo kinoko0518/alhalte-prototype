@@ -6,7 +6,8 @@
  * - ARCHITECTURE.md: `## alhalte-argenterie -> ### 部屋内 -> シーンを新規作成 / メンバーを移動`
  */
 
-import { labelHash } from '@alhalte/pantry';
+import { labelHash, bytesToHex } from '@alhalte/pantry';
+import { LABEL_ASSET } from './assets.js';
 import type { BgmSlot, Juices, Scene } from '../types/index.js';
 import { downloadTin, encodeRoomTin, uploadTin } from './cellarTransfer.js';
 
@@ -648,4 +649,94 @@ export async function clearSceneBackground(options: {
     SCENE_BACKGROUND_STATE_KEY,
     options.timeoutMs,
   );
+}
+
+/** Minimal audio asset shape accepted by {@link uploadSceneBgm}. */
+export interface SceneBgmAsset {
+  dataUrl?: string;
+  mimeType?: string;
+  name?: string;
+  tinId?: string | null;
+  scope?: string;
+  roomKeyHex?: string;
+}
+
+/** Options for {@link uploadSceneBgm}. */
+export interface UploadSceneBgmOptions {
+  /** Data URL of the picked audio file. */
+  dataUrl?: string;
+  /** Picked asset (its MIME type / fallback data URL / tinId are used when present). */
+  asset?: SceneBgmAsset;
+  /** 32-byte room key. */
+  roomKey: Uint8Array | null;
+  timeoutMs?: number;
+}
+
+/** Result of {@link uploadSceneBgm}. */
+export interface SceneBgmUploadResult {
+  /** Stored cellar tin id. */
+  tinId: string;
+  /** MIME type recorded in the state. */
+  mimeType: string;
+  /** Display name recorded for the track. */
+  name: string;
+}
+
+/**
+ * Ensures an audio asset is encrypted with the current room key and uploaded to cellar.
+ *
+ * If the asset is already a room asset of the current room, or was previously
+ * encrypted with the current room's key (matching `roomKeyHex`), its existing
+ * tin id is reused without re-uploading.
+ *
+ * If the asset was uploaded in another room (e.g. personal asset with differing
+ * `roomKeyHex`), the audio bytes from `dataUrl` are re-encoded with the current
+ * room's `roomKey` using `encodeRoomTin(bytes, LABEL_ASSET, roomKey)` and
+ * uploaded via `uploadTin`, preventing `invalid polyval tag` decryption errors.
+ */
+export async function uploadSceneBgm(
+  options: UploadSceneBgmOptions,
+): Promise<SceneBgmUploadResult> {
+  const { roomKey } = options;
+  if (!(roomKey instanceof Uint8Array) || roomKey.length !== 32) {
+    throw new Error("room key is missing; the BGM track cannot be encrypted");
+  }
+
+  const mimeType = normalizeAudioMimeType(options.asset?.mimeType);
+  const name = typeof options.asset?.name === "string" ? options.asset.name : "";
+  const currentKeyHex = bytesToHex(roomKey).toLowerCase();
+
+  const sourceDataUrl =
+    options.dataUrl ?? (options.asset?.dataUrl as string | undefined) ?? undefined;
+  const rawTinId =
+    typeof options.asset?.tinId === "string" ? options.asset.tinId.trim().toLowerCase() : "";
+
+  // If the asset is a room asset of the current room, or already has a valid tinId
+  // encrypted with the current room's key, reuse it.
+  if (
+    TIN_ID_HEX_PATTERN.test(rawTinId) &&
+    (options.asset?.scope === "room" || options.asset?.roomKeyHex?.toLowerCase() === currentKeyHex)
+  ) {
+    return { tinId: rawTinId, mimeType, name };
+  }
+
+  // Otherwise, we must encode audio bytes with the current room's roomKey.
+  const decoded = sourceDataUrl ? decodeDataUrl(sourceDataUrl) : null;
+  if (!decoded || decoded.bytes.length === 0) {
+    if (TIN_ID_HEX_PATTERN.test(rawTinId)) {
+      return { tinId: rawTinId, mimeType, name };
+    }
+    throw new Error("the selected audio has no readable data URL");
+  }
+
+  const resolvedMime =
+    options.asset?.mimeType || decoded.mimeType || BGM_AUDIO_MIME_FALLBACK;
+  const encoded = await encodeRoomTin(decoded.bytes, LABEL_ASSET, roomKey);
+  const uploaded = await uploadTin(encoded.wireBytes, {
+    tinId: encoded.tinIdHex,
+    ...(options.timeoutMs !== undefined ? { timeoutMs: options.timeoutMs } : {}),
+  });
+  const tinId = uploaded.tinId.toLowerCase();
+
+  return { tinId, mimeType: normalizeAudioMimeType(resolvedMime), name };
 }

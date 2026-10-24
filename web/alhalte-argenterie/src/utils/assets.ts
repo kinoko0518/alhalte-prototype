@@ -40,6 +40,7 @@
 import {
   MemoryPantryCacheAdapter,
   labelHash,
+  bytesToHex,
   type DecryptedTin,
 } from '@alhalte/pantry';
 import {
@@ -47,6 +48,7 @@ import {
   downloadTin,
   encodeRoomTin,
   getRoomKeyFromLocation,
+  resolveRoomKey,
   isCellarTransferError,
   uploadTin,
 } from './cellarTransfer.js';
@@ -222,6 +224,7 @@ function loadStoredAssets(customStorage?: Storage): AssetItem[] {
           (item.size === undefined || typeof item.size === 'number') &&
           typeof item.createdAt === 'number' &&
           (item.tinId === undefined || typeof item.tinId === 'string') &&
+          (item.roomKeyHex === undefined || typeof item.roomKeyHex === 'string') &&
           (item.uploadState === undefined ||
             item.uploadState === 'idle' ||
             item.uploadState === 'uploading' ||
@@ -271,7 +274,7 @@ function reportAssetTransfer(
  */
 function finalizeAssetTransfer(
   id: string,
-  patch: AssetTransferPatch & { tinId?: string },
+  patch: AssetTransferPatch & { tinId?: string; roomKeyHex?: string },
   customStorage?: Storage,
 ): AssetItem | undefined {
   transferOverlay.delete(id);
@@ -340,6 +343,7 @@ export function addAsset(
     size: input.size,
     createdAt: input.createdAt ?? Date.now(),
     tinId: input.tinId,
+    roomKeyHex: (input as any).roomKeyHex,
     uploadState: input.uploadState,
     uploadProgress: input.uploadProgress,
     uploadError: input.uploadError,
@@ -751,7 +755,7 @@ async function transferAssetBytes(
   const storage = options.storage;
   // An explicit `null` means "no key for this room"; only fall back to the
   // location fragment when the caller did not supply a key at all.
-  const roomKey = options.roomKey !== undefined ? options.roomKey : getRoomKeyFromLocation();
+  const roomKey = options.roomKey !== undefined ? options.roomKey : resolveRoomKey();
   if (!isRoomKey(roomKey)) {
     return failAssetTransfer(
       asset,
@@ -826,6 +830,7 @@ async function transferAssetBytes(
     asset.id,
     {
       tinId,
+      roomKeyHex: isRoomKey(roomKey) ? bytesToHex(roomKey).toLowerCase() : undefined,
       uploadState: 'idle',
       uploadProgress: 1,
       uploadError: undefined,

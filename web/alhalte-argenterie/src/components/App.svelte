@@ -102,7 +102,8 @@
     normalizeAccountId,
     speakableCharacters,
   } from '../utils/characterActions.js';
-  import { resolveRoomKey } from '../utils/cellarTransfer.js';
+  import { getRoomKeyFromUrl, resolveRoomKey } from '../utils/cellarTransfer.js';
+  import { bytesToHex } from '@alhalte/pantry';
   import {
     getSavedAccountId,
     getSavedSessionId,

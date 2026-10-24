@@ -99,6 +99,26 @@ export function getRecentRooms(storage?: Storage): RecentRoom[] {
 }
 
 /**
+ * Preserves the 256-bit room key URL fragment (`#<64 hex>`) if the new URL has no fragment.
+ */
+export function preserveRoomUrlHash(nextUrl?: string, prevUrl?: string): string {
+  const next = (nextUrl ?? "").trim();
+  const prev = (prevUrl ?? "").trim();
+  if (!prev) return next;
+  if (!next) return prev;
+  const nextHashIdx = next.indexOf("#");
+  if (nextHashIdx >= 0 && next.slice(nextHashIdx + 1).trim().length > 0) {
+    return next;
+  }
+  const prevHashIdx = prev.indexOf("#");
+  if (prevHashIdx >= 0 && prev.slice(prevHashIdx + 1).trim().length > 0) {
+    const base = nextHashIdx >= 0 ? next.slice(0, nextHashIdx) : next;
+    return `${base}${prev.slice(prevHashIdx)}`;
+  }
+  return next;
+}
+
+/**
  * Saves or updates a room in the recent rooms list in localStorage.
  * Updates visitedAt timestamp, moves/sorts to top, and limits to MAX_RECENT_ROOMS (20).
  */
@@ -121,9 +141,15 @@ export function saveRecentRoom(
   if (existingIdx !== -1) {
     // Merge existing fields with new updates, preserving updated visitedAt
     const existing = current[existingIdx];
+    const mergedUrl = preserveRoomUrlHash(
+      normalized.url || normalized.roomUrl,
+      existing.url || existing.roomUrl,
+    );
     const merged: RecentRoom = normalizeRecentRoom({
       ...existing,
       ...normalized,
+      url: mergedUrl,
+      roomUrl: mergedUrl,
       visitedAt: room.visitedAt !== undefined ? room.visitedAt : Date.now(),
     });
     // Remove existing and prepend
