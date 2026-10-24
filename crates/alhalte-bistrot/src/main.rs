@@ -162,6 +162,7 @@ fn run(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
             println!("  Socket dir:   {}", config.restaurant.socket_dir.display());
             println!("  maitre-d port: {}", config.maitre_d.port);
             println!("  cellar port:   {}", config.cellar.port);
+            println!("  max tin size:  {} bytes", config.cellar.max_tin_size);
             println!("  UI url:        {}", config.maitre_d_url());
             println!("  public url:    {}", config.maitre_d_public_url());
             println!(

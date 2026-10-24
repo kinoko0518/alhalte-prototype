@@ -33,6 +33,8 @@ pub const DEFAULT_VITE_DEV_PORT: u16 = 5173;
 pub const DEFAULT_CHUNK_SIZE_EXPONENT: u8 = 8;
 /// Default banquette persistence / heartbeat interval in seconds.
 pub const DEFAULT_BANQUETTE_HEARTBEAT_INTERVAL_SECS: u64 = 240;
+/// Default maximum tin size in bytes (64 MiB).
+pub const DEFAULT_MAX_TIN_SIZE: u64 = 67_108_864;
 
 fn default_domain() -> String {
     DEFAULT_DOMAIN.to_string()
@@ -68,6 +70,10 @@ fn default_chunk_size_exponent() -> u8 {
 
 fn default_banquette_heartbeat_interval_secs() -> u64 {
     DEFAULT_BANQUETTE_HEARTBEAT_INTERVAL_SECS
+}
+
+fn default_max_tin_size() -> u64 {
+    DEFAULT_MAX_TIN_SIZE
 }
 
 fn default_extension_enabled() -> bool {
@@ -195,6 +201,11 @@ impl RestaurantToml {
         if self.cellar.port == 0 {
             return Err(RestaurantError::ConfigValidation(
                 "cellar port must not be 0".to_string(),
+            ));
+        }
+        if self.cellar.max_tin_size == 0 {
+            return Err(RestaurantError::ConfigValidation(
+                "cellar max-tin-size must be greater than 0".to_string(),
             ));
         }
         if self.banquette.chunk_size_exponent == 0 || self.banquette.chunk_size_exponent > 30 {
@@ -548,6 +559,10 @@ pub struct CellarConfig {
     #[serde(default = "default_anti_oracle", alias = "anti_oracle")]
     pub anti_oracle: bool,
 
+    /// Maximum allowed size of a tin in bytes (default 67108864 = 64 MiB).
+    #[serde(default = "default_max_tin_size", alias = "max_tin_size")]
+    pub max_tin_size: u64,
+
     /// Internal service token shared by `maitre-d` / `banquette` / `cellar`.
     ///
     /// age-managed secret. `maitre-d` forwards it to every spawned banquette,
@@ -556,6 +571,17 @@ pub struct CellarConfig {
     /// verifying user sessions for the public proxy.
     #[serde(default, alias = "service_token")]
     pub service_token: Option<String>,
+}
+
+impl Default for CellarConfig {
+    fn default() -> Self {
+        Self {
+            port: default_cellar_port(),
+            anti_oracle: default_anti_oracle(),
+            max_tin_size: default_max_tin_size(),
+            service_token: None,
+        }
+    }
 }
 
 /// Configuration for `alhalte-banquette` (in-memory room session processes).

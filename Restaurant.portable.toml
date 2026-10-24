@@ -25,6 +25,7 @@ salt = "alhalte-windows-local-salt-0001"
 [cellar]
 port = 8081
 anti-oracle = false
+max-tin-size = 67108864
 service-token = "alhalte-windows-local-service-token"
 
 [banquette]

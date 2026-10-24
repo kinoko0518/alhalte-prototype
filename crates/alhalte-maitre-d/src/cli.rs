@@ -142,6 +142,10 @@ pub struct CliArgs {
     #[arg(long, default_value_t = 8, env = "ALHALTE_CHUNK_SIZE_EXPONENT")]
     pub chunk_size_exponent: u8,
 
+    /// Maximum accepted request body for cellar transfer routes and spawned banquette instances.
+    #[arg(long, default_value_t = 67_108_864, env = "ALHALTE_MAX_TIN_SIZE")]
+    pub max_tin_size: u64,
+
     /// Optional UNIX domain socket path to bind for HTTP/API requests.
     #[arg(long, env = "ALHALTE_UNIX_SOCKET")]
     pub unix_socket: Option<PathBuf>,

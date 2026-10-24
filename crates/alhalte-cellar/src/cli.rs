@@ -73,6 +73,10 @@ pub struct CliArgs {
     #[arg(long, env = "ALHALTE_SERVICE_TOKEN_FILE")]
     pub service_token_file: Option<PathBuf>,
 
+    /// Maximum allowed size of a tin in bytes (default 64 MiB).
+    #[arg(long, default_value_t = 67_108_864, env = "ALHALTE_MAX_TIN_SIZE")]
+    pub max_tin_size: u64,
+
     /// Periodic garbage collection interval in seconds.
     #[arg(long, default_value_t = 3600)]
     pub gc_interval_secs: u64,

@@ -20,6 +20,9 @@ use crate::model::{
 use crate::storage::StorageManager;
 use crate::verifier::SessionVerifier;
 
+/// Default maximum tin size in bytes (64 MiB).
+pub const DEFAULT_MAX_TIN_SIZE: u64 = 67_108_864;
+
 /// Configuration options for initializing `CellarService`.
 #[derive(Debug, Clone)]
 pub struct CellarConfig {
@@ -33,6 +36,8 @@ pub struct CellarConfig {
     pub db_path: PathBuf,
     /// Whether anti-oracle behavior is enabled.
     pub anti_oracle: bool,
+    /// Maximum allowed size of a tin in bytes (default 64 MiB).
+    pub max_tin_size: u64,
     /// Optional periodic GC execution interval.
     pub gc_interval: Option<Duration>,
 }
@@ -45,6 +50,7 @@ impl Default for CellarConfig {
             storage_path: PathBuf::from("./data/cellar/tin"),
             db_path: PathBuf::from("./data/cellar/cellar.sqlite3"),
             anti_oracle: false,
+            max_tin_size: DEFAULT_MAX_TIN_SIZE,
             gc_interval: Some(Duration::from_secs(3600)),
         }
     }
@@ -114,6 +120,7 @@ pub struct CellarService {
     db: Arc<Mutex<Connection>>,
     verifier: Arc<dyn SessionVerifier>,
     anti_oracle: bool,
+    max_tin_size: u64,
     gc_interval: Option<Duration>,
     service_token: Option<String>,
 }
@@ -129,6 +136,7 @@ impl CellarService {
             db: Arc::new(Mutex::new(conn)),
             verifier,
             anti_oracle: config.anti_oracle,
+            max_tin_size: config.max_tin_size,
             gc_interval: config.gc_interval,
             service_token: None,
         })
@@ -148,6 +156,7 @@ impl CellarService {
             db: Arc::new(Mutex::new(conn)),
             verifier,
             anti_oracle,
+            max_tin_size: DEFAULT_MAX_TIN_SIZE,
             gc_interval: None,
             service_token: None,
         })
@@ -163,6 +172,19 @@ impl CellarService {
     #[must_use]
     pub fn anti_oracle(&self) -> bool {
         self.anti_oracle
+    }
+
+    /// Sets the maximum allowed tin size in bytes.
+    #[must_use]
+    pub fn with_max_tin_size(mut self, max_tin_size: u64) -> Self {
+        self.max_tin_size = max_tin_size;
+        self
+    }
+
+    /// Returns the maximum allowed tin size in bytes.
+    #[must_use]
+    pub fn max_tin_size(&self) -> u64 {
+        self.max_tin_size
     }
 
     /// Returns a reference to the session verifier.
@@ -265,6 +287,13 @@ impl CellarService {
         credentials: WriteCredentials,
         service_token: Option<&str>,
     ) -> Result<StoreStatus> {
+        if req.size > self.max_tin_size {
+            return Err(CellarError::PayloadTooLarge {
+                size: req.size,
+                max_tin_size: self.max_tin_size,
+            });
+        }
+
         let authorization = self.authorize(credentials, service_token).await?;
         let owner = authorization.reference_owner();
 
@@ -318,6 +347,13 @@ impl CellarService {
         credentials: WriteCredentials,
         service_token: Option<&str>,
     ) -> Result<StoreResult> {
+        if data.len() as u64 > self.max_tin_size {
+            return Err(CellarError::PayloadTooLarge {
+                size: data.len() as u64,
+                max_tin_size: self.max_tin_size,
+            });
+        }
+
         let authorization = self.authorize(credentials, service_token).await?;
         let owner = authorization.reference_owner();
 

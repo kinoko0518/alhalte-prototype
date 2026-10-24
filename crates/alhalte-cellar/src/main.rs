@@ -43,6 +43,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         storage_path: args.storage_path,
         db_path: args.db_path,
         anti_oracle: args.anti_oracle,
+        max_tin_size: args.max_tin_size,
         gc_interval: if args.gc_interval_secs > 0 {
             Some(Duration::from_secs(args.gc_interval_secs))
         } else {

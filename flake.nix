@@ -421,6 +421,7 @@
               localLogin = true;
               salt = "example-instance-salt";
               serviceTokenFile = "/run/secrets/alhalte-service-token";
+              maxTinSize = 67108864;
             };
           }
         ];

@@ -2848,6 +2848,16 @@ fn test_service_token_cli_flag() {
     assert_eq!(with_token.service_token.as_deref(), Some("internal-secret"));
 }
 
+// spec: alhalte-maitre-d/cli-args max-tin-size (Issue #299)
+#[test]
+fn test_max_tin_size_cli_flag() {
+    let default = parse_cli_args_from(["alhalte-maitre-d"]).unwrap();
+    assert_eq!(default.max_tin_size, 67_108_864);
+
+    let custom = parse_cli_args_from(["alhalte-maitre-d", "--max-tin-size", "10485760"]).unwrap();
+    assert_eq!(custom.max_tin_size, 10_485_760);
+}
+
 // spec: alhalte-maitre-d/websocket-permission-gate 0001 denied is 403 before the upgrade
 #[tokio::test]
 async fn test_websocket_denied_caller_rejected_and_default_viewer_permitted() {

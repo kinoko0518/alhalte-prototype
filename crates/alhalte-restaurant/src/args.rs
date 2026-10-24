@@ -84,6 +84,8 @@ pub fn generate_maitre_d_args(
         config.banquette.chunk_size_exponent.to_string(),
         "--banquette-heartbeat-interval-secs".to_string(),
         config.banquette.heartbeat_interval_secs.to_string(),
+        "--max-tin-size".to_string(),
+        config.cellar.max_tin_size.to_string(),
     ];
 
     if !config.maitre_d.client_id.trim().is_empty() {
@@ -156,11 +158,44 @@ pub fn generate_cellar_args(config: &RestaurantToml) -> Vec<String> {
         config.cellar_db_path().display().to_string(),
         "--maitre-d-url".to_string(),
         config.cellar_maitre_d_url(),
+        "--max-tin-size".to_string(),
+        config.cellar.max_tin_size.to_string(),
     ];
 
     if config.cellar.anti_oracle {
         args.push("--anti-oracle".to_string());
     }
+
+    if let Some(path) = secret_files(config).service_token {
+        args.push("--service-token-file".to_string());
+        args.push(path.display().to_string());
+    }
+
+    args
+}
+
+/// Generates CLI arguments for `alhalte-banquette`.
+///
+/// Deterministic and pure function.
+pub fn generate_banquette_args(
+    config: &RestaurantToml,
+    room_id: u64,
+    admin_account: u64,
+) -> Vec<String> {
+    let mut args = vec![
+        "--room-id".to_string(),
+        format!("{room_id:016x}"),
+        "--admin".to_string(),
+        admin_account.to_string(),
+        "--cellar-url".to_string(),
+        config.cellar_url(),
+        "--chunk-size-exponent".to_string(),
+        config.banquette.chunk_size_exponent.to_string(),
+        "--heartbeat-interval-secs".to_string(),
+        config.banquette.heartbeat_interval_secs.to_string(),
+        "--max-tin-size".to_string(),
+        config.cellar.max_tin_size.to_string(),
+    ];
 
     if let Some(path) = secret_files(config).service_token {
         args.push("--service-token-file".to_string());

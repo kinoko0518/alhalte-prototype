@@ -100,6 +100,7 @@ impl IntoResponse for CellarError {
             Self::Unauthorized { .. } => (StatusCode::UNAUTHORIZED, self.to_string()),
             Self::NotFound(_) | Self::AliasNotFound(_) => (StatusCode::NOT_FOUND, self.to_string()),
             Self::AlreadyOwned { .. } => (StatusCode::CONFLICT, self.to_string()),
+            Self::PayloadTooLarge { .. } => (StatusCode::PAYLOAD_TOO_LARGE, self.to_string()),
             Self::Hex(_)
             | Self::Json(_)
             | Self::InvalidBody(_)
@@ -128,6 +129,7 @@ impl IntoResponse for CellarError {
 /// [`MAX_STORE_BODY_BYTES`]; Axum's 2 MiB default is too small for room
 /// assets and extension wasm.
 pub fn create_router(service: Arc<CellarService>) -> Router {
+    let max_body_limit = usize::try_from(service.max_tin_size()).unwrap_or(usize::MAX);
     Router::new()
         .route("/health", get(health_check))
         .route("/store", post(handle_store_check))
@@ -136,7 +138,7 @@ pub fn create_router(service: Arc<CellarService>) -> Router {
             put(handle_store_upload)
                 .post(handle_store_upload)
                 .delete(handle_unregister_delete)
-                .layer(DefaultBodyLimit::max(MAX_STORE_BODY_BYTES)),
+                .layer(DefaultBodyLimit::max(max_body_limit)),
         )
         .route(
             "/tin/{tin_id}",
@@ -144,7 +146,7 @@ pub fn create_router(service: Arc<CellarService>) -> Router {
                 .post(handle_store_upload)
                 .get(handle_download)
                 .delete(handle_unregister_delete)
-                .layer(DefaultBodyLimit::max(MAX_STORE_BODY_BYTES)),
+                .layer(DefaultBodyLimit::max(max_body_limit)),
         )
         .route("/tin/{tin_id}/meta", get(handle_tin_metadata))
         .route("/download/{tin_id}", get(handle_download))

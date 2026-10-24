@@ -84,7 +84,7 @@ pub use model::{
     format_tin_id, parse_tin_id, validate_alias_name,
 };
 pub use secret_file::{SecretFileError, read_secret_file, resolve_secret};
-pub use service::{CellarConfig, CellarService};
+pub use service::{CellarConfig, CellarService, DEFAULT_MAX_TIN_SIZE};
 pub use storage::StorageManager;
 pub use tin::TinId;
 pub use verifier::{

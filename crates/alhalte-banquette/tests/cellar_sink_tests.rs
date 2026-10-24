@@ -265,3 +265,18 @@ async fn test_unregister_tin_sends_headers_and_a_minimal_body() {
     assert!(body.get("owner").is_none());
     assert!(body.get("session_id").is_none());
 }
+
+// spec: alhalte-banquette/persistence max-tin-size (Issue #299)
+#[tokio::test]
+async fn test_http_cellar_sink_max_tin_size_limit() {
+    let mock = MockCellar::new("upload_required");
+    let base_url = spawn_mock_cellar(mock.clone()).await;
+    let sink = HttpCellarSink::new(base_url).with_max_tin_size(10);
+
+    let (tin_id, bytes) = tin_bytes();
+    let err = sink
+        .store_tin(42, 7, &bytes, &tin_id, None)
+        .await
+        .unwrap_err();
+    assert!(err.to_string().contains("exceeds maximum allowed limit"));
+}

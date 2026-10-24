@@ -104,6 +104,7 @@ pub struct ProcessBanquetteSpawner {
     cellar_url: String,
     chunk_size_exponent: u8,
     heartbeat_interval_secs: u64,
+    max_tin_size: u64,
     service_token: Option<String>,
     service_token_file: Option<PathBuf>,
     shutdown_timeout: Duration,
@@ -119,6 +120,7 @@ impl std::fmt::Debug for ProcessBanquetteSpawner {
             .field("cellar_url", &self.cellar_url)
             .field("chunk_size_exponent", &self.chunk_size_exponent)
             .field("heartbeat_interval_secs", &self.heartbeat_interval_secs)
+            .field("max_tin_size", &self.max_tin_size)
             .field(
                 "service_token",
                 &self.service_token.as_ref().map(|_| "<redacted>"),
@@ -143,6 +145,7 @@ impl ProcessBanquetteSpawner {
             cellar_url: cellar_url.into(),
             chunk_size_exponent,
             heartbeat_interval_secs: 240,
+            max_tin_size: 67_108_864,
             service_token: None,
             service_token_file: None,
             shutdown_timeout: DEFAULT_SHUTDOWN_TIMEOUT,
@@ -159,6 +162,13 @@ impl ProcessBanquetteSpawner {
     #[must_use]
     pub fn with_heartbeat_interval_secs(mut self, seconds: u64) -> Self {
         self.heartbeat_interval_secs = seconds;
+        self
+    }
+
+    /// Sets the maximum tin size forwarded to every spawned banquette.
+    #[must_use]
+    pub fn with_max_tin_size(mut self, max_tin_size: u64) -> Self {
+        self.max_tin_size = max_tin_size;
         self
     }
 
@@ -272,6 +282,8 @@ impl ProcessBanquetteSpawner {
             self.chunk_size_exponent.to_string(),
             "--heartbeat-interval-secs".to_string(),
             self.heartbeat_interval_secs.to_string(),
+            "--max-tin-size".to_string(),
+            self.max_tin_size.to_string(),
         ]);
 
         if let Some(path) = self.service_token_file.as_deref() {

@@ -84,6 +84,15 @@ pub enum CellarError {
         actual: u64,
     },
 
+    /// Tin payload or metadata size exceeds the configured maximum tin size.
+    #[error("Payload too large: {size} bytes exceeds maximum allowed size of {max_tin_size} bytes")]
+    PayloadTooLarge {
+        /// Actual or declared size in bytes.
+        size: u64,
+        /// Maximum allowed size in bytes.
+        max_tin_size: u64,
+    },
+
     /// General internal server error.
     #[error("Internal cellar error: {0}")]
     Internal(String),

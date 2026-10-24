@@ -59,6 +59,8 @@ salt = "REPLACE_WITH_RANDOM_INSTANCE_SALT"
 [cellar]
 port = 8081
 anti-oracle = false
+# 1 つの Tin の最大サイズ（バイト、既定 64 MiB = 67108864）。
+# max-tin-size = 67108864
 # maitre-d / banquette / cellar が共有する内部書き込み用トークン。
 # age armor で暗号化する（未設定なら banquette の部屋状態 persistence は拒否される）。
 service-token = """
