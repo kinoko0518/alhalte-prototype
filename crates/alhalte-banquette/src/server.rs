@@ -733,7 +733,13 @@ impl BanquetteServer {
                         // A sender that is in the scene receives both frames; state updates
                         // are idempotent, so applying them twice is harmless.
                         send_to_client(out_tx, client_id, frame.clone()).await;
-                        broadcast_to_scene(out_tx, &scene_id, frame).await;
+                        // Root-scene updates (e.g. extension metadata, room assets) are
+                        // broadcast room-wide so clients in other scenes stay in sync (Issue #301).
+                        if scene_id == "/" {
+                            broadcast_to_room(out_tx, frame).await;
+                        } else {
+                            broadcast_to_scene(out_tx, &scene_id, frame).await;
+                        }
                         // A rename is a summary change as well: broadcast the new
                         // `SceneInfo` so other clients update their scene list
                         // without a reload or a re-entry.
@@ -767,7 +773,13 @@ impl BanquetteServer {
                         // Direct ack for requesters outside the target scene, plus the
                         // scene broadcast for everyone else. Deletion is idempotent.
                         send_to_client(out_tx, client_id, frame.clone()).await;
-                        broadcast_to_scene(out_tx, &scene_id, frame).await;
+                        // Root-scene updates (e.g. extension metadata, room assets) are
+                        // broadcast room-wide so clients in other scenes stay in sync (Issue #301).
+                        if scene_id == "/" {
+                            broadcast_to_room(out_tx, frame).await;
+                        } else {
+                            broadcast_to_scene(out_tx, &scene_id, frame).await;
+                        }
                     }
                     Err(e) => {
                         send_to_client(

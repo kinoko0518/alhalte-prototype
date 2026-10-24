@@ -1023,6 +1023,109 @@ describe('Extension tab server synchronization (Issue #109 / #145)', () => {
     // The message is still sent with the raw/ext-io Tin (warning, not a block).
     expect(socket.requestAppendLogCalls).toHaveLength(1);
   });
+
+  // spec: Issue #301 管理者がルートシーンの拡張機能を ON/OFF・更新・削除したとき、参加者へ State 更新が届き即時同期される
+  it('synchronizes extension state updates (toggle, update, delete) from root scene to participant immediately', async () => {
+    const socket = new FakeRoomSocket();
+    mountApp(
+      socket,
+      'connected',
+      [
+        {
+          id: 'markdown',
+          name: 'Markdown',
+          enabled: false,
+          priority: 0,
+          wasmBytes: markdownWasm,
+        },
+      ],
+      false, // non-admin participant
+    );
+    await tick(30);
+
+    const input = target.querySelector<HTMLTextAreaElement>('[data-testid="chat-input-field"]');
+    expect(input).toBeTruthy();
+    input!.value = '**太字テキスト**';
+    input!.dispatchEvent(new Event('input', { bubbles: true }));
+    await tick(20);
+    target.querySelector<HTMLElement>('[data-testid="send-message-button"]')?.click();
+    await tick(40);
+    expect(socket.requestAppendLogCalls).toHaveLength(1);
+    socket.deliverEcho();
+    await tick(20);
+    socket.requestAppendLogCalls.length = 0;
+
+    // Admin updates root scene: toggles markdown to enabled
+    socket.emitFrame({
+      StateUpdated: {
+        scene_id: '/',
+        key: 'extension::markdown',
+        value: {
+          id: 'markdown',
+          name: 'Markdown (Updated)',
+          enabled: true,
+          priority: 0,
+        },
+      },
+    });
+    await tick(50);
+
+    // Markdown is now enabled in App.extensions and registered in pipeline
+    input!.value = '**太字テキスト2**';
+    input!.dispatchEvent(new Event('input', { bubbles: true }));
+    await tick(20);
+    target.querySelector<HTMLElement>('[data-testid="send-message-button"]')?.click();
+    await tick(40);
+    expect(socket.requestAppendLogCalls).toHaveLength(1);
+    socket.deliverEcho();
+    await tick(20);
+
+    // Admin deletes markdown from root scene
+    socket.emitFrame({
+      StateDeleted: {
+        scene_id: '/',
+        key: 'extension::markdown',
+      },
+    });
+    await tick(50);
+
+    input!.value = '**太字テキスト3**';
+    input!.dispatchEvent(new Event('input', { bubbles: true }));
+    await tick(20);
+    target.querySelector<HTMLElement>('[data-testid="send-message-button"]')?.click();
+    await tick(40);
+    expect(socket.requestAppendLogCalls).toHaveLength(2);
+    socket.deliverEcho();
+    await tick(20);
+  });
+
+  // spec: Issue #301 ルートシーンの StateSnapshot から参加者側へ拡張機能がハイドレーションされる
+  it('hydrates extensions from root scene StateSnapshot for participant', async () => {
+    const socket = new FakeRoomSocket();
+    mountApp(socket, 'connected', [], false);
+    await tick(30);
+
+    socket.emitFrame({
+      StateSnapshot: {
+        scene_id: '/',
+        states: {
+          [EXTENSION_SEEDED_STATE_KEY]: true,
+          'extension::markdown': {
+            id: 'markdown',
+            name: 'Markdown',
+            enabled: true,
+            priority: 0,
+          },
+        },
+      },
+    });
+    await tick(50);
+
+    openExtensionsTab();
+    await tick(50);
+    expect(extName('markdown')).toBe('Markdown');
+    expect(toggle('markdown')?.checked).toBe(true);
+  });
 });
 
 // ---------------------------------------------------------------------------
