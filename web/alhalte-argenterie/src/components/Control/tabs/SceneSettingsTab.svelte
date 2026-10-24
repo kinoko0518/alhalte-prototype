@@ -43,8 +43,10 @@
     SCENE_NAME_STATE_KEY,
     setBgmSlotRemoved,
     uploadSceneBackground,
+    uploadSceneBgm,
     type BgmTrackState,
   } from '../../../utils/sceneSettings.js';
+  import { bytesToHex } from '@alhalte/pantry';
   import {
     BGM_AUDIO_LOAD_ERROR,
     computeBgmOffsetMs,
@@ -55,6 +57,7 @@
   import { ServerOperationError, type RoomSocket } from '../../../utils/roomSocket.js';
   import {
     loadAssets,
+    saveAssets,
     subscribeAssets,
     type AssetItem,
     type AssetMediaType,
@@ -702,8 +705,46 @@
     setBgmPending(slotNum, true);
     try {
       if (!(await prepareBgmAudio(slotNum, track))) {
-        // No state write: the slot must not become "playing" without audio.
-        return;
+        // Recovery: if track failed to prepare (e.g. polyval error on old track from other room),
+        // check if we have matching asset in localStorage and can re-upload with roomKey
+        const storedAsset = loadAssets().find(
+          (a) => a.tinId === track.tinId || (a.name === track.name && a.mediaType === "audio"),
+        );
+        if (storedAsset?.dataUrl && roomKey instanceof Uint8Array && roomKey.length === 32) {
+          try {
+            const reuploaded = await uploadSceneBgm({
+              dataUrl: storedAsset.dataUrl,
+              asset: storedAsset,
+              roomKey,
+            });
+            if (reuploaded.tinId !== track.tinId) {
+              track = { ...track, tinId: reuploaded.tinId };
+              if (storedAsset.id) {
+                const currentKeyHex = bytesToHex(roomKey).toLowerCase();
+                const currentAssets = loadAssets();
+                const idx = currentAssets.findIndex((a) => a.id === storedAsset.id);
+                if (idx !== -1) {
+                  currentAssets[idx] = {
+                    ...currentAssets[idx],
+                    tinId: reuploaded.tinId,
+                    roomKeyHex: currentKeyHex,
+                  };
+                  saveAssets(currentAssets);
+                }
+              }
+              setBgmError(slotNum, null);
+              if (!(await prepareBgmAudio(slotNum, track))) {
+                return;
+              }
+            } else {
+              return;
+            }
+          } catch {
+            return;
+          }
+        } else {
+          return;
+        }
       }
 
       if (!socket || !socket.isConnected) {
@@ -1072,26 +1113,93 @@
       return;
     }
 
-    const tinId =
+    setBgmError(slotNum, null);
+
+    let targetTinId =
       typeof asset?.tinId === 'string' ? asset.tinId.trim().toLowerCase() : '';
-    if (!TIN_ID_HEX.test(tinId)) {
+    let targetMimeType =
+      typeof asset?.mimeType === 'string' && asset.mimeType.startsWith('audio/')
+        ? asset.mimeType
+        : BGM_AUDIO_MIME_FALLBACK;
+    let targetName = typeof asset?.name === 'string' ? asset.name : '';
+
+    const currentKeyHex =
+      roomKey instanceof Uint8Array && roomKey.length === 32
+        ? bytesToHex(roomKey).toLowerCase()
+        : null;
+
+    const needsReencode =
+      Boolean(currentKeyHex) &&
+      (!targetTinId ||
+        Boolean(asset?.roomKeyHex && asset.roomKeyHex.toLowerCase() !== currentKeyHex));
+
+    const audioDataUrl = dataUrl || (asset?.dataUrl as string | undefined);
+
+    if (needsReencode && currentKeyHex && audioDataUrl && roomKey instanceof Uint8Array) {
+      void (async () => {
+        try {
+          const uploaded = await uploadSceneBgm({
+            dataUrl: audioDataUrl,
+            asset,
+            roomKey,
+          });
+          targetTinId = uploaded.tinId;
+          targetMimeType = uploaded.mimeType;
+          targetName = uploaded.name;
+
+          if (asset?.id) {
+            const currentAssets = loadAssets();
+            const idx = currentAssets.findIndex((a) => a.id === asset.id);
+            if (idx !== -1) {
+              currentAssets[idx] = {
+                ...currentAssets[idx],
+                tinId: uploaded.tinId,
+                roomKeyHex: currentKeyHex,
+              };
+              saveAssets(currentAssets);
+            }
+          }
+        } catch (error) {
+          console.error('[SceneSettingsTab] Failed to re-encode BGM with current room key:', error);
+        }
+
+        if (!TIN_ID_HEX.test(targetTinId)) {
+          console.warn(
+            `[SceneSettingsTab] The selected audio asset has no cellar tin id; slot ${slotNum} keeps its previous track.`,
+          );
+          setBgmError(slotNum, BGM_MISSING_TIN_ERROR);
+          return;
+        }
+
+        void commitBgmPlay(
+          slotNum,
+          {
+            tinId: targetTinId,
+            mimeType: targetMimeType,
+            name: targetName,
+          },
+          true,
+        );
+      })();
+      return;
+    }
+
+    if (!TIN_ID_HEX.test(targetTinId)) {
       console.warn(
         `[SceneSettingsTab] The selected audio asset has no cellar tin id; slot ${slotNum} keeps its previous track.`,
       );
       setBgmError(slotNum, BGM_MISSING_TIN_ERROR);
       return;
     }
+
     // `dataUrl` is only useful for local preview; the authoritative room state
     // value is the tin reference, so it is deliberately not persisted here.
     void commitBgmPlay(
       slotNum,
       {
-        tinId,
-        mimeType:
-          typeof asset?.mimeType === 'string' && asset.mimeType.startsWith('audio/')
-            ? asset.mimeType
-            : BGM_AUDIO_MIME_FALLBACK,
-        name: typeof asset?.name === 'string' ? asset.name : '',
+        tinId: targetTinId,
+        mimeType: targetMimeType,
+        name: targetName,
       },
       true,
     );
@@ -1962,6 +2070,8 @@
       open={isAssetPickerOpen}
       initialMediaType={assetPickerMediaType}
       isAdmin={capabilities.isAdmin}
+      {roomKey}
+      {roomSocket}
       onSelect={handleAssetPicked}
       onClose={() => (isAssetPickerOpen = false)}
     />

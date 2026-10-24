@@ -9,7 +9,7 @@
 
 import { bytesToHex } from '@alhalte/pantry';
 import type { VisitedRoom } from '../types/index.js';
-import { removeRecentRoom, saveRecentRoom } from './recentRooms.js';
+import { preserveRoomUrlHash, removeRecentRoom, saveRecentRoom } from './recentRooms.js';
 import { buildAuthHeaders, isRoomRole, type RoomRole } from './session.js';
 
 export const LOCAL_STORAGE_VISITED_ROOMS_KEY = 'alhalte:visited-rooms';
@@ -321,7 +321,9 @@ export function saveVisitedRoom(room: VisitedRoom, storage?: Storage): void {
 
   const existingIdx = list.findIndex((item) => item.id === room.id);
   if (existingIdx !== -1) {
-    list[existingIdx] = { ...list[existingIdx], ...room, lastVisited: Date.now() };
+    const existing = list[existingIdx];
+    const resolvedUrl = preserveRoomUrlHash(room.url, existing.url);
+    list[existingIdx] = { ...existing, ...room, url: resolvedUrl, lastVisited: Date.now() };
   } else {
     list.unshift({ ...room, lastVisited: Date.now() });
   }
@@ -468,19 +470,34 @@ export function resolveRoomFromLocation(
     }
   }
 
+  const resolvedUrl = preserveRoomUrlHash(targetLoc.href, existing?.url);
   const resolvedRoom: VisitedRoom = existing
     ? {
         ...existing,
-        url: targetLoc.href,
+        url: resolvedUrl,
         lastVisited: Date.now(),
       }
     : {
         id: parsed.roomId,
         name: `Room ${parsed.roomId.slice(0, 8)}`,
-        url: targetLoc.href,
+        url: resolvedUrl,
         lastVisited: Date.now(),
         isAdmin: false,
       };
+
+  if (
+    typeof window !== "undefined" &&
+    window.history?.replaceState &&
+    targetLoc === window.location &&
+    !window.location.hash &&
+    resolvedUrl.includes("#")
+  ) {
+    try {
+      window.history.replaceState(window.history.state, "", resolvedUrl);
+    } catch {
+      // ignore
+    }
+  }
 
   saveVisitedRoom(resolvedRoom, store);
   return resolvedRoom;
