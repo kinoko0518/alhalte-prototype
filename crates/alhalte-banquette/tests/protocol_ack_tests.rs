@@ -1182,6 +1182,172 @@ async fn test_state_acks_are_direct_and_broadcast() {
     server_task.abort();
 }
 
+// spec: alhalte-banquette/state root scene updates are broadcast to the entire room (Issue #301)
+#[tokio::test]
+async fn test_root_scene_state_broadcast_to_room() {
+    let (_dir, mut sink, mut stream, server_task) = start_test_server().await;
+
+    // Create scene 'tavern' and enter it
+    send_frame(
+        &mut sink,
+        100,
+        ClientFrame::CreateScene {
+            scene_id: "tavern".to_string(),
+            inherit_juices: false,
+            name: None,
+        },
+    )
+    .await;
+    wait_for_frame(&mut stream, |f| {
+        matches!(
+            f,
+            BanquetteToMaitreD::SendToClient {
+                frame: ServerFrame::SceneCreated { .. },
+                ..
+            }
+        )
+    })
+    .await;
+    wait_for_frame(&mut stream, |f| {
+        matches!(f, BanquetteToMaitreD::BroadcastToRoom { .. })
+    })
+    .await;
+    wait_for_frame(&mut stream, |f| {
+        matches!(f, BanquetteToMaitreD::BroadcastToRoom { .. })
+    })
+    .await;
+
+    send_frame(
+        &mut sink,
+        100,
+        ClientFrame::EnterScene {
+            scene_id: "tavern".to_string(),
+        },
+    )
+    .await;
+    wait_for_frame(&mut stream, |f| {
+        matches!(
+            f,
+            BanquetteToMaitreD::SendToClient {
+                frame: ServerFrame::StateSnapshot { .. },
+                ..
+            }
+        )
+    })
+    .await;
+
+    // UpdateState on root scene '/'
+    send_frame(
+        &mut sink,
+        100,
+        ClientFrame::UpdateState {
+            scene_id: "/".to_string(),
+            key: "extension::my-ext".to_string(),
+            value: Tin::from_string("enabled"),
+        },
+    )
+    .await;
+
+    // Requester gets direct ack via SendToClient
+    let (client_id, frame) = expect_send_to_client(
+        wait_for_frame(&mut stream, |f| {
+            matches!(
+                f,
+                BanquetteToMaitreD::SendToClient {
+                    frame: ServerFrame::StateUpdated { .. },
+                    ..
+                }
+            )
+        })
+        .await,
+    );
+    assert_eq!(client_id, 100);
+    match frame {
+        ServerFrame::StateUpdated { scene_id, key, .. } => {
+            assert_eq!(scene_id, "/");
+            assert_eq!(key, "extension::my-ext");
+        }
+        other => panic!("expected StateUpdated, got {other:?}"),
+    }
+
+    // Room-wide broadcast must be emitted for root scene
+    let frame = expect_broadcast_to_room(
+        wait_for_frame(&mut stream, |f| {
+            matches!(
+                f,
+                BanquetteToMaitreD::BroadcastToRoom {
+                    frame: ServerFrame::StateUpdated { .. },
+                    ..
+                }
+            )
+        })
+        .await,
+    );
+    match frame {
+        ServerFrame::StateUpdated { scene_id, key, .. } => {
+            assert_eq!(scene_id, "/");
+            assert_eq!(key, "extension::my-ext");
+        }
+        other => panic!("expected StateUpdated, got {other:?}"),
+    }
+
+    // DeleteState on root scene '/'
+    send_frame(
+        &mut sink,
+        100,
+        ClientFrame::DeleteState {
+            scene_id: "/".to_string(),
+            key: "extension::my-ext".to_string(),
+        },
+    )
+    .await;
+
+    // Requester gets direct ack via SendToClient
+    let (client_id, frame) = expect_send_to_client(
+        wait_for_frame(&mut stream, |f| {
+            matches!(
+                f,
+                BanquetteToMaitreD::SendToClient {
+                    frame: ServerFrame::StateDeleted { .. },
+                    ..
+                }
+            )
+        })
+        .await,
+    );
+    assert_eq!(client_id, 100);
+    match frame {
+        ServerFrame::StateDeleted { scene_id, key } => {
+            assert_eq!(scene_id, "/");
+            assert_eq!(key, "extension::my-ext");
+        }
+        other => panic!("expected StateDeleted, got {other:?}"),
+    }
+
+    // Room-wide broadcast must be emitted for root scene deletion
+    let frame = expect_broadcast_to_room(
+        wait_for_frame(&mut stream, |f| {
+            matches!(
+                f,
+                BanquetteToMaitreD::BroadcastToRoom {
+                    frame: ServerFrame::StateDeleted { .. },
+                    ..
+                }
+            )
+        })
+        .await,
+    );
+    match frame {
+        ServerFrame::StateDeleted { scene_id, key } => {
+            assert_eq!(scene_id, "/");
+            assert_eq!(key, "extension::my-ext");
+        }
+        other => panic!("expected StateDeleted, got {other:?}"),
+    }
+
+    server_task.abort();
+}
+
 // spec: alhalte-banquette/permissions 0002 permission changes are admin-only and acknowledged
 #[tokio::test]
 async fn test_permission_frames_require_admin() {

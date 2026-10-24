@@ -1315,6 +1315,9 @@ export class RoomSocket {
 
         // Enter initial scene & request room lists
         this.enterScene(this.currentSceneId);
+        if (this.currentSceneId !== '/') {
+          this.queryState('/');
+        }
         this.listScenes();
         this.listCharacters();
       };

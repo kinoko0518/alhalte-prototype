@@ -67,6 +67,15 @@
   import { computeBgmOffsetMs, createAudioManager, type AudioManager } from '../utils/audio.js';
   import { applyThemeToDocument } from '../utils/theme.js';
   import {
+    extensionFromMetadata,
+    extensionIdFromStateKey,
+    isExtensionSeedMarkerKey,
+    isExtensionStateKey,
+    isExtensionStateSeeded,
+    loadExtensionWasm,
+    mergeExtensionState,
+  } from '../utils/extensions.js';
+  import {
     DEFAULT_OFFICIAL_EXTENSIONS,
     ExtensionPipeline,
     formatExtensionPipelineWarning,
@@ -504,6 +513,7 @@
    * that was already merged from the server.
    */
   let extensionStateApplied = false;
+  let defaultOfficialExtensions = <ExtensionItem[]>([]);
 
   /**
    * Scenes whose content this client already holds (read view).
@@ -852,9 +862,13 @@
     updateOrientation();
     if (initialExtensions.length === 0) {
       loadDefaultExtensions().then((loaded) => {
+        defaultOfficialExtensions = loaded;
         if (loaded.length === 0) return;
         if (!extensionStateApplied) {
           extensions = loaded;
+          for (const ext of extensions) {
+            void ensureExtensionInstance(ext);
+          }
           return;
         }
         // The tab already merged the room state. Keep that authoritative list
@@ -873,7 +887,14 @@
           }
           return ext;
         });
+        for (const ext of extensions) {
+          void ensureExtensionInstance(ext);
+        }
       });
+    } else {
+      for (const ext of initialExtensions) {
+        void ensureExtensionInstance(ext);
+      }
     }
     if (typeof window !== 'undefined') {
       window.addEventListener('resize', updateOrientation);
@@ -1552,6 +1573,16 @@
         autoConnect: true,
         onStateSnapshot: (sceneId, states) => {
           applyStateSnapshot(sceneId, states);
+        },
+        onStateUpdated: (sceneId, key, value) => {
+          if (sceneId === '/' && isExtensionStateKey(key)) {
+            void applyExtensionUpdated(key, value);
+          }
+        },
+        onStateDeleted: (sceneId, key) => {
+          if (sceneId === '/' && isExtensionStateKey(key)) {
+            applyExtensionDeleted(key);
+          }
         },
         onPermissions: (ack) => {
           applyPermissionsAck(ack);
@@ -2561,6 +2592,9 @@
    * (reconnect / scene switch) is idempotent.
    */
   function applyStateSnapshot(sceneId: string, states: Record<string, unknown> | null | undefined) {
+    if (sceneId === '/' || Object.keys(states ?? {}).some(isExtensionStateKey)) {
+      void applyExtensionSnapshot(states ?? {});
+    }
     let scene = scenes.find((candidate) => candidate.id === sceneId);
     if (!scene) {
       const placeholder = createPlaceholderScene(sceneId);
@@ -2921,6 +2955,9 @@
       }
       if ('StateUpdated' in frame) {
         const { scene_id, key, value } = frame.StateUpdated;
+        if (scene_id === '/' && isExtensionStateKey(key)) {
+          void applyExtensionUpdated(key, value);
+        }
         const targetScene = scenes.find((s) => s.id === scene_id);
         if (targetScene) {
           // BGM keys (`std::bgm`, `std::bgm<N>`, `bgm::<slot>::volume`), the
@@ -2931,6 +2968,9 @@
       }
       if ('StateDeleted' in frame) {
         const { scene_id, key } = frame.StateDeleted;
+        if (scene_id === '/' && isExtensionStateKey(key)) {
+          applyExtensionDeleted(key);
+        }
         // Resolve the target scene from the frame itself: the previous version
         // referenced a `targetScene` that only existed inside the StateUpdated
         // branch, which threw a ReferenceError on every StateDeleted frame.
@@ -3504,8 +3544,151 @@
   }
 
   // ---------------------------------------------------------------------------
-  // Extension synchronization (Issue #109 / sub-issue #145)
+  // Extension synchronization (Issue #109 / sub-issue #145, Issue #301)
   // ---------------------------------------------------------------------------
+
+  /**
+   * Ensures an extension's wasm is instantiated and registered with the pipeline
+   * if enabled, or unregistered if disabled/unavailable.
+   */
+  async function ensureExtensionInstance(ext: ExtensionItem): Promise<void> {
+    if (!ext.enabled) {
+      extensionPipeline.unregisterInstance(ext.id);
+      return;
+    }
+
+    let bytes = ext.wasmBytes;
+    if (!bytes && defaultOfficialExtensions.length > 0) {
+      const official = defaultOfficialExtensions.find((o) => o.id === ext.id);
+      if (official?.wasmBytes) {
+        bytes = official.wasmBytes;
+        ext.wasmBytes = bytes;
+        ext.wasmMissing = false;
+      }
+    }
+
+    if (!bytes && ext.cellarTinId && extensionRoomKey) {
+      try {
+        bytes = await loadExtensionWasm(ext.cellarTinId, { roomKey: extensionRoomKey });
+        if (bytes) {
+          ext.wasmBytes = bytes;
+          ext.wasmMissing = false;
+        }
+      } catch (err) {
+        console.warn(`[App] Failed to download wasm for extension "${ext.id}":`, err);
+        ext.wasmMissing = true;
+      }
+    }
+
+    if (bytes && !ext.wasmMissing) {
+      try {
+        const instance = await WasmExtensionInstance.instantiate(bytes);
+        const intro = instance.selfIntroduction();
+        if (intro?.id && intro.id !== ext.id) {
+          console.warn(
+            `[App] Extension id mismatch: expected "${ext.id}", got "${intro.id}"`,
+          );
+          ext.wasmMissing = true;
+          extensionPipeline.unregisterInstance(ext.id);
+          return;
+        }
+        extensionPipeline.registerInstance(ext.id, instance);
+      } catch (err) {
+        console.error(`[App] Failed to instantiate extension "${ext.id}":`, err);
+        ext.wasmMissing = true;
+        extensionPipeline.unregisterInstance(ext.id);
+      }
+    } else {
+      extensionPipeline.unregisterInstance(ext.id);
+    }
+  }
+
+  /**
+   * Applies an authoritative root-scene state snapshot containing extensions.
+   * Synchronizes `extensions` and registers/unregisters pipeline instances immediately.
+   */
+  async function applyExtensionSnapshot(states: Record<string, unknown>): Promise<void> {
+    const remoteEntries = new Map<string, unknown>();
+    for (const [key, value] of Object.entries(states)) {
+      if (isExtensionStateKey(key)) {
+        remoteEntries.set(key, tinToJson(value));
+      }
+    }
+    const isSeeded = isExtensionStateSeeded(states);
+    if (remoteEntries.size === 0 && !isSeeded) {
+      // Unseeded room without extension entries: keep default official set.
+      return;
+    }
+
+    extensionStateApplied = true;
+    const merged = mergeExtensionState(extensions, remoteEntries, {
+      keepMissingOfficialDefaults: !isSeeded,
+    });
+
+    const mergedIds = new Set(merged.map((e) => e.id));
+    for (const prev of extensions) {
+      if (!mergedIds.has(prev.id)) {
+        extensionPipeline.unregisterInstance(prev.id);
+      }
+    }
+    extensions = merged;
+
+    for (const item of extensions) {
+      void ensureExtensionInstance(item);
+    }
+  }
+
+  /**
+   * Applies a live `StateUpdated` for an `extension::<id>` state key.
+   */
+  async function applyExtensionUpdated(key: string, rawValue: unknown): Promise<void> {
+    if (isExtensionSeedMarkerKey(key)) return;
+    const id = extensionIdFromStateKey(key);
+    if (!id) return;
+
+    const value = tinToJson(rawValue);
+    let updatedItem: ExtensionItem;
+    try {
+      updatedItem = extensionFromMetadata(id, value);
+    } catch (err) {
+      console.warn(`[App] Malformed extension state update for "${key}":`, err);
+      return;
+    }
+
+    extensionStateApplied = true;
+
+    const existing = extensions.find((e) => e.id === id);
+    if (
+      existing?.wasmBytes &&
+      (!updatedItem.cellarTinId || existing.cellarTinId === updatedItem.cellarTinId)
+    ) {
+      updatedItem.wasmBytes = existing.wasmBytes;
+      updatedItem.wasmMissing = existing.wasmMissing;
+    }
+
+    let next: ExtensionItem[];
+    if (existing) {
+      next = extensions.map((e) => (e.id === id ? updatedItem : e));
+    } else {
+      next = [...extensions, updatedItem];
+    }
+    next.sort((a, b) => a.priority - b.priority);
+    extensions = next;
+
+    await ensureExtensionInstance(updatedItem);
+  }
+
+  /**
+   * Applies a live `StateDeleted` for an `extension::<id>` state key.
+   */
+  function applyExtensionDeleted(key: string): void {
+    if (isExtensionSeedMarkerKey(key)) return;
+    const id = extensionIdFromStateKey(key);
+    if (!id) return;
+
+    extensionPipeline.unregisterInstance(id);
+    extensions = extensions.filter((e) => e.id !== id);
+  }
 
   /**
    * Replaces the extension list after the tab got every server acknowledgement.
@@ -3527,6 +3710,9 @@
       }
     }
     extensions = next;
+    for (const item of extensions) {
+      void ensureExtensionInstance(item);
+    }
   }
 
   /**
