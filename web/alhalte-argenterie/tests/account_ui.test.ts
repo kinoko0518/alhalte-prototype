@@ -1,12 +1,13 @@
 /**
- * Tests for account UI, Google sign-in flow, and sign-out (Issue #116), plus the
- * account control placements in the home app bar, the field screen, and the gate
- * screen (Issue #268).
+ * Tests for account UI, sign-in flow (`beginSignIn` / `completePendingSignIn`),
+ * and sign-out (Issue #116 / Issue #294), plus the account control placements
+ * in the home app bar, the field screen, and the gate screen (Issue #268).
  *
  * References:
- * - ARCHITECTURE.md: `## alhalte-argenterie -> ### アカウントUI / Googleサインイン`
+ * - web/alhalte-argenterie/ARCHITECTURE.md: `### ローカルログイン画面とサインイン復帰（Issue #294）`, `### アカウント UI / サインインフロー（Issue #294）`
  * - GitHub Issue #116: アカウントに関するUIを追加
  * - GitHub Issue #268: フィールドパネルのアカウントアイコンからMenuが開かない
+ * - GitHub Issue #294: completeGoogleSignIn の命名が Google 固有でなく認証モード抽象化に反する
  */
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { mount, unmount } from 'svelte';
@@ -14,10 +15,13 @@ import AccountMenu from '../src/components/Control/AccountMenu.svelte';
 import App from '../src/components/App.svelte';
 import FieldPanel from '../src/components/Field/FieldPanel.svelte';
 import {
+  beginSignIn,
+  completePendingSignIn,
   beginGoogleSignIn,
   completeGoogleSignIn,
   normalizeAccountProfile,
   signOut,
+  SIGN_IN_RETURN_URL_STORAGE_KEY,
   OAUTH_RETURN_URL_STORAGE_KEY,
 } from '../src/utils/account.js';
 import { createDefaultJuices } from '../src/utils/sceneSettings.js';
@@ -39,7 +43,7 @@ function flush(): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, 20));
 }
 
-describe('Account UI & Google sign-in (Issue #116)', () => {
+describe('Account UI & sign-in flow (Issue #116, Issue #294)', () => {
   let target: HTMLDivElement;
 
   beforeEach(() => {
@@ -75,12 +79,12 @@ describe('Account UI & Google sign-in (Issue #116)', () => {
     ).toBeNull();
   });
 
-  // spec: alhalte-argenterie/account 0020 OAuth開始時に戻り先URLとfragmentを保持
-  it('starts Google OAuth through maitre-d, preserving the room fragment', async () => {
+  // spec: alhalte-argenterie/account 0020 サインイン開始時に戻り先URLとfragmentを保持 (Issue #294)
+  it('starts sign-in through maitre-d via beginSignIn, preserving the room fragment', async () => {
     window.history.replaceState(null, '', '/rooms/1122334455667788?invite=1#room-key');
     const navigate = vi.fn();
 
-    const result = await beginGoogleSignIn({
+    const result = await beginSignIn({
       navigate,
       prompt: 'select_account',
     });
@@ -93,17 +97,17 @@ describe('Account UI & Google sign-in (Issue #116)', () => {
     );
     expect(requested.searchParams.get('prompt')).toBe('select_account');
     // The full URL (room key included) is parked for the return trip.
-    expect(sessionStorage.getItem(OAUTH_RETURN_URL_STORAGE_KEY)).toBe(
+    expect(sessionStorage.getItem(SIGN_IN_RETURN_URL_STORAGE_KEY)).toBe(
       `${window.location.origin}/rooms/1122334455667788?invite=1#room-key`,
     );
     expect(result).toContain('/auth/login?');
   });
 
-  // spec: alhalte-argenterie/account 0021 OAuthコールバックでaccount/session保存・部屋URL復元
-  it('completes Google OAuth via GET /api/session and restores the room URL fragment', async () => {
+  // spec: alhalte-argenterie/account 0021 サインイン完了でaccount/session保存・部屋URL復元 (Issue #294)
+  it('completes pending sign-in via GET /api/session and restores the room URL fragment', async () => {
     window.history.replaceState(null, '', '/rooms/1122334455667788?invite=1');
     sessionStorage.setItem(
-      OAUTH_RETURN_URL_STORAGE_KEY,
+      SIGN_IN_RETURN_URL_STORAGE_KEY,
       `${window.location.origin}/rooms/1122334455667788?invite=1#room-key`,
     );
 
@@ -117,7 +121,7 @@ describe('Account UI & Google sign-in (Issue #116)', () => {
       });
     });
 
-    const profile = await completeGoogleSignIn({ fetchFn: fetchFn as unknown as typeof fetch });
+    const profile = await completePendingSignIn({ fetchFn: fetchFn as unknown as typeof fetch });
 
     expect(fetchFn).toHaveBeenCalledTimes(1);
     const requested = new URL(String(fetchFn.mock.calls[0][0]), window.location.origin);
@@ -130,12 +134,19 @@ describe('Account UI & Google sign-in (Issue #116)', () => {
     expect(`${window.location.pathname}${window.location.search}${window.location.hash}`).toBe(
       '/rooms/1122334455667788?invite=1#room-key',
     );
-    expect(sessionStorage.getItem(OAUTH_RETURN_URL_STORAGE_KEY)).toBeNull();
+    expect(sessionStorage.getItem(SIGN_IN_RETURN_URL_STORAGE_KEY)).toBeNull();
+  });
+
+  // spec: alhalte-argenterie/account 0026 Issue #294 認証モード抽象化のリネームと後方互換エイリアス
+  it('exposes auth-agnostic beginSignIn / completePendingSignIn with backward-compatible aliases', () => {
+    expect(beginGoogleSignIn).toBe(beginSignIn);
+    expect(completeGoogleSignIn).toBe(completePendingSignIn);
+    expect(OAUTH_RETURN_URL_STORAGE_KEY).toBe(SIGN_IN_RETURN_URL_STORAGE_KEY);
   });
 
   // spec: alhalte-argenterie/account 0024 64bit session ID を丸めずに保存
   it('keeps a 64-bit session ID exact instead of rounding it through a JS number', async () => {
-    sessionStorage.setItem(OAUTH_RETURN_URL_STORAGE_KEY, `${window.location.origin}/`);
+    sessionStorage.setItem(SIGN_IN_RETURN_URL_STORAGE_KEY, `${window.location.origin}/`);
     // Above `Number.MAX_SAFE_INTEGER`: `JSON.parse` would round this.
     const exact = '18446744073709551614';
     const fetchFn = vi.fn(async () =>
@@ -145,7 +156,7 @@ describe('Account UI & Google sign-in (Issue #116)', () => {
       }),
     );
 
-    const profile = await completeGoogleSignIn({ fetchFn: fetchFn as unknown as typeof fetch });
+    const profile = await completePendingSignIn({ fetchFn: fetchFn as unknown as typeof fetch });
 
     expect(profile?.account_id).toBe(42);
     expect(localStorage.getItem('alhalte:session-id')).toBe(exact);
@@ -155,9 +166,9 @@ describe('Account UI & Google sign-in (Issue #116)', () => {
   // spec: alhalte-argenterie/account 0025 callback Cookie の正確な session ID を優先
   it('prefers the exact session cookie over a rounded legacy JSON number', async () => {
     const exact = '18446744073709551614';
-    // The OAuth callback already set the cookie to the exact value.
+    // The sign-in step already set the cookie to the exact value.
     document.cookie = `session_id=${exact}; path=/; SameSite=Lax`;
-    sessionStorage.setItem(OAUTH_RETURN_URL_STORAGE_KEY, `${window.location.origin}/`);
+    sessionStorage.setItem(SIGN_IN_RETURN_URL_STORAGE_KEY, `${window.location.origin}/`);
     const fetchFn = vi.fn(async () =>
       jsonResponse({
         account: { account_id: 42, handle_name: 'Alice', icon_tin_id: null },
@@ -167,7 +178,7 @@ describe('Account UI & Google sign-in (Issue #116)', () => {
       }),
     );
 
-    await completeGoogleSignIn({ fetchFn: fetchFn as unknown as typeof fetch });
+    await completePendingSignIn({ fetchFn: fetchFn as unknown as typeof fetch });
 
     expect(localStorage.getItem('alhalte:session-id')).toBe(exact);
     expect(document.cookie).toContain(`session_id=${exact}`);
@@ -179,7 +190,7 @@ describe('Account UI & Google sign-in (Issue #116)', () => {
     const fetchFn = vi.fn();
 
     await expect(
-      completeGoogleSignIn({ fetchFn: fetchFn as unknown as typeof fetch }),
+      completePendingSignIn({ fetchFn: fetchFn as unknown as typeof fetch }),
     ).resolves.toBeNull();
     expect(fetchFn).not.toHaveBeenCalled();
   });
@@ -187,18 +198,18 @@ describe('Account UI & Google sign-in (Issue #116)', () => {
   // spec: alhalte-argenterie/account 0023 callback後にsessionが無ければ未サインインのまま
   it('clears the pending sign-in when /api/session returns 401', async () => {
     sessionStorage.setItem(
-      OAUTH_RETURN_URL_STORAGE_KEY,
+      SIGN_IN_RETURN_URL_STORAGE_KEY,
       `${window.location.origin}/rooms/1122334455667788`,
     );
     const fetchFn = vi.fn(async () => jsonResponse({ error: 'Invalid session' }, 401));
 
-    const profile = await completeGoogleSignIn({
+    const profile = await completePendingSignIn({
       fetchFn: fetchFn as unknown as typeof fetch,
     });
 
     expect(profile).toBeNull();
     expect(localStorage.getItem('alhalte:account-id')).toBeNull();
-    expect(sessionStorage.getItem(OAUTH_RETURN_URL_STORAGE_KEY)).toBeNull();
+    expect(sessionStorage.getItem(SIGN_IN_RETURN_URL_STORAGE_KEY)).toBeNull();
   });
 
   // spec: alhalte-argenterie/account 0031 サインアウトでaccount/session/cookieを削除
@@ -206,14 +217,14 @@ describe('Account UI & Google sign-in (Issue #116)', () => {
     localStorage.setItem('alhalte:account-id', '42');
     localStorage.setItem('alhalte:session-id', '99');
     document.cookie = 'session_id=99; path=/; SameSite=Lax';
-    sessionStorage.setItem(OAUTH_RETURN_URL_STORAGE_KEY, `${window.location.origin}/#key`);
+    sessionStorage.setItem(SIGN_IN_RETURN_URL_STORAGE_KEY, `${window.location.origin}/#key`);
 
     signOut();
 
     expect(localStorage.getItem('alhalte:account-id')).toBeNull();
     expect(localStorage.getItem('alhalte:session-id')).toBeNull();
     expect(document.cookie).not.toContain('session_id=99');
-    expect(sessionStorage.getItem(OAUTH_RETURN_URL_STORAGE_KEY)).toBeNull();
+    expect(sessionStorage.getItem(SIGN_IN_RETURN_URL_STORAGE_KEY)).toBeNull();
   });
 
 

@@ -2,7 +2,7 @@ import 'noph-ui/defaultTheme';
 import { mount } from 'svelte';
 import App from './components/App.svelte';
 import LoginScreen from './components/Login/LoginScreen.svelte';
-import { completeGoogleSignIn } from './utils/account.js';
+import { completePendingSignIn } from './utils/account.js';
 import { applyThemeToDocument } from './utils/theme.js';
 
 applyThemeToDocument();
@@ -16,7 +16,7 @@ const isLoginRoute = window.location.pathname === '/login';
 
 if (!isLoginRoute) {
   try {
-    await completeGoogleSignIn();
+    await completePendingSignIn();
   } catch (err) {
     if (typeof process === 'undefined' || process.env?.NODE_ENV !== 'test') {
       console.error('Failed to complete sign-in:', err);

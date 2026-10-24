@@ -5,13 +5,13 @@
    * `GET /auth/login` redirects here (`/login?return_to=...`) when maitre-d runs
    * with `--local-login`. The form posts JSON to `/api/auth/local/login`, which
    * sets the `session_id` cookie. After success the browser navigates back to
-   * the app URL; `completeGoogleSignIn()` on the app mount resolves
+   * the app URL; `completePendingSignIn()` on the app mount resolves
    * `/api/session` and restores the URL fragment (room key).
    *
    * All interactive controls are noph-ui components (Material 3 Expressive).
    */
   import { Button, Card, TextField } from 'noph-ui';
-  import { OAUTH_RETURN_URL_STORAGE_KEY } from '../../utils/account.js';
+  import { SIGN_IN_RETURN_URL_STORAGE_KEY } from '../../utils/account.js';
 
   const MIN_PASSWORD_LEN = 8;
 
@@ -80,16 +80,16 @@
 
       if (response.ok) {
         const returnTo = safeReturnTo();
-        // The normal `beginGoogleSignIn` path already stored the full URL
+        // The normal `beginSignIn` path already stored the full URL
         // (including the room-key fragment). A direct visit to /login has no
         // pending URL, so store the safe return target here; otherwise the app
         // mount would not call /api/session and would look signed out.
         try {
           if (
             typeof sessionStorage !== 'undefined' &&
-            !sessionStorage.getItem(OAUTH_RETURN_URL_STORAGE_KEY)
+            !sessionStorage.getItem(SIGN_IN_RETURN_URL_STORAGE_KEY)
           ) {
-            sessionStorage.setItem(OAUTH_RETURN_URL_STORAGE_KEY, returnTo);
+            sessionStorage.setItem(SIGN_IN_RETURN_URL_STORAGE_KEY, returnTo);
           }
         } catch {
           // Ignore storage failures; navigation still proceeds.

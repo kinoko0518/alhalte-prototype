@@ -105,7 +105,16 @@ impl RoomBridge {
 
         // Connect to the local transport with a retry loop. Named-pipe/server
         // startup can take longer than a UNIX socket bind, so allow 30 seconds.
-        let stream = Self::connect_with_retry(&endpoint, 600, Duration::from_millis(50)).await?;
+        let stream = match Self::connect_with_retry(&endpoint, 600, Duration::from_millis(50)).await
+        {
+            Ok(stream) => stream,
+            Err(err) => {
+                // Ensure any child process that failed to bind or wedged during startup
+                // is stopped and reaped instead of lingering (Issue #292).
+                let _ = spawner.shutdown_room(room_id).await;
+                return Err(err);
+            }
+        };
 
         tracing::info!(
             "Connected to banquette for room {room_id} at {}",
@@ -696,5 +705,24 @@ impl RoomBridgeManager {
     pub async fn remove_room(&self, room_id: u64) {
         let mut rooms = self.rooms.write().await;
         rooms.remove(&room_id);
+    }
+
+    /// Stops and reaps the `banquette` instance for `room_id`, removing its active bridge.
+    ///
+    /// Returns `true` when the spawner stopped a tracked `banquette` instance.
+    pub async fn shutdown_room(&self, room_id: u64) -> bool {
+        let mut rooms = self.rooms.write().await;
+        rooms.remove(&room_id);
+        let stopped = self.spawner.shutdown_room(room_id).await;
+        drop(rooms);
+        stopped
+    }
+
+    /// Stops and reaps all tracked `banquette` instances and clears all active room bridges.
+    pub async fn shutdown_all(&self) {
+        let mut rooms = self.rooms.write().await;
+        rooms.clear();
+        self.spawner.shutdown_all().await;
+        drop(rooms);
     }
 }
