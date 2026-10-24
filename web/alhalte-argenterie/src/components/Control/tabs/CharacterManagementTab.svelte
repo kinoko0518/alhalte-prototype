@@ -36,7 +36,7 @@
     type CharacterRowAction,
     type CharacterView,
   } from '../../../utils/characterActions.js';
-  import { truncateDescription } from '../../../utils/character.js';
+  import { truncateDescription, parseCcfoliaClipboard } from '../../../utils/character.js';
   import { roomRoleCapabilities, type RoomRole } from '../../../utils/session.js';
   import type { RoomSocket } from '../../../utils/roomSocket.js';
   import {
@@ -409,6 +409,7 @@
 
   function handleCreateNewChar() {
     if (!capabilities.canManageCharacters) return;
+    localActionError = null;
     const newChar: Character = {
       id: `char-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
       name: '新規キャラクター',
@@ -433,23 +434,83 @@
     onCreateCharacter?.(newChar);
     openEdit(newChar);
   }
+
+  async function handleImportCcfoliaChar() {
+    if (!capabilities.canManageCharacters) return;
+    localActionError = null;
+    try {
+      if (typeof navigator === 'undefined' || !navigator.clipboard?.readText) {
+        throw new Error('クリップボードの読み取りに対応していません');
+      }
+      const text = await navigator.clipboard.readText();
+      const character = parseCcfoliaClipboard(text);
+      if (onRequestCreateCharacter) {
+        onRequestCreateCharacter(character);
+        return;
+      }
+      onCreateCharacter?.(character);
+      openEdit(character);
+    } catch (error) {
+      localActionError =
+        error instanceof Error ? error.message : 'ccfolia 駒データの読み込みに失敗しました';
+    }
+  }
+
+  function handleWindowPaste(event: ClipboardEvent) {
+    if (!capabilities.canManageCharacters) return;
+    const target = event.target;
+    if (
+      target instanceof HTMLInputElement ||
+      target instanceof HTMLTextAreaElement ||
+      (target instanceof HTMLElement && target.isContentEditable)
+    ) {
+      return;
+    }
+    const text = event.clipboardData?.getData('text');
+    if (!text) return;
+    try {
+      const character = parseCcfoliaClipboard(text);
+      event.preventDefault();
+      localActionError = null;
+      if (onRequestCreateCharacter) {
+        onRequestCreateCharacter(character);
+        return;
+      }
+      onCreateCharacter?.(character);
+      openEdit(character);
+    } catch {
+      // Ignore non-ccfolia paste in window
+    }
+  }
 </script>
 
-<svelte:window onclick={handleWindowClick} />
+<svelte:window onclick={handleWindowClick} onpaste={handleWindowPaste} />
 
 <div class="character-tab-container" data-testid="character-management-tab">
   <div class="tab-header">
     <h3 class="tab-title">キャラクター一覧</h3>
-    <IconButton
-      variant="filled"
-      onclick={handleCreateNewChar}
-      disabled={!capabilities.canManageCharacters}
-      aria-label="新規作成"
-      title="新規作成"
-      data-testid="create-character-btn"
-    >
-      <Icon>person_add</Icon>
-    </IconButton>
+    <div class="tab-header-actions">
+      <IconButton
+        variant="tonal"
+        onclick={handleImportCcfoliaChar}
+        disabled={!capabilities.canManageCharacters}
+        aria-label="ccfolia 駒互換読み込み"
+        title="ccfolia 駒互換読み込み"
+        data-testid="import-ccfolia-btn"
+      >
+        <Icon>content_paste</Icon>
+      </IconButton>
+      <IconButton
+        variant="filled"
+        onclick={handleCreateNewChar}
+        disabled={!capabilities.canManageCharacters}
+        aria-label="新規作成"
+        title="新規作成"
+        data-testid="create-character-btn"
+      >
+        <Icon>person_add</Icon>
+      </IconButton>
+    </div>
   </div>
 
   <!-- Segmented button: viewers only have the scene view, so it is hidden. -->
@@ -723,6 +784,11 @@
     display: flex;
     justify-content: space-between;
     align-items: center;
+  }
+  .tab-header-actions {
+    display: flex;
+    align-items: center;
+    gap: 8px;
   }
   .tab-title {
     margin: 0;
