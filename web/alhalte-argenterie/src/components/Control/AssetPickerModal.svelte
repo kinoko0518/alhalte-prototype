@@ -20,7 +20,10 @@
   import {
     ASSET_STATE_KEY_PREFIX,
     ASSET_STATE_SCENE_ID,
+    CELLAR_PAYLOAD_TOO_LARGE_MESSAGE,
     formatFileSize,
+    isPayloadTooLargeAssetError,
+    isPayloadTooLargeError,
     loadAssets,
     removeAsset,
     retryAssetUpload,
@@ -67,6 +70,8 @@
   let searchQuery = $state('');
   /** Latest room-scope delete error; the card stays until the retry succeeds. */
   let deleteError = $state<string | undefined>(undefined);
+  /** Latest cellar upload notice (e.g. payload too large). */
+  let uploadNotice = $state<string | undefined>(undefined);
   // Sync runs once per open transition (not on every reactive tick).
   let lastSyncOpen = false;
   let syncInFlight = false;
@@ -218,9 +223,21 @@
   async function handleRetryUpload(e: MouseEvent, asset: AssetItem) {
     e.stopPropagation();
     if (asset.uploadState === 'uploading') return;
+    uploadNotice = undefined;
     try {
-      await retryAssetUpload(asset, { roomKey, roomSocket });
+      const result = await retryAssetUpload(asset, { roomKey, roomSocket });
+      if (
+        result.asset.uploadState === 'failed' &&
+        isPayloadTooLargeAssetError(result.asset.uploadError)
+      ) {
+        uploadNotice = CELLAR_PAYLOAD_TOO_LARGE_MESSAGE;
+      } else if (result.asset.uploadState === 'idle') {
+        uploadNotice = undefined;
+      }
     } catch (error) {
+      if (isPayloadTooLargeError(error)) {
+        uploadNotice = CELLAR_PAYLOAD_TOO_LARGE_MESSAGE;
+      }
       console.warn('Asset retry failed unexpectedly:', error);
     }
   }
@@ -242,15 +259,26 @@
 
     const targetScope = scope;
     const targetMediaType = mediaType;
+    uploadNotice = undefined;
+    deleteError = undefined;
     // Sequential: each card appears immediately (uploading state) and later
     // files never compete with an in-flight one for the single progress slot.
     for (const file of files) {
       try {
-        await uploadAssetFromFile(file, targetScope, targetMediaType, {
+        const result = await uploadAssetFromFile(file, targetScope, targetMediaType, {
           roomKey,
           roomSocket,
         });
+        if (
+          result.asset.uploadState === 'failed' &&
+          isPayloadTooLargeAssetError(result.asset.uploadError)
+        ) {
+          uploadNotice = CELLAR_PAYLOAD_TOO_LARGE_MESSAGE;
+        }
       } catch (error) {
+        if (isPayloadTooLargeError(error)) {
+          uploadNotice = CELLAR_PAYLOAD_TOO_LARGE_MESSAGE;
+        }
         // `uploadAssetFromFile` reports failures on the card; this only guards
         // against unexpected programming errors.
         console.warn('Asset upload failed unexpectedly:', error);
@@ -423,7 +451,9 @@
                       data-testid="asset-upload-failed-{asset.id}"
                     >
                       <span class="asset-transfer-message" title={asset.uploadError ?? ''}>
-                        アップロードに失敗しました
+                        {isPayloadTooLargeAssetError(asset.uploadError)
+                          ? 'ファイルサイズが大きすぎます'
+                          : 'アップロードに失敗しました'}
                       </span>
                       <Button
                         variant="text"
@@ -462,8 +492,12 @@
       <!-- Bottom Bar:
         （右寄せボタン”キャンセル”）
       -->
-      <!-- Room-scope delete failure: the card stays so the user can retry. -->
-      {#if deleteError}
+      <!-- Room-scope delete failure or cellar rejection notice -->
+      {#if uploadNotice}
+        <div class="asset-picker-notice" role="alert" data-testid="asset-picker-notice">
+          {uploadNotice}
+        </div>
+      {:else if deleteError}
         <div class="asset-picker-notice" role="alert" data-testid="asset-picker-notice">
           {deleteError}
         </div>

@@ -15,7 +15,7 @@ import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { mount, unmount } from 'svelte';
 import { bytesToHex } from '@alhalte/pantry';
 import App from '../src/components/App.svelte';
-import { resolveRoomKey, getRoomKeyFromUrl } from '../src/utils/cellarTransfer.js';
+import { CellarTransferError, resolveRoomKey, getRoomKeyFromUrl } from '../src/utils/cellarTransfer.js';
 import { asRoomSocket, FakeRoomSocket } from './helpers/fakeRoomSocket.js';
 import { createDefaultJuices } from '../src/utils/sceneSettings.js';
 import type { ExtensionItem, Scene, VisitedRoom } from '../src/types/index.js';
@@ -188,5 +188,21 @@ describe('App room key wiring (Issue #156)', () => {
     );
     expect(cellar.encodeRoomTin).not.toHaveBeenCalled();
     expect(cellar.uploadTin).not.toHaveBeenCalled();
+  });
+
+  it('alerts the user when cellar rejects a wasm upload because the file is too large (Issue #299)', async () => {
+    mountApp(roomWithKey());
+    cellar.uploadTin.mockRejectedValueOnce(
+      new CellarTransferError('payload-too-large', 'Cellar upload rejected: payload too large', { status: 413 }),
+    );
+
+    await uploadExtension();
+
+    await vi.waitFor(() =>
+      expect(target.querySelector('[data-testid="extension-upload-error"]')).toBeTruthy(),
+    );
+    expect(target.querySelector('[data-testid="extension-upload-error"]')?.textContent).toContain(
+      'ファイルサイズが大きすぎるため、cellarに拒否されました',
+    );
   });
 });
