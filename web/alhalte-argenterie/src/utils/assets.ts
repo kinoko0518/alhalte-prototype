@@ -50,6 +50,7 @@ import {
   getRoomKeyFromLocation,
   resolveRoomKey,
   isCellarTransferError,
+  isPayloadTooLargeError,
   uploadTin,
 } from './cellarTransfer.js';
 import { getSavedAccountId } from './session.js';
@@ -598,6 +599,24 @@ function isPlainRecord(value: unknown): value is Record<string, any> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
+/** User-facing notification message when cellar rejects an upload due to size limit. */
+export const CELLAR_PAYLOAD_TOO_LARGE_MESSAGE =
+  'ファイルサイズが大きすぎるため、cellarに拒否されました';
+
+/**
+ * Returns `true` if an asset upload error string indicates a payload-too-large rejection.
+ */
+export function isPayloadTooLargeAssetError(uploadError?: string | null): boolean {
+  if (!uploadError) return false;
+  return (
+    uploadError.startsWith('payload-too-large') ||
+    uploadError.includes('413') ||
+    uploadError.includes(CELLAR_PAYLOAD_TOO_LARGE_MESSAGE)
+  );
+}
+
+export { isPayloadTooLargeError };
+
 /**
  * Formats a transfer failure for `AssetItem.uploadError`.
  *
@@ -605,11 +624,17 @@ function isPlainRecord(value: unknown): value is Record<string, any> {
  * `OperationTimeoutError` from `roomSocket` exposes `code: 'timeout'` too.
  */
 function describeTransferError(error: unknown): string {
+  if (isPayloadTooLargeError(error)) {
+    return `payload-too-large: ${CELLAR_PAYLOAD_TOO_LARGE_MESSAGE}`;
+  }
   if (isCellarTransferError(error)) {
     return `${error.code}: ${error.message}`;
   }
   if (error && typeof error === 'object' && 'code' in error) {
     const code = (error as { code?: unknown }).code;
+    if (code === 'payload-too-large') {
+      return `payload-too-large: ${CELLAR_PAYLOAD_TOO_LARGE_MESSAGE}`;
+    }
     if (typeof code === 'string') {
       const message = error instanceof Error ? error.message : String(error);
       return `${code}: ${message}`;

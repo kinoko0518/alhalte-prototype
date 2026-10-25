@@ -91,7 +91,8 @@ export type CellarTransferErrorCode =
   | 'network-error'
   | 'timeout'
   | 'aborted'
-  | 'invalid-response';
+  | 'invalid-response'
+  | 'payload-too-large';
 
 /**
  * Typed error raised by every function in this module.
@@ -130,6 +131,20 @@ export class CellarTransferError extends Error {
  */
 export function isCellarTransferError(error: unknown): error is CellarTransferError {
   return error instanceof CellarTransferError;
+}
+
+/**
+ * Returns `true` if the error indicates cellar rejected a payload because it exceeded the size limit (HTTP 413).
+ */
+export function isPayloadTooLargeError(error: unknown): boolean {
+  if (isCellarTransferError(error)) {
+    return error.code === 'payload-too-large' || error.status === 413;
+  }
+  if (error && typeof error === 'object') {
+    const obj = error as { code?: unknown; status?: unknown };
+    return obj.code === 'payload-too-large' || obj.status === 413;
+  }
+  return false;
 }
 
 /**
@@ -648,9 +663,12 @@ export async function uploadTin(
   // The handshake answers 200 with a result body; the legacy 210 / 211 / 212
   // status codes are no longer accepted.
   if (handshake.status !== 200) {
+    const isTooLarge = handshake.status === 413;
     throw new CellarTransferError(
-      'http-error',
-      `Cellar store handshake failed with HTTP ${handshake.status}: ${describeBody(handshake.responseText)}`,
+      isTooLarge ? 'payload-too-large' : 'http-error',
+      isTooLarge
+        ? `Cellar store handshake failed with HTTP 413 (Payload Too Large): ${describeBody(handshake.responseText)}`
+        : `Cellar store handshake failed with HTTP ${handshake.status}: ${describeBody(handshake.responseText)}`,
       { status: handshake.status },
     );
   }
@@ -684,9 +702,12 @@ export async function uploadTin(
   });
 
   if (upload.status < 200 || upload.status >= 300) {
+    const isTooLarge = upload.status === 413;
     throw new CellarTransferError(
-      'http-error',
-      `Cellar upload failed with HTTP ${upload.status}: ${describeBody(upload.responseText)}`,
+      isTooLarge ? 'payload-too-large' : 'http-error',
+      isTooLarge
+        ? `Cellar upload failed with HTTP 413 (Payload Too Large): ${describeBody(upload.responseText)}`
+        : `Cellar upload failed with HTTP ${upload.status}: ${describeBody(upload.responseText)}`,
       { status: upload.status },
     );
   }
@@ -753,8 +774,9 @@ export async function downloadTin(
     });
     if (!response.ok) {
       const body = await response.text().catch(() => '');
+      const isTooLarge = response.status === 413;
       throw new CellarTransferError(
-        'http-error',
+        isTooLarge ? 'payload-too-large' : 'http-error',
         `Cellar download failed with HTTP ${response.status}: ${describeBody(body)}`,
         { status: response.status },
       );

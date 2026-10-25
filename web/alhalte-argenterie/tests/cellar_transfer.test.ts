@@ -17,6 +17,7 @@ import {
   encodeRoomTin,
   getRoomKeyFromLocation,
   isCellarTransferError,
+  isPayloadTooLargeError,
   uploadTin,
   type CellarXhr,
   type CellarXhrFactory,
@@ -333,6 +334,31 @@ describe('uploadTin', () => {
     await expect(uploadTin(new Uint8Array([1]), { xhrFactory: factory })).rejects.toMatchObject({
       code: 'invalid-response',
     });
+  });
+
+  it('rejects a 413 Payload Too Large handshake with code payload-too-large', async () => {
+    const { factory, xhrs } = scriptedFactory([
+      { status: 413, responseText: '{"error":"declared tin size exceeds maximum allowed limit","status":413}' },
+    ]);
+    const err = await uploadTin(new Uint8Array([1]), { xhrFactory: factory }).catch((e) => e);
+    expect(err).toBeInstanceOf(CellarTransferError);
+    expect(err.code).toBe('payload-too-large');
+    expect(err.status).toBe(413);
+    expect(isPayloadTooLargeError(err)).toBe(true);
+    expect(xhrs).toHaveLength(1);
+  });
+
+  it('rejects a 413 Payload Too Large body upload with code payload-too-large', async () => {
+    const { factory, xhrs } = scriptedFactory([
+      storeCheckStep(CELLAR_RESULT_UPLOAD_REQUIRED),
+      { status: 413, responseText: '{"error":"payload size exceeds limit","status":413}' },
+    ]);
+    const err = await uploadTin(new Uint8Array([1, 2, 3]), { xhrFactory: factory }).catch((e) => e);
+    expect(err).toBeInstanceOf(CellarTransferError);
+    expect(err.code).toBe('payload-too-large');
+    expect(err.status).toBe(413);
+    expect(isPayloadTooLargeError(err)).toBe(true);
+    expect(xhrs).toHaveLength(2);
   });
 
   it('derives the tin id from the wire bytes with BLAKE3', async () => {

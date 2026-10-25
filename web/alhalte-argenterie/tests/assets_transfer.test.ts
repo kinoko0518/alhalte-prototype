@@ -15,10 +15,11 @@ const cellar = vi.hoisted(() => {
   class MockCellarTransferError extends Error {
     code: string;
     status?: number;
-    constructor(code: string, message: string) {
+    constructor(code: string, message: string, options?: { status?: number }) {
       super(message);
       this.name = 'CellarTransferError';
       this.code = code;
+      this.status = options?.status;
     }
   }
   return {
@@ -31,6 +32,12 @@ const cellar = vi.hoisted(() => {
     getRoomKeyFromUrl: vi.fn(() => null),
     resolveRoomKey: vi.fn((options: { roomKey?: Uint8Array | null } = {}) => options.roomKey ?? null),
     isCellarTransferError: (error: unknown) => error instanceof MockCellarTransferError,
+    isPayloadTooLargeError: (error: unknown) => {
+      if (error instanceof MockCellarTransferError) {
+        return error.code === 'payload-too-large' || error.status === 413;
+      }
+      return false;
+    },
     CellarTransferError: MockCellarTransferError,
   };
 });
@@ -41,6 +48,8 @@ import {
   ASSET_STATE_KEY_PREFIX,
   ASSET_STATE_SCENE_ID,
   LABEL_ASSET,
+  CELLAR_PAYLOAD_TOO_LARGE_MESSAGE,
+  isPayloadTooLargeAssetError,
   addAsset,
   clearAssets,
   loadAssets,
@@ -61,8 +70,8 @@ const ENCODED_TIN_ID = 'd4'.repeat(32);
 const WIRE_BYTES = new Uint8Array([9, 8, 7]);
 
 /** Builds a `CellarTransferError`-shaped failure (the mock recognises it). */
-function transferError(code: string, message: string): Error {
-  return new cellar.CellarTransferError(code, message);
+function transferError(code: string, message: string, status?: number): Error {
+  return new cellar.CellarTransferError(code, message, status !== undefined ? { status } : undefined);
 }
 
 /** Encodes the payload as the mocked `encodeRoomTin` would. */
@@ -208,6 +217,26 @@ describe('uploadAssetFromFile (Issue #141)', () => {
     const result = await upload;
     expect(result.asset.uploadState).toBe('idle');
     expect(loadAssets().find((asset) => asset.id === pending.id)?.uploadState).toBe('idle');
+  });
+
+  it('records a payload-too-large rejection when cellar rejects a huge file (Issue #299)', async () => {
+    mockEncode();
+    const socket = new FakeRoomSocket();
+    cellar.uploadTin.mockRejectedValue(
+      transferError('payload-too-large', 'Cellar store handshake failed with HTTP 413', 413),
+    );
+
+    const result = await uploadAssetFromFile(imageFile('too-large.png'), 'room', 'image', {
+      roomKey: ROOM_KEY,
+      roomSocket: socket,
+    });
+
+    expect(result.asset.uploadState).toBe('failed');
+    expect(result.error).toContain(CELLAR_PAYLOAD_TOO_LARGE_MESSAGE);
+    expect(result.asset.uploadError).toContain('payload-too-large');
+    expect(result.asset.uploadError).toContain(CELLAR_PAYLOAD_TOO_LARGE_MESSAGE);
+    expect(isPayloadTooLargeAssetError(result.asset.uploadError)).toBe(true);
+    expect(socket.requestUpdateStateCalls).toHaveLength(0);
   });
 
   it('marks the card failed on timeout without touching other cards', async () => {

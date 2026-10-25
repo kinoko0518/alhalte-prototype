@@ -25,6 +25,7 @@
   } from 'noph-ui';
   import { Icon } from 'noph-ui/icons';
   import GenericImagePicker from '../GenericImagePicker.svelte';
+  import { isPayloadTooLargeError } from '../../../utils/cellarTransfer.js';
   import type { BgmSlot, Scene } from '../../../types/index.js';
   import {
     BGM_AUDIO_MIME_FALLBACK,
@@ -1346,7 +1347,9 @@
       onUpdateScene?.(currentScene);
     } catch (error) {
       console.warn('[SceneSettingsTab] Failed to upload the background image:', error);
-      bgImageError = SCENE_STATE_COMMUNICATION_ERROR;
+      bgImageError = isPayloadTooLargeError(error)
+        ? 'ファイルサイズが大きすぎるため、cellarに拒否されました'
+        : SCENE_STATE_COMMUNICATION_ERROR;
     } finally {
       bgImagePending = false;
     }

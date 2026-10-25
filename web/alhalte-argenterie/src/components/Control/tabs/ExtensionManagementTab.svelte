@@ -68,6 +68,7 @@
   import type { ConnectionState } from '../../../utils/connection.js';
   import { roomRoleCapabilities, type RoomRole } from '../../../utils/session.js';
   import type { RoomSocket } from '../../../utils/roomSocket.js';
+  import { isPayloadTooLargeError } from '../../../utils/cellarTransfer.js';
   import {
     EXTENSION_SEEDED_MARKER_VALUE,
     EXTENSION_SEEDED_STATE_KEY,
@@ -539,7 +540,11 @@
       uploadPhase = 'idle';
     } catch (error) {
       console.warn('[ExtensionManagementTab] Failed to upload the extension wasm:', error);
-      uploadError = 'アップロードに失敗しました';
+      if (isPayloadTooLargeError(error)) {
+        uploadError = 'ファイルサイズが大きすぎるため、cellarに拒否されました';
+      } else {
+        uploadError = 'アップロードに失敗しました';
+      }
       writeFailed = true;
       uploadPhase = 'idle';
     } finally {

@@ -12,10 +12,12 @@ import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 const cellar = vi.hoisted(() => {
   class MockCellarTransferError extends Error {
     code: string;
-    constructor(code: string, message: string) {
+    status?: number;
+    constructor(code: string, message: string, options?: { status?: number }) {
       super(message);
       this.name = 'CellarTransferError';
       this.code = code;
+      this.status = options?.status;
     }
   }
   return {
@@ -28,6 +30,12 @@ const cellar = vi.hoisted(() => {
     getRoomKeyFromUrl: vi.fn(() => null),
     resolveRoomKey: vi.fn((options: { roomKey?: Uint8Array | null } = {}) => options.roomKey ?? null),
     isCellarTransferError: (error: unknown) => error instanceof MockCellarTransferError,
+    isPayloadTooLargeError: (error: unknown) => {
+      if (error instanceof MockCellarTransferError) {
+        return error.code === 'payload-too-large' || error.status === 413;
+      }
+      return false;
+    },
     CellarTransferError: MockCellarTransferError,
   };
 });
@@ -362,8 +370,8 @@ function imageFile(name: string): File {
 }
 
 /** Builds a `CellarTransferError`-shaped failure (the mock recognises it). */
-function cellarError(code: string, message: string): Error {
-  return new cellar.CellarTransferError(code, message);
+function cellarError(code: string, message: string, status?: number): Error {
+  return new cellar.CellarTransferError(code, message, status !== undefined ? { status } : undefined);
 }
 
 /** Builds the metadata another client publishes under `asset::<id>`. */
@@ -559,6 +567,58 @@ describe('AssetPickerModal cellar transfer (Issue #109 / #141)', () => {
     });
     expect(cellar.uploadTin).toHaveBeenCalledTimes(2);
     expect(socket.requestUpdateStateCalls).toHaveLength(1);
+  });
+
+  it('notifies the user when cellar rejects an upload because the file size is too large (Issue #299)', async () => {
+    cellar.uploadTin
+      .mockRejectedValueOnce(cellarError('payload-too-large', 'Cellar upload rejected: payload too large', 413))
+      .mockResolvedValueOnce({ tinId: TIN_ID });
+
+    const socket = new FakeRoomSocket();
+    mountPicker({
+      isAdmin: true,
+      initialScope: 'room',
+      roomSocket: asRoomSocket(socket),
+      roomKey: ROOM_KEY,
+    });
+
+    await new Promise((r) => setTimeout(r, 20));
+    pickFiles([imageFile('huge-file.png')]);
+
+    await vi.waitFor(() => {
+      expect(loadAssets().find((asset) => asset.name === 'huge-file.png')?.uploadState).toBe(
+        'failed',
+      );
+    });
+
+    const failed = loadAssets().find((asset) => asset.name === 'huge-file.png')!;
+    const failedCard = target.querySelector<HTMLElement>(
+      `[data-testid="asset-card-${failed.id}"]`,
+    );
+    // 1. Per-card failure message reflects file size rejection
+    expect(failedCard?.textContent).toContain('ファイルサイズが大きすぎます');
+
+    // 2. Modal notice bar alerts the user about the size limit rejection
+    const notice = target.querySelector<HTMLElement>('[data-testid="asset-picker-notice"]');
+    expect(notice).toBeTruthy();
+    expect(notice?.textContent).toContain('ファイルサイズが大きすぎるため、cellarに拒否されました');
+
+    // Retrying the upload re-attempts transfer and clears the notice on success
+    const retry = failedCard?.querySelector<HTMLElement>(
+      `[data-testid="asset-retry-btn-${failed.id}"]`,
+    );
+    expect(retry).toBeTruthy();
+    retry!.click();
+
+    await vi.waitFor(() => {
+      const retried = loadAssets().find((asset) => asset.id === failed.id);
+      expect(retried?.uploadState).toBe('idle');
+      expect(retried?.tinId).toBe(TIN_ID);
+    });
+    await vi.waitFor(() => {
+      expect(target.querySelector('[data-testid="asset-picker-notice"]')).toBeNull();
+    });
+    expect(cellar.uploadTin).toHaveBeenCalledTimes(2);
   });
 
   it('syncs room assets once when the picker opens and merges published metadata', async () => {
