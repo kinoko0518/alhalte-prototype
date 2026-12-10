@@ -1,15 +1,15 @@
 <script lang="ts" module>
-  import type { CreateCharacterInput } from '../../lib/roomStore.svelte';
+  import type { CreateCharacterInput } from "../../lib/roomStore.svelte";
 
   export interface CharacterEditSavePayload {
-    mode: 'create' | 'edit';
+    mode: "create" | "edit";
     characterId?: string;
     input: CreateCharacterInput;
   }
 </script>
 
 <script lang="ts">
-  import { parse as parseToml } from 'smol-toml';
+  import { parse as parseToml } from "smol-toml";
   import {
     Button,
     Card,
@@ -19,10 +19,10 @@
     LinearProgress,
     Switch,
     TextField,
-  } from 'noph-ui';
-  import { Icon } from 'noph-ui/icons';
-  import type { AlhalteApi } from '../../lib/api';
-  import { convertCcfoliaCharacter } from '../../lib/orfevre';
+  } from "noph-ui";
+  import { Icon } from "noph-ui/icons";
+  import type { AlhalteApi } from "../../lib/api";
+  import { convertCcfoliaCharacter } from "../../lib/orfevre";
   import {
     BINDING_CHARACTER_STATUS,
     PERM_ALL,
@@ -31,14 +31,14 @@
     SCHEME_CHARACTER,
     serializeManifest,
     type RoomStore,
-  } from '../../lib/roomStore.svelte';
+  } from "../../lib/roomStore.svelte";
   import type {
     CharacterEmotionEntry,
     CharacterParameterEntry,
     CharacterStatusEntry,
     CharacterView,
-  } from '../../lib/types';
-  import AssetPickerModal from './AssetPickerModal.svelte';
+  } from "../../lib/types";
+  import AssetPickerModal from "./AssetPickerModal.svelte";
 
   interface Props {
     open?: boolean;
@@ -82,27 +82,30 @@
   let errorMessage = $state<string | null>(null);
 
   // Profile & secret fields
-  let name = $state('');
-  let picture = $state('');
-  let icon = $state('');
+  let name = $state("");
+  let picture = $state("");
+  let icon = $state("");
   let hideStatus = $state(false);
-  let initiativeInput = $state('');
-  let memo = $state('');
-  let refUrl = $state('');
-  let chatPaletteText = $state('');
+  let initiativeInput = $state("");
+  let memo = $state("");
+  let refUrl = $state("");
+  let chatPaletteText = $state("");
   let statusRows = $state<EditableStatusRow[]>([]);
   let paramRows = $state<EditableParamRow[]>([]);
   let emotionRows = $state<EditableEmotionRow[]>([]);
 
   // CCFOLIA import UI state
   let showCcfoliaPaste = $state(false);
-  let ccfoliaJsonText = $state('');
+  let ccfoliaJsonText = $state("");
   let ccfoliaStatus = $state<string | null>(null);
 
   // AssetPicker target state
   let assetPickerOpen = $state(false);
   let assetPickerTarget = $state<
-    { kind: 'picture' } | { kind: 'icon' } | { kind: 'emotion'; rowId: number } | null
+    | { kind: "picture" }
+    | { kind: "icon" }
+    | { kind: "emotion"; rowId: number }
+    | null
   >(null);
 
   const isEditMode = $derived(Boolean(character));
@@ -121,20 +124,20 @@
     errorMessage = null;
     ccfoliaStatus = null;
     showCcfoliaPaste = false;
-    ccfoliaJsonText = '';
+    ccfoliaJsonText = "";
 
     if (!ch) {
-      name = '';
-      picture = '';
-      icon = '';
+      name = "";
+      picture = "";
+      icon = "";
       hideStatus = false;
-      initiativeInput = '';
-      memo = '';
-      refUrl = '';
-      chatPaletteText = '';
+      initiativeInput = "";
+      memo = "";
+      refUrl = "";
+      chatPaletteText = "";
       statusRows = [
-        { id: rowSeq++, label: 'HP', value: '10', max: '10' },
-        { id: rowSeq++, label: 'MP', value: '10', max: '10' },
+        { id: rowSeq++, label: "HP", value: "10", max: "10" },
+        { id: rowSeq++, label: "MP", value: "10", max: "10" },
       ];
       paramRows = [];
       emotionRows = [];
@@ -142,22 +145,28 @@
     }
 
     name = ch.name;
-    picture = ch.picture ?? '';
-    icon = ch.icon ?? '';
+    picture = ch.picture ?? "";
+    icon = ch.icon ?? "";
 
-    const manifest = store?.manifests.find((m) => m.manifestId === ch.manifestId);
-    const statusEntry = manifest?.states.find((s) => s.binding === BINDING_CHARACTER_STATUS);
-    hideStatus = statusEntry ? statusEntry.auth.default === 0 : !ch.canReadStatus;
+    const manifest = store?.manifests.find(
+      (m) => m.manifestId === ch.manifestId,
+    );
+    const statusEntry = manifest?.states.find(
+      (s) => s.binding === BINDING_CHARACTER_STATUS,
+    );
+    hideStatus = statusEntry
+      ? statusEntry.auth.default === 0
+      : !ch.canReadStatus;
 
-    initiativeInput = ch.initiative !== null ? String(ch.initiative) : '';
-    memo = ch.memo ?? '';
-    refUrl = ch.refUrl ?? '';
-    chatPaletteText = (ch.chatPalette ?? []).join('\n');
+    initiativeInput = ch.initiative !== null ? String(ch.initiative) : "";
+    memo = ch.memo ?? "";
+    refUrl = ch.refUrl ?? "";
+    chatPaletteText = (ch.chatPalette ?? []).join("\n");
     statusRows = ch.statuses.map((st) => ({
       id: rowSeq++,
       label: st.label,
       value: String(st.value),
-      max: st.max !== undefined ? String(st.max) : '',
+      max: st.max !== undefined ? String(st.max) : "",
     }));
     paramRows = ch.parameters.map((pr) => ({
       id: rowSeq++,
@@ -167,7 +176,7 @@
     emotionRows = ch.emotions.map((em) => ({
       id: rowSeq++,
       label: em.label,
-      icon: em.icon ?? '',
+      icon: em.icon ?? "",
     }));
   }
 
@@ -184,7 +193,7 @@
     ccfoliaStatus = null;
     const trimmed = rawJson.trim();
     if (!trimmed) {
-      errorMessage = 'ccfolia の JSON が空です';
+      errorMessage = "ccfolia の JSON が空です";
       return;
     }
 
@@ -193,86 +202,98 @@
       name = converted.name;
       hideStatus = converted.hide_status;
 
-      const profileDoc = parseToml(converted.profile_toml) as Record<string, unknown>;
-      const statusDoc = parseToml(converted.status_toml) as Record<string, unknown>;
+      const profileDoc = parseToml(converted.profile_toml) as Record<
+        string,
+        unknown
+      >;
+      const statusDoc = parseToml(converted.status_toml) as Record<
+        string,
+        unknown
+      >;
 
       const argProfileRoot =
-        profileDoc.argenterie && typeof profileDoc.argenterie === 'object'
+        profileDoc.argenterie && typeof profileDoc.argenterie === "object"
           ? (profileDoc.argenterie as Record<string, unknown>)
           : {};
       const charTbl =
-        argProfileRoot.character && typeof argProfileRoot.character === 'object'
+        argProfileRoot.character && typeof argProfileRoot.character === "object"
           ? (argProfileRoot.character as Record<string, unknown>)
           : {};
       const profTbl =
-        argProfileRoot.profile && typeof argProfileRoot.profile === 'object'
+        argProfileRoot.profile && typeof argProfileRoot.profile === "object"
           ? (argProfileRoot.profile as Record<string, unknown>)
           : {};
       const paletteTbl =
-        argProfileRoot['chat-palette'] && typeof argProfileRoot['chat-palette'] === 'object'
-          ? (argProfileRoot['chat-palette'] as Record<string, unknown>)
+        argProfileRoot["chat-palette"] &&
+        typeof argProfileRoot["chat-palette"] === "object"
+          ? (argProfileRoot["chat-palette"] as Record<string, unknown>)
           : {};
 
       const importedIcon =
-        typeof charTbl.icon_url === 'string' && charTbl.icon_url
+        typeof charTbl.icon_url === "string" && charTbl.icon_url
           ? charTbl.icon_url
-          : typeof profTbl.icon_url === 'string'
+          : typeof profTbl.icon_url === "string"
             ? profTbl.icon_url
-            : '';
+            : "";
       if (importedIcon) icon = importedIcon;
 
-      memo = typeof profTbl.memo === 'string' ? profTbl.memo : '';
+      memo = typeof profTbl.memo === "string" ? profTbl.memo : "";
       refUrl =
-        typeof profTbl.external_url === 'string' && profTbl.external_url
+        typeof profTbl.external_url === "string" && profTbl.external_url
           ? profTbl.external_url
-          : typeof charTbl.external_url === 'string'
+          : typeof charTbl.external_url === "string"
             ? charTbl.external_url
-            : '';
+            : "";
 
       if (Array.isArray(paletteTbl.lines)) {
-        chatPaletteText = paletteTbl.lines.map(String).join('\n');
-      } else if (typeof paletteTbl.commands === 'string') {
+        chatPaletteText = paletteTbl.lines.map(String).join("\n");
+      } else if (typeof paletteTbl.commands === "string") {
         chatPaletteText = paletteTbl.commands;
       }
 
       if (Array.isArray(profTbl.faces)) {
         emotionRows = profTbl.faces
-          .filter((f): f is Record<string, unknown> => Boolean(f && typeof f === 'object'))
+          .filter((f): f is Record<string, unknown> =>
+            Boolean(f && typeof f === "object"),
+          )
           .map((f) => ({
             id: rowSeq++,
-            label: String(f.label ?? ''),
-            icon: String(f.icon_url ?? f.icon ?? ''),
+            label: String(f.label ?? ""),
+            icon: String(f.icon_url ?? f.icon ?? ""),
           }))
           .filter((e) => e.label.length > 0);
       }
 
       const argStatusRoot =
-        statusDoc.argenterie && typeof statusDoc.argenterie === 'object'
+        statusDoc.argenterie && typeof statusDoc.argenterie === "object"
           ? (statusDoc.argenterie as Record<string, unknown>)
           : {};
       const stTbl =
-        argStatusRoot.status && typeof argStatusRoot.status === 'object'
+        argStatusRoot.status && typeof argStatusRoot.status === "object"
           ? (argStatusRoot.status as Record<string, unknown>)
           : {};
       const prTbl =
-        argStatusRoot.parameter && typeof argStatusRoot.parameter === 'object'
+        argStatusRoot.parameter && typeof argStatusRoot.parameter === "object"
           ? (argStatusRoot.parameter as Record<string, unknown>)
           : {};
 
-      if (typeof stTbl.initiative === 'number' || typeof stTbl.initiative === 'bigint') {
+      if (
+        typeof stTbl.initiative === "number" ||
+        typeof stTbl.initiative === "bigint"
+      ) {
         initiativeInput = String(stTbl.initiative);
       }
 
       const nextStatuses: EditableStatusRow[] = [];
       for (const [k, v] of Object.entries(stTbl)) {
-        if (k === 'initiative') continue;
-        if (v && typeof v === 'object' && !Array.isArray(v)) {
+        if (k === "initiative") continue;
+        if (v && typeof v === "object" && !Array.isArray(v)) {
           const obj = v as Record<string, unknown>;
           nextStatuses.push({
             id: rowSeq++,
             label: k,
-            value: obj.value !== undefined ? String(obj.value) : '0',
-            max: obj.max !== undefined ? String(obj.max) : '',
+            value: obj.value !== undefined ? String(obj.value) : "0",
+            max: obj.max !== undefined ? String(obj.max) : "",
           });
         }
       }
@@ -283,7 +304,7 @@
         nextParams.push({
           id: rowSeq++,
           label: k,
-          value: v !== undefined && v !== null ? String(v) : '',
+          value: v !== undefined && v !== null ? String(v) : "",
         });
       }
       paramRows = nextParams;
@@ -292,16 +313,18 @@
       ccfoliaStatus = `「${converted.name}」のデータを取り込みました`;
     } catch (err) {
       errorMessage =
-        err instanceof Error ? err.message : 'ccfolia 駒 JSON の解析に失敗しました';
+        err instanceof Error
+          ? err.message
+          : "ccfolia 駒 JSON の解析に失敗しました";
     }
   }
 
   async function handleImportFromClipboard(): Promise<void> {
     errorMessage = null;
-    if (typeof navigator !== 'undefined' && navigator.clipboard?.readText) {
+    if (typeof navigator !== "undefined" && navigator.clipboard?.readText) {
       try {
         const text = await navigator.clipboard.readText();
-        if (text && text.trim().startsWith('{')) {
+        if (text && text.trim().startsWith("{")) {
           ccfoliaJsonText = text;
           await applyCcfoliaJson(text);
           return;
@@ -314,7 +337,10 @@
   }
 
   function addStatusRow(): void {
-    statusRows = [...statusRows, { id: rowSeq++, label: '', value: '0', max: '' }];
+    statusRows = [
+      ...statusRows,
+      { id: rowSeq++, label: "", value: "0", max: "" },
+    ];
   }
 
   function removeStatusRow(id: number): void {
@@ -322,7 +348,7 @@
   }
 
   function addParamRow(): void {
-    paramRows = [...paramRows, { id: rowSeq++, label: '', value: '' }];
+    paramRows = [...paramRows, { id: rowSeq++, label: "", value: "" }];
   }
 
   function removeParamRow(id: number): void {
@@ -330,7 +356,7 @@
   }
 
   function addEmotionRow(): void {
-    emotionRows = [...emotionRows, { id: rowSeq++, label: '', icon: '' }];
+    emotionRows = [...emotionRows, { id: rowSeq++, label: "", icon: "" }];
   }
 
   function removeEmotionRow(id: number): void {
@@ -338,7 +364,10 @@
   }
 
   function openAssetPicker(
-    target: { kind: 'picture' } | { kind: 'icon' } | { kind: 'emotion'; rowId: number },
+    target:
+      | { kind: "picture" }
+      | { kind: "icon" }
+      | { kind: "emotion"; rowId: number },
   ): void {
     assetPickerTarget = target;
     assetPickerOpen = true;
@@ -346,11 +375,11 @@
 
   function handleAssetSelect(tinId: string): void {
     if (!assetPickerTarget) return;
-    if (assetPickerTarget.kind === 'picture') {
+    if (assetPickerTarget.kind === "picture") {
       picture = tinId;
-    } else if (assetPickerTarget.kind === 'icon') {
+    } else if (assetPickerTarget.kind === "icon") {
       icon = tinId;
-    } else if (assetPickerTarget.kind === 'emotion') {
+    } else if (assetPickerTarget.kind === "emotion") {
       const targetRowId = assetPickerTarget.rowId;
       emotionRows = emotionRows.map((row) =>
         row.id === targetRowId ? { ...row, icon: tinId } : row,
@@ -362,18 +391,20 @@
   function parseInputPayload(): CreateCharacterInput {
     const cleanName = name.trim();
     const parsedInitiative =
-      initiativeInput.trim() === '' ? null : Number(initiativeInput.trim());
+      initiativeInput.trim() === "" ? null : Number(initiativeInput.trim());
 
     const statuses: CharacterStatusEntry[] = statusRows
       .filter((r) => r.label.trim().length > 0)
       .map((r) => {
-        const val = Number(r.value.trim() || '0');
+        const val = Number(r.value.trim() || "0");
         const maxTrim = r.max.trim();
-        const maxVal = maxTrim === '' ? undefined : Number(maxTrim);
+        const maxVal = maxTrim === "" ? undefined : Number(maxTrim);
         return {
           label: r.label.trim(),
           value: Number.isFinite(val) ? val : 0,
-          ...(maxVal !== undefined && Number.isFinite(maxVal) ? { max: maxVal } : {}),
+          ...(maxVal !== undefined && Number.isFinite(maxVal)
+            ? { max: maxVal }
+            : {}),
         };
       });
 
@@ -382,8 +413,8 @@
       .map((r) => {
         const raw = r.value.trim();
         let typedVal: string | number | boolean = raw;
-        if (raw === 'true') typedVal = true;
-        else if (raw === 'false') typedVal = false;
+        if (raw === "true") typedVal = true;
+        else if (raw === "false") typedVal = false;
         else if (/^-?\d+(\.\d+)?$/.test(raw)) {
           const num = Number(raw);
           if (Number.isFinite(num)) typedVal = num;
@@ -431,11 +462,11 @@
     if (!store) return;
 
     const profileSet: Record<string, unknown> = {
-      'argenterie.character.name': input.name,
-      memo: input.memo ?? '',
-      refUrl: input.refUrl ?? '',
-      'argenterie.chat-palette.lines': JSON.stringify(input.chatPalette ?? []),
-      'argenterie.profile.faces': JSON.stringify(
+      "argenterie.character.name": input.name,
+      memo: input.memo ?? "",
+      refUrl: input.refUrl ?? "",
+      "argenterie.chat-palette.lines": JSON.stringify(input.chatPalette ?? []),
+      "argenterie.profile.faces": JSON.stringify(
         (input.emotions ?? []).map((e) => ({
           label: e.label,
           ...(e.icon ? { icon_url: e.icon, icon: e.icon } : {}),
@@ -446,13 +477,17 @@
     if (input.picture) {
       profileSet.picture = input.picture;
     } else {
-      profileDeletes.push('picture', 'argenterie.character.picture');
+      profileDeletes.push("picture", "argenterie.character.picture");
     }
     if (input.icon) {
-      profileSet['argenterie.character.icon_url'] = input.icon;
+      profileSet["argenterie.character.icon_url"] = input.icon;
       profileSet.icon = input.icon;
     } else {
-      profileDeletes.push('icon', 'argenterie.character.icon_url', 'argenterie.profile.icon_url');
+      profileDeletes.push(
+        "icon",
+        "argenterie.character.icon_url",
+        "argenterie.profile.icon_url",
+      );
     }
     await store.mutateState(ch.profileStateAddr, profileSet, profileDeletes);
 
@@ -460,9 +495,9 @@
     const statusSet: Record<string, unknown> = {};
     const statusDeletes: string[] = [];
     if (input.initiative !== undefined && input.initiative !== null) {
-      statusSet['argenterie.status.initiative'] = input.initiative;
+      statusSet["argenterie.status.initiative"] = input.initiative;
     } else {
-      statusDeletes.push('argenterie.status.initiative', 'initiative');
+      statusDeletes.push("argenterie.status.initiative", "initiative");
     }
 
     const newStatusLabels = new Set((input.statuses ?? []).map((s) => s.label));
@@ -483,7 +518,9 @@
       }
     }
 
-    const newParamLabels = new Set((input.parameters ?? []).map((p) => p.label));
+    const newParamLabels = new Set(
+      (input.parameters ?? []).map((p) => p.label),
+    );
     for (const prevPr of ch.parameters) {
       if (!newParamLabels.has(prevPr.label)) {
         statusDeletes.push(`argenterie.parameter.${prevPr.label}`);
@@ -493,15 +530,22 @@
       statusSet[`argenterie.parameter.${pr.label}`] = pr.value;
     }
 
-    if (ch.canWriteStatus && (Object.keys(statusSet).length > 0 || statusDeletes.length > 0)) {
+    if (
+      ch.canWriteStatus &&
+      (Object.keys(statusSet).length > 0 || statusDeletes.length > 0)
+    ) {
       await store.mutateState(ch.statusStateAddr, statusSet, statusDeletes);
     }
 
     // Update character manifest name & status auth (0b110 vs 0b000 with owner-only)
-    const manifest = store.manifests.find((m) => m.manifestId === ch.manifestId);
+    const manifest = store.manifests.find(
+      (m) => m.manifestId === ch.manifestId,
+    );
     if (manifest) {
       const uid = store.currentUserId?.toLowerCase();
-      const targetDefaultStatusAuth = input.hideStatus ? 0b000 : PERM_READ_WRITE;
+      const targetDefaultStatusAuth = input.hideStatus
+        ? 0b000
+        : PERM_READ_WRITE;
       const nextStates = manifest.states.map((s) => {
         if (s.binding !== BINDING_CHARACTER_STATUS) {
           return { binding: s.binding, ptr: s.ptr, auth: s.auth };
@@ -544,7 +588,7 @@
 
   async function handleSave(): Promise<void> {
     if (!name.trim()) {
-      errorMessage = 'キャラクター名を入力してください';
+      errorMessage = "キャラクター名を入力してください";
       return;
     }
     busy = true;
@@ -560,13 +604,14 @@
         }
       }
       await onSave?.({
-        mode: character ? 'edit' : 'create',
+        mode: character ? "edit" : "create",
         characterId: charId,
         input,
       });
       open = false;
     } catch (err) {
-      errorMessage = err instanceof Error ? err.message : 'キャラクターの保存に失敗しました';
+      errorMessage =
+        err instanceof Error ? err.message : "キャラクターの保存に失敗しました";
     } finally {
       busy = false;
     }
@@ -580,7 +625,7 @@
 
 <Dialog
   bind:open
-  headline={isEditMode ? 'キャラクター編集' : 'キャラクター作成'}
+  headline={isEditMode ? "キャラクター編集" : "キャラクター作成"}
   divider
   class="character-edit-dialog"
   onclose={() => onCancel?.()}
@@ -616,7 +661,7 @@
           disabled={busy}
           onclick={() => (showCcfoliaPaste = !showCcfoliaPaste)}
         >
-          {showCcfoliaPaste ? '貼り付け欄を閉じる' : 'JSON を貼り付け'}
+          {showCcfoliaPaste ? "貼り付け欄を閉じる" : "JSON を貼り付け"}
         </Button>
       </div>
       {#if ccfoliaStatus}
@@ -672,11 +717,15 @@
               variant="outlined"
               class="icon-image-picker-card"
               aria-label="アイコン画像を選択"
-              onclick={() => openAssetPicker({ kind: 'icon' })}
+              onclick={() => openAssetPicker({ kind: "icon" })}
             >
               {@const iconUrl = resolveImageUrl(icon)}
               {#if iconUrl}
-                <img class="icon-picker-img" src={iconUrl} alt="キャラクターアイコン" />
+                <img
+                  class="icon-picker-img"
+                  src={iconUrl}
+                  alt="キャラクターアイコン"
+                />
               {:else}
                 <div class="picker-placeholder">
                   <Icon>add_photo_alternate</Icon>
@@ -689,7 +738,7 @@
                 variant="text"
                 size="s"
                 aria-label="アイコンを削除"
-                onclick={() => (icon = '')}
+                onclick={() => (icon = "")}
               >
                 <Icon>close</Icon>
               </IconButton>
@@ -704,7 +753,7 @@
             {#if resolveImageUrl(picture)}
               <img
                 class="picture-preview-img"
-                src={resolveImageUrl(picture) ?? ''}
+                src={resolveImageUrl(picture) ?? ""}
                 alt="立ち絵プレビュー"
               />
             {/if}
@@ -712,7 +761,7 @@
               type="button"
               variant="outlined"
               disabled={busy}
-              onclick={() => openAssetPicker({ kind: 'picture' })}
+              onclick={() => openAssetPicker({ kind: "picture" })}
             >
               {#snippet start()}<Icon>image</Icon>{/snippet}
               立ち絵を選択
@@ -723,7 +772,7 @@
                 variant="text"
                 size="s"
                 aria-label="立ち絵を削除"
-                onclick={() => (picture = '')}
+                onclick={() => (picture = "")}
               >
                 <Icon>close</Icon>
               </IconButton>
@@ -735,9 +784,7 @@
       <div class="switch-row">
         <div class="switch-label-group">
           <span class="switch-title">キャラクター情報を秘匿</span>
-          <span class="switch-desc">
-            ON にするとステータス state の default 権限を 0b000（所有者のみ閲覧）にします
-          </span>
+          <span class="switch-desc"> 所有者以外からステータスを隠します </span>
         </div>
         <Switch
           bind:selected={hideStatus}
@@ -785,8 +832,14 @@
       <!-- Dynamic Status Rows -->
       <div class="dynamic-group">
         <div class="dynamic-group-header">
-          <span class="field-label">ステータス（現在値 / 最大値）</span>
-          <Button type="button" variant="tonal" size="s" disabled={busy} onclick={addStatusRow}>
+          <span class="field-label">ステータス</span>
+          <Button
+            type="button"
+            variant="tonal"
+            size="s"
+            disabled={busy}
+            onclick={addStatusRow}
+          >
             {#snippet start()}<Icon>add</Icon>{/snippet}
             ステータス追加
           </Button>
@@ -794,7 +847,12 @@
 
         {#each statusRows as row (row.id)}
           <div class="dynamic-row status-row">
-            <TextField label="項目名" variant="outlined" bind:value={row.label} disabled={busy} />
+            <TextField
+              label="項目名"
+              variant="outlined"
+              bind:value={row.label}
+              disabled={busy}
+            />
             <TextField
               label="現在値"
               type="number"
@@ -826,7 +884,13 @@
       <div class="dynamic-group">
         <div class="dynamic-group-header">
           <span class="field-label">パラメータ</span>
-          <Button type="button" variant="tonal" size="s" disabled={busy} onclick={addParamRow}>
+          <Button
+            type="button"
+            variant="tonal"
+            size="s"
+            disabled={busy}
+            onclick={addParamRow}
+          >
             {#snippet start()}<Icon>add</Icon>{/snippet}
             パラメータ追加
           </Button>
@@ -834,8 +898,18 @@
 
         {#each paramRows as row (row.id)}
           <div class="dynamic-row param-row">
-            <TextField label="パラメータ名" variant="outlined" bind:value={row.label} disabled={busy} />
-            <TextField label="値" variant="outlined" bind:value={row.value} disabled={busy} />
+            <TextField
+              label="パラメータ名"
+              variant="outlined"
+              bind:value={row.label}
+              disabled={busy}
+            />
+            <TextField
+              label="値"
+              variant="outlined"
+              bind:value={row.value}
+              disabled={busy}
+            />
             <IconButton
               type="button"
               variant="text"
@@ -852,8 +926,14 @@
       <!-- Dynamic Emotions Rows -->
       <div class="dynamic-group">
         <div class="dynamic-group-header">
-          <span class="field-label">表情差分（Emotions）</span>
-          <Button type="button" variant="tonal" size="s" disabled={busy} onclick={addEmotionRow}>
+          <span class="field-label">表情差分</span>
+          <Button
+            type="button"
+            variant="tonal"
+            size="s"
+            disabled={busy}
+            onclick={addEmotionRow}
+          >
             {#snippet start()}<Icon>add</Icon>{/snippet}
             表情追加
           </Button>
@@ -861,13 +941,18 @@
 
         {#each emotionRows as row (row.id)}
           <div class="dynamic-row emotion-row">
-            <TextField label="表情名" variant="outlined" bind:value={row.label} disabled={busy} />
+            <TextField
+              label="表情名"
+              variant="outlined"
+              bind:value={row.label}
+              disabled={busy}
+            />
             <div class="emotion-tin-cell">
               {#if resolveImageUrl(row.icon)}
                 <img
                   class="emotion-preview-img"
-                  src={resolveImageUrl(row.icon) ?? ''}
-                  alt={row.label || '表情アイコン'}
+                  src={resolveImageUrl(row.icon) ?? ""}
+                  alt={row.label || "表情アイコン"}
                 />
               {/if}
               <Button
@@ -875,7 +960,8 @@
                 variant="outlined"
                 size="s"
                 disabled={busy}
-                onclick={() => openAssetPicker({ kind: 'emotion', rowId: row.id })}
+                onclick={() =>
+                  openAssetPicker({ kind: "emotion", rowId: row.id })}
               >
                 {#snippet start()}<Icon>face</Icon>{/snippet}
                 画像選択
@@ -909,10 +995,20 @@
   </div>
 
   {#snippet actions()}
-    <Button type="button" variant="outlined" disabled={busy} onclick={handleCancel}>
+    <Button
+      type="button"
+      variant="outlined"
+      disabled={busy}
+      onclick={handleCancel}
+    >
       キャンセル
     </Button>
-    <Button type="button" variant="filled" disabled={busy || !name.trim()} onclick={handleSave}>
+    <Button
+      type="button"
+      variant="filled"
+      disabled={busy || !name.trim()}
+      onclick={handleSave}
+    >
       保存
     </Button>
   {/snippet}
