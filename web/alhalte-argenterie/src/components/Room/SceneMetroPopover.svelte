@@ -1,14 +1,11 @@
 <script lang="ts">
-  import { IconButton, Menu, Ripple, Sheet } from 'noph-ui';
+  import { IconButton, Ripple } from 'noph-ui';
   import { Icon } from 'noph-ui/icons';
   import { buildMetroGraph, type MetroGraph } from '../../lib/orfevre';
   import type { RoomStore } from '../../lib/roomStore.svelte';
-  import {
-    applyMenuPosition,
-    getMenuPositionStyle,
-    type MenuPlacement,
-    type MenuPositionOptions,
-  } from '../../utils/menuPosition';
+  import type { MenuPlacement } from '../../utils/menuPosition';
+  import { usePortrait } from '../../utils/viewport.svelte';
+  import AdaptiveMenu from '../ui/AdaptiveMenu.svelte';
 
   const ROW_HEIGHT = 40;
   const LANE_STEP = 28;
@@ -34,23 +31,8 @@
     onOpenSceneSplit,
   }: Props = $props();
 
-  let mediaPortrait = $state(false);
-  const portrait = $derived(isPortrait ?? mediaPortrait);
-
-  $effect(() => {
-    if (typeof window === 'undefined') return;
-    const mq = window.matchMedia('(orientation: portrait)');
-    const sync = () => {
-      mediaPortrait = mq.matches || window.innerWidth < window.innerHeight;
-    };
-    sync();
-    mq.addEventListener('change', sync);
-    window.addEventListener('resize', sync);
-    return () => {
-      mq.removeEventListener('change', sync);
-      window.removeEventListener('resize', sync);
-    };
-  });
+  const portraitState = usePortrait(() => isPortrait);
+  const portrait = $derived(portraitState.current);
 
   let metroGraph = $state<MetroGraph | null>(null);
 
@@ -70,41 +52,6 @@
     return () => {
       cancelled = true;
     };
-  });
-
-  let menuEl = $state<HTMLDivElement | undefined>(undefined);
-  let menuStyle = $state('');
-
-  const menuOptions = $derived<MenuPositionOptions>({
-    placement,
-    offset: 6,
-    estimatedWidth: 260,
-    estimatedHeight: Math.min(
-      440,
-      Math.max(120, (metroGraph?.nodes.length ?? store.scenes.length) * ROW_HEIGHT + 64),
-    ),
-  });
-
-  $effect(() => {
-    if (!portrait && open && anchor) {
-      menuStyle = getMenuPositionStyle(anchor, menuOptions);
-    }
-  });
-
-  $effect(() => {
-    if (!portrait && open && menuEl && anchor) {
-      let cleanup = applyMenuPosition(menuEl, anchor, menuOptions);
-      const raf = requestAnimationFrame(() => {
-        if (open && menuEl && anchor) {
-          cleanup();
-          cleanup = applyMenuPosition(menuEl, anchor, menuOptions);
-        }
-      });
-      return () => {
-        cancelAnimationFrame(raf);
-        cleanup();
-      };
-    }
   });
 
   function handleSelectScene(sceneManifestId: string): void {
@@ -241,23 +188,26 @@
   </div>
 {/snippet}
 
-{#if !portrait}
-  <Menu
-    bind:open
-    bind:element={menuEl}
-    {anchor}
-    role="dialog"
-    aria-label="シーンメトロ"
-    class="scene-metro-menu"
-    style={menuStyle || undefined}
-  >
-    {@render metroBody()}
-  </Menu>
-{:else}
-  <Sheet bind:open placement="bottom" headline="シーンメトロ">
-    {@render metroBody()}
-  </Sheet>
-{/if}
+<AdaptiveMenu
+  bind:open
+  {anchor}
+  {portrait}
+  headline="シーンメトロ"
+  {placement}
+  options={{
+    offset: 6,
+    estimatedWidth: 260,
+    estimatedHeight: Math.min(
+      440,
+      Math.max(120, (metroGraph?.nodes.length ?? store.scenes.length) * ROW_HEIGHT + 64),
+    ),
+  }}
+  role="dialog"
+  ariaLabel="シーンメトロ"
+  class="scene-metro-menu"
+>
+  {@render metroBody()}
+</AdaptiveMenu>
 
 <style>
   :global(.scene-metro-menu) {

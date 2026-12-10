@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { Divider, Menu, MenuItem, Ripple, Sheet } from 'noph-ui';
+  import { Divider, MenuItem, Ripple } from 'noph-ui';
   import { Icon } from 'noph-ui/icons';
   import type { AlhalteApi } from '../../lib/api';
   import {
@@ -8,12 +8,8 @@
   } from '../../lib/resolvers';
   import { createThrottle, formatManifestId, type RoomStore } from '../../lib/roomStore.svelte';
   import type { CharacterView, FieldPanelItem, FieldPieceItem } from '../../lib/types';
-  import {
-    applyMenuPosition,
-    bindManualPopoverDismiss,
-    getMenuPositionStyle,
-    type MenuPositionOptions,
-  } from '../../utils/menuPosition';
+  import { usePortrait } from '../../utils/viewport.svelte';
+  import AdaptiveMenu from '../ui/AdaptiveMenu.svelte';
 
   type RenderableItem =
     | {
@@ -77,23 +73,8 @@
   const DRAG_THRESHOLD_PX = 4;
 
   let viewportEl = $state<HTMLDivElement>();
-  let mediaPortrait = $state(false);
-  const portrait = $derived(isPortrait ?? mediaPortrait);
-
-  $effect(() => {
-    if (typeof window === 'undefined') return;
-    const mq = window.matchMedia('(orientation: portrait)');
-    const sync = () => {
-      mediaPortrait = mq.matches || window.innerWidth < window.innerHeight;
-    };
-    sync();
-    mq.addEventListener('change', sync);
-    window.addEventListener('resize', sync);
-    return () => {
-      mq.removeEventListener('change', sync);
-      window.removeEventListener('resize', sync);
-    };
-  });
+  const portraitState = usePortrait(() => isPortrait);
+  const portrait = $derived(portraitState.current);
 
   const activeScene = $derived(store.activeScene);
   const bgi = $derived(activeScene?.bgi);
@@ -202,49 +183,11 @@
   // Context menu / BottomSheet state for panel & piece actions
   let contextItem = $state<RenderableItem | null>(null);
   let contextAnchorEl = $state<HTMLElement | undefined>(undefined);
-  let contextMenuEl = $state<HTMLDivElement | undefined>(undefined);
   let contextMenuOpen = $state(false);
-  let contextMenuStyle = $state('');
-
-  const contextMenuOptions: MenuPositionOptions = {
-    placement: 'auto',
-    offset: 6,
-    estimatedWidth: 168,
-    estimatedHeight: 112,
-  };
-
-  $effect(() => {
-    if (!portrait && contextMenuOpen && contextAnchorEl) {
-      contextMenuStyle = getMenuPositionStyle(contextAnchorEl, contextMenuOptions);
-    }
-  });
-
-  $effect(() => {
-    if (!portrait && contextMenuOpen && contextMenuEl && contextAnchorEl) {
-      let cleanup = applyMenuPosition(contextMenuEl, contextAnchorEl, contextMenuOptions);
-      const raf = requestAnimationFrame(() => {
-        if (contextMenuOpen && contextMenuEl && contextAnchorEl) {
-          cleanup();
-          cleanup = applyMenuPosition(contextMenuEl, contextAnchorEl, contextMenuOptions);
-        }
-      });
-      const dismissCleanup = bindManualPopoverDismiss(contextMenuEl, () => {
-        contextMenuOpen = false;
-      });
-      return () => {
-        cancelAnimationFrame(raf);
-        cleanup();
-        dismissCleanup();
-      };
-    }
-  });
 
   function openContextMenu(item: RenderableItem, anchor: HTMLElement): void {
     contextItem = item;
     contextAnchorEl = anchor;
-    if (!portrait) {
-      contextMenuStyle = getMenuPositionStyle(anchor, contextMenuOptions);
-    }
     contextMenuOpen = true;
   }
 
@@ -423,46 +366,27 @@
       await onDeleteItem(item.kind, item.id);
       return;
     }
-    const legacyPrefix = item.kind === 'panel' ? `panels.${item.id}` : `pieces.${item.id}`;
-    const argPrefix = `argenterie.field.${item.kind}.${item.id}`;
+    const prefix = item.kind === 'panel' ? `panels.${item.id}` : `pieces.${item.id}`;
     const deleteKeys =
       item.kind === 'panel'
         ? [
-            `${legacyPrefix}.mimetype`,
-            `${legacyPrefix}.tin`,
-            `${legacyPrefix}.locked`,
-            `${legacyPrefix}.size.x`,
-            `${legacyPrefix}.size.y`,
-            `${legacyPrefix}.pos.x`,
-            `${legacyPrefix}.pos.y`,
-            `${legacyPrefix}.pos.z`,
-            `${argPrefix}.mimetype`,
-            `${argPrefix}.tin`,
-            `${argPrefix}.locked`,
-            `${argPrefix}.size.x`,
-            `${argPrefix}.size.y`,
-            `${argPrefix}.pos.x`,
-            `${argPrefix}.pos.y`,
-            `${argPrefix}.pos.z`,
+            `${prefix}.mimetype`,
+            `${prefix}.tin`,
+            `${prefix}.locked`,
+            `${prefix}.size.x`,
+            `${prefix}.size.y`,
+            `${prefix}.pos.x`,
+            `${prefix}.pos.y`,
+            `${prefix}.pos.z`,
           ]
         : [
-            `${legacyPrefix}.linkedTo`,
-            `${legacyPrefix}.linked_to`,
-            `${legacyPrefix}.locked`,
-            `${legacyPrefix}.size.x`,
-            `${legacyPrefix}.size.y`,
-            `${legacyPrefix}.pos.x`,
-            `${legacyPrefix}.pos.y`,
-            `${legacyPrefix}.pos.z`,
-            `${argPrefix}.linked-to`,
-            `${argPrefix}.linkedTo`,
-            `${argPrefix}.linked_to`,
-            `${argPrefix}.locked`,
-            `${argPrefix}.size.x`,
-            `${argPrefix}.size.y`,
-            `${argPrefix}.pos.x`,
-            `${argPrefix}.pos.y`,
-            `${argPrefix}.pos.z`,
+            `${prefix}.linkedTo`,
+            `${prefix}.locked`,
+            `${prefix}.size.x`,
+            `${prefix}.size.y`,
+            `${prefix}.pos.x`,
+            `${prefix}.pos.y`,
+            `${prefix}.pos.z`,
           ];
     await store.mutateState(activeScene.tabletopStateAddr, {}, deleteKeys);
   }
@@ -575,27 +499,23 @@
   {/if}
 {/snippet}
 
-{#if !portrait}
-  <Menu
-    popover="manual"
-    bind:open={contextMenuOpen}
-    bind:element={contextMenuEl}
-    anchor={contextAnchorEl}
-    style={contextMenuStyle || undefined}
-  >
-    {@render contextActions()}
-  </Menu>
-{:else}
-  <Sheet
-    bind:open={contextMenuOpen}
-    placement="bottom"
-    headline={contextItem?.label ?? '盤面アイテム'}
-  >
+<AdaptiveMenu
+  bind:open={contextMenuOpen}
+  anchor={contextAnchorEl}
+  {portrait}
+  headline={contextItem?.label ?? '盤面アイテム'}
+  placement="auto"
+  options={{ offset: 6, estimatedWidth: 168, estimatedHeight: 112 }}
+  manual={true}
+>
+  {#if portrait}
     <div class="field-sheet-actions">
       {@render contextActions()}
     </div>
-  </Sheet>
-{/if}
+  {:else}
+    {@render contextActions()}
+  {/if}
+</AdaptiveMenu>
 
 <style>
   .field-viewport {

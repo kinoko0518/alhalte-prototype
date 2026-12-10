@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { Button, Divider, IconButton, Menu, Sheet, TextField } from 'noph-ui';
+  import { Button, Divider, IconButton, TextField } from 'noph-ui';
   import { Icon } from 'noph-ui/icons';
   import type { AlhalteApi } from '../../lib/api';
   import { resolveCharacterIconUrl, resolveInitial } from '../../lib/resolvers';
@@ -9,11 +9,8 @@
     type RoomStore,
   } from '../../lib/roomStore.svelte';
   import type { CharacterView } from '../../lib/types';
-  import {
-    applyMenuPosition,
-    getMenuPositionStyle,
-    type MenuPositionOptions,
-  } from '../../utils/menuPosition';
+  import { usePortrait } from '../../utils/viewport.svelte';
+  import AdaptiveMenu from '../ui/AdaptiveMenu.svelte';
 
   interface Props {
     store: RoomStore;
@@ -39,23 +36,8 @@
     onOpenRoster,
   }: Props = $props();
 
-  let mediaPortrait = $state(false);
-  const portrait = $derived(isPortrait ?? mediaPortrait);
-
-  $effect(() => {
-    if (typeof window === 'undefined') return;
-    const mq = window.matchMedia('(orientation: portrait)');
-    const sync = () => {
-      mediaPortrait = mq.matches || window.innerWidth < window.innerHeight;
-    };
-    sync();
-    mq.addEventListener('change', sync);
-    window.addEventListener('resize', sync);
-    return () => {
-      mq.removeEventListener('change', sync);
-      window.removeEventListener('resize', sync);
-    };
-  });
+  const portraitState = usePortrait(() => isPortrait);
+  const portrait = $derived(portraitState.current);
 
   const sceneCharIdSet = $derived(
     new Set(
@@ -75,44 +57,13 @@
 
   let selectedCharId = $state<string | null>(null);
   let menuOpen = $state(false);
-  let menuEl = $state<HTMLDivElement | undefined>(undefined);
   let anchorEl = $state<HTMLElement | undefined>(undefined);
-  let menuStyle = $state('');
   const anchorRefs = new Map<string, HTMLElement>();
   let wasOpenForSameCharOnDown = false;
 
   const selectedChar = $derived(
     selectedCharId ? sceneCharacters.find((c) => c.manifestId === selectedCharId) : undefined,
   );
-
-  const menuOptions: MenuPositionOptions = {
-    placement: 'bottom-start',
-    offset: 6,
-    estimatedWidth: 296,
-    estimatedHeight: 240,
-  };
-
-  $effect(() => {
-    if (!portrait && menuOpen && anchorEl) {
-      menuStyle = getMenuPositionStyle(anchorEl, menuOptions);
-    }
-  });
-
-  $effect(() => {
-    if (!portrait && menuOpen && menuEl && anchorEl) {
-      let cleanup = applyMenuPosition(menuEl, anchorEl, menuOptions);
-      const raf = requestAnimationFrame(() => {
-        if (menuOpen && menuEl && anchorEl) {
-          cleanup();
-          cleanup = applyMenuPosition(menuEl, anchorEl, menuOptions);
-        }
-      });
-      return () => {
-        cancelAnimationFrame(raf);
-        cleanup();
-      };
-    }
-  });
 
   function handleCharPointerDown(char: CharacterView): void {
     wasOpenForSameCharOnDown = menuOpen && selectedCharId === char.manifestId;
@@ -130,11 +81,7 @@
     }
     wasOpenForSameCharOnDown = false;
     selectedCharId = char.manifestId;
-    const nextAnchor = el ?? anchorRefs.get(char.manifestId);
-    anchorEl = nextAnchor;
-    if (!portrait && nextAnchor) {
-      menuStyle = getMenuPositionStyle(nextAnchor, menuOptions);
-    }
+    anchorEl = el ?? anchorRefs.get(char.manifestId);
     menuOpen = true;
   }
 
@@ -323,29 +270,19 @@
   </div>
 {/snippet}
 
-{#if !portrait}
-  <Menu
-    bind:open={menuOpen}
-    bind:element={menuEl}
-    anchor={anchorEl}
-    class="character-status-menu"
-    style={menuStyle || undefined}
-  >
-    {#if selectedChar}
-      {@render statusEditorContent(selectedChar)}
-    {/if}
-  </Menu>
-{:else}
-  <Sheet
-    bind:open={menuOpen}
-    placement="bottom"
-    headline={selectedChar?.name ?? 'キャラクター'}
-  >
-    {#if selectedChar}
-      {@render statusEditorContent(selectedChar)}
-    {/if}
-  </Sheet>
-{/if}
+<AdaptiveMenu
+  bind:open={menuOpen}
+  anchor={anchorEl}
+  {portrait}
+  headline={selectedChar?.name ?? 'キャラクター'}
+  placement="bottom-start"
+  options={{ offset: 6, estimatedWidth: 296, estimatedHeight: 240 }}
+  class="character-status-menu"
+>
+  {#if selectedChar}
+    {@render statusEditorContent(selectedChar)}
+  {/if}
+</AdaptiveMenu>
 
 <style>
   .character-islands-stack {

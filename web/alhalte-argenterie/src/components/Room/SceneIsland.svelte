@@ -4,20 +4,15 @@
     ButtonGroup,
     Divider,
     IconButton,
-    Menu,
     MenuItem,
-    Sheet,
     Slider,
   } from 'noph-ui';
   import { Icon } from 'noph-ui/icons';
   import type { AlhalteApi } from '../../lib/api';
   import type { RoomStore } from '../../lib/roomStore.svelte';
   import type { BackgroundImage } from '../../lib/types';
-  import {
-    applyMenuPosition,
-    getMenuPositionStyle,
-    type MenuPositionOptions,
-  } from '../../utils/menuPosition';
+  import { usePortrait } from '../../utils/viewport.svelte';
+  import AdaptiveMenu from '../ui/AdaptiveMenu.svelte';
   import SceneMetroPopover from './SceneMetroPopover.svelte';
 
   export interface BackgroundPresetOption {
@@ -66,23 +61,8 @@
     onSignOut,
   }: Props = $props();
 
-  let mediaPortrait = $state(false);
-  const portrait = $derived(isPortrait ?? mediaPortrait);
-
-  $effect(() => {
-    if (typeof window === 'undefined') return;
-    const mq = window.matchMedia('(orientation: portrait)');
-    const sync = () => {
-      mediaPortrait = mq.matches || window.innerWidth < window.innerHeight;
-    };
-    sync();
-    mq.addEventListener('change', sync);
-    window.addEventListener('resize', sync);
-    return () => {
-      mq.removeEventListener('change', sync);
-      window.removeEventListener('resize', sync);
-    };
-  });
+  const portraitState = usePortrait(() => isPortrait);
+  const portrait = $derived(portraitState.current);
 
   function resolveUrl(tinOrUrl: string | undefined): string {
     if (!tinOrUrl) return '';
@@ -106,8 +86,6 @@
 
   let activePanel = $state<PanelKind | null>(null);
   let popoverOpen = $state(false);
-  let menuEl = $state<HTMLDivElement | undefined>(undefined);
-  let menuStyle = $state('');
 
   let bgmAnchorEl = $state<HTMLElement | undefined>(undefined);
   let accountAnchorEl = $state<HTMLElement | undefined>(undefined);
@@ -121,39 +99,6 @@
         return accountAnchorEl;
       default:
         return undefined;
-    }
-  });
-
-  function getOptionsForPanel(kind: PanelKind | null): MenuPositionOptions {
-    return {
-      placement: 'bottom-end',
-      offset: 6,
-      estimatedWidth: kind === 'bgm' ? 260 : 220,
-      estimatedHeight: 200,
-    };
-  }
-
-  const menuOptions = $derived<MenuPositionOptions>(getOptionsForPanel(activePanel));
-
-  $effect(() => {
-    if (!portrait && popoverOpen && currentAnchor) {
-      menuStyle = getMenuPositionStyle(currentAnchor, menuOptions);
-    }
-  });
-
-  $effect(() => {
-    if (!portrait && popoverOpen && menuEl && currentAnchor) {
-      let cleanup = applyMenuPosition(menuEl, currentAnchor, menuOptions);
-      const raf = requestAnimationFrame(() => {
-        if (popoverOpen && menuEl && currentAnchor) {
-          cleanup();
-          cleanup = applyMenuPosition(menuEl, currentAnchor, menuOptions);
-        }
-      });
-      return () => {
-        cancelAnimationFrame(raf);
-        cleanup();
-      };
     }
   });
 
@@ -191,10 +136,6 @@
     }
     wasOpenSameOnDown = false;
     activePanel = kind;
-    const targetAnchor = kind === 'bgm' ? bgmAnchorEl : accountAnchorEl;
-    if (!portrait && targetAnchor) {
-      menuStyle = getMenuPositionStyle(targetAnchor, getOptionsForPanel(kind));
-    }
     popoverOpen = true;
   }
 
@@ -419,21 +360,21 @@
   {/if}
 {/snippet}
 
-{#if !portrait}
-  <Menu
-    bind:open={popoverOpen}
-    bind:element={menuEl}
-    anchor={currentAnchor}
-    class="scene-popover"
-    style={menuStyle || undefined}
-  >
-    {@render panelBody()}
-  </Menu>
-{:else}
-  <Sheet bind:open={popoverOpen} placement="bottom" headline={panelHeadline}>
-    {@render panelBody()}
-  </Sheet>
-{/if}
+<AdaptiveMenu
+  bind:open={popoverOpen}
+  anchor={currentAnchor}
+  {portrait}
+  headline={panelHeadline}
+  placement="bottom-end"
+  options={{
+    offset: 6,
+    estimatedWidth: activePanel === 'bgm' ? 260 : 220,
+    estimatedHeight: 200,
+  }}
+  class="scene-popover"
+>
+  {@render panelBody()}
+</AdaptiveMenu>
 
 <style>
   .scene-island-group {

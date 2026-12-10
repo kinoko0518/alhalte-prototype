@@ -6,10 +6,8 @@
     Divider,
     IconButton,
     LinearProgress,
-    Menu,
     MenuItem,
     SegmentedButton,
-    Sheet,
     TextField,
   } from "noph-ui";
   import { Icon } from "noph-ui/icons";
@@ -21,12 +19,8 @@
     serializeTinMeta,
   } from "../../lib/resolvers";
   import type { OwnedTin } from "../../lib/types";
-  import {
-    applyMenuPosition,
-    bindManualPopoverDismiss,
-    getMenuPositionStyle,
-    type MenuPositionOptions,
-  } from "../../utils/menuPosition";
+  import { usePortrait } from "../../utils/viewport.svelte";
+  import AdaptiveMenu from "../ui/AdaptiveMenu.svelte";
 
   const LONG_PRESS_MS = 500;
   const MOVE_CANCEL_THRESHOLD_PX = 8;
@@ -64,80 +58,19 @@
   let tinMetaMap = $state<Record<string, LocalTinMeta>>({});
   let fileInputEl = $state<HTMLInputElement | undefined>(undefined);
 
-  let mediaPortrait = $state(false);
-  const portrait = $derived(isPortrait ?? mediaPortrait);
+  const portraitState = usePortrait(() => isPortrait);
+  const portrait = $derived(portraitState.current);
 
-  $effect(() => {
-    if (typeof window === "undefined") return;
-    const mq = window.matchMedia("(orientation: portrait)");
-    const sync = () => {
-      mediaPortrait = mq.matches || window.innerWidth < window.innerHeight;
-    };
-    sync();
-    mq.addEventListener("change", sync);
-    window.addEventListener("resize", sync);
-    return () => {
-      mq.removeEventListener("change", sync);
-      window.removeEventListener("resize", sync);
-    };
-  });
-
-  // Context menu / bottom sheet state (persistent style prevents close jump)
+  // Context menu / bottom sheet state
   let contextTin = $state<OwnedTin | null>(null);
   let contextAnchorEl = $state<HTMLElement | undefined>(undefined);
-  let contextMenuEl = $state<HTMLDivElement | undefined>(undefined);
   let contextMenuOpen = $state(false);
-  let contextMenuStyle = $state("");
 
   // Rename dialog state
   let renameDialogOpen = $state(false);
   let renameTargetTin = $state<OwnedTin | null>(null);
   let renameValue = $state("");
   let renaming = $state(false);
-
-  const contextMenuOptions: MenuPositionOptions = {
-    placement: "auto",
-    offset: 6,
-    estimatedWidth: 168,
-    estimatedHeight: 120,
-  };
-
-  $effect(() => {
-    if (!portrait && contextMenuOpen && contextAnchorEl) {
-      contextMenuStyle = getMenuPositionStyle(
-        contextAnchorEl,
-        contextMenuOptions,
-      );
-    }
-  });
-
-  $effect(() => {
-    if (!portrait && contextMenuOpen && contextMenuEl && contextAnchorEl) {
-      let cleanup = applyMenuPosition(
-        contextMenuEl,
-        contextAnchorEl,
-        contextMenuOptions,
-      );
-      const raf = requestAnimationFrame(() => {
-        if (contextMenuOpen && contextMenuEl && contextAnchorEl) {
-          cleanup();
-          cleanup = applyMenuPosition(
-            contextMenuEl,
-            contextAnchorEl,
-            contextMenuOptions,
-          );
-        }
-      });
-      const dismissCleanup = bindManualPopoverDismiss(contextMenuEl, () => {
-        contextMenuOpen = false;
-      });
-      return () => {
-        cancelAnimationFrame(raf);
-        cleanup();
-        dismissCleanup();
-      };
-    }
-  });
 
   // Long-press state & post-long-press click suppression
   let longPressTimer: ReturnType<typeof setTimeout> | null = null;
@@ -159,9 +92,6 @@
   function openContextMenu(tin: OwnedTin, anchor: HTMLElement): void {
     contextTin = tin;
     contextAnchorEl = anchor;
-    if (!portrait) {
-      contextMenuStyle = getMenuPositionStyle(anchor, contextMenuOptions);
-    }
     contextMenuOpen = true;
   }
 
@@ -573,27 +503,23 @@
       </div>
     {/if}
   </div>
-  {#if !portrait}
-    <Menu
-      popover="manual"
-      bind:open={contextMenuOpen}
-      bind:element={contextMenuEl}
-      anchor={contextAnchorEl}
-      style={contextMenuStyle || undefined}
-    >
-      {@render contextActions()}
-    </Menu>
-  {:else}
-    <Sheet
-      bind:open={contextMenuOpen}
-      placement="bottom"
-      headline="アセット操作"
-    >
+  <AdaptiveMenu
+    bind:open={contextMenuOpen}
+    anchor={contextAnchorEl}
+    {portrait}
+    headline="アセット操作"
+    placement="auto"
+    options={{ offset: 6, estimatedWidth: 168, estimatedHeight: 120 }}
+    manual={true}
+  >
+    {#if portrait}
       <div class="asset-sheet-actions">
         {@render contextActions()}
       </div>
-    </Sheet>
-  {/if}
+    {:else}
+      {@render contextActions()}
+    {/if}
+  </AdaptiveMenu>
 </Dialog>
 
 {#snippet contextActions()}

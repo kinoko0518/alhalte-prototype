@@ -7,7 +7,6 @@
     LinearProgress,
     List,
     ListItem,
-    Menu,
     MenuItem,
     TextField,
   } from 'noph-ui';
@@ -25,7 +24,7 @@
     type RoomStore,
   } from '../../lib/roomStore.svelte';
   import type { AuthMap, RoomRolePreset, UserProfile } from '../../lib/types';
-  import { applyMenuPosition, getMenuPositionStyle } from '../../utils/menuPosition';
+  import AdaptiveMenu from '../ui/AdaptiveMenu.svelte';
 
   interface Props {
     open?: boolean;
@@ -55,16 +54,12 @@
 
   // Default role menu state
   let defaultRoleAnchor = $state<HTMLElement | undefined>(undefined);
-  let defaultRoleMenuEl = $state<HTMLDivElement | undefined>(undefined);
   let defaultRoleMenuOpen = $state(false);
-  let defaultRoleMenuStyle = $state('');
 
   // Per-user role menu state
   let activeUserMenuId = $state<string | null>(null);
   let userMenuAnchor = $state<HTMLElement | undefined>(undefined);
-  let userMenuEl = $state<HTMLDivElement | undefined>(undefined);
   let userMenuOpen = $state(false);
-  let userMenuStyle = $state('');
   let resolvedUsers = $state<Record<string, UserProfile>>({});
 
   // Add user nested dialog state
@@ -77,9 +72,7 @@
 
   // Jargon state
   let officialJargonAnchor = $state<HTMLElement | undefined>(undefined);
-  let officialJargonMenuEl = $state<HTMLDivElement | undefined>(undefined);
   let officialJargonMenuOpen = $state(false);
-  let officialJargonMenuStyle = $state('');
   let luauFileInput = $state<HTMLInputElement | undefined>(undefined);
   let customTinNames = $state<Record<string, string>>({});
   let draggingJargonKey = $state<string | null>(null);
@@ -202,54 +195,6 @@
       });
   });
 
-  $effect(() => {
-    if (defaultRoleMenuOpen && defaultRoleAnchor) {
-      defaultRoleMenuStyle = getMenuPositionStyle(defaultRoleAnchor, {
-        placement: 'bottom-start',
-      });
-    }
-  });
-
-  $effect(() => {
-    if (defaultRoleMenuOpen && defaultRoleMenuEl && defaultRoleAnchor) {
-      return applyMenuPosition(defaultRoleMenuEl, defaultRoleAnchor, {
-        placement: 'bottom-start',
-      });
-    }
-  });
-
-  $effect(() => {
-    if (userMenuOpen && userMenuAnchor) {
-      userMenuStyle = getMenuPositionStyle(userMenuAnchor, {
-        placement: 'bottom-end',
-      });
-    }
-  });
-
-  $effect(() => {
-    if (userMenuOpen && userMenuEl && userMenuAnchor) {
-      return applyMenuPosition(userMenuEl, userMenuAnchor, {
-        placement: 'bottom-end',
-      });
-    }
-  });
-
-  $effect(() => {
-    if (officialJargonMenuOpen && officialJargonAnchor) {
-      officialJargonMenuStyle = getMenuPositionStyle(officialJargonAnchor, {
-        placement: 'bottom-end',
-      });
-    }
-  });
-
-  $effect(() => {
-    if (officialJargonMenuOpen && officialJargonMenuEl && officialJargonAnchor) {
-      return applyMenuPosition(officialJargonMenuEl, officialJargonAnchor, {
-        placement: 'bottom-end',
-      });
-    }
-  });
-
   async function handleSelectDefaultRole(preset: RoomRolePreset): Promise<void> {
     defaultRoleMenuOpen = false;
     busy = true;
@@ -278,7 +223,6 @@
   function openUserRoleMenu(userId: string, anchorEl: HTMLElement): void {
     activeUserMenuId = userId;
     userMenuAnchor = anchorEl;
-    userMenuStyle = getMenuPositionStyle(anchorEl, { placement: 'bottom-end' });
     userMenuOpen = true;
   }
 
@@ -522,11 +466,6 @@
           bind:element={defaultRoleAnchor}
           disabled={busy}
           onclick={() => {
-            if (!defaultRoleMenuOpen && defaultRoleAnchor) {
-              defaultRoleMenuStyle = getMenuPositionStyle(defaultRoleAnchor, {
-                placement: 'bottom-start',
-              });
-            }
             defaultRoleMenuOpen = !defaultRoleMenuOpen;
           }}
         >
@@ -535,11 +474,11 @@
           {#snippet end()}<Icon>arrow_drop_down</Icon>{/snippet}
         </Button>
 
-        <Menu
+        <AdaptiveMenu
           bind:open={defaultRoleMenuOpen}
-          bind:element={defaultRoleMenuEl}
           anchor={defaultRoleAnchor}
-          style={defaultRoleMenuStyle || undefined}
+          portrait={false}
+          placement="bottom-start"
         >
           <MenuItem
             role="menuitemradio"
@@ -574,7 +513,7 @@
             神視点観戦
             {#snippet supportingText()}秘匿含め閲覧のみ（0b100 / 0b01000100）{/snippet}
           </MenuItem>
-        </Menu>
+        </AdaptiveMenu>
       </div>
     </section>
 
@@ -664,11 +603,6 @@
             bind:element={officialJargonAnchor}
             disabled={busy}
             onclick={() => {
-              if (!officialJargonMenuOpen && officialJargonAnchor) {
-                officialJargonMenuStyle = getMenuPositionStyle(officialJargonAnchor, {
-                  placement: 'bottom-end',
-                });
-              }
               officialJargonMenuOpen = !officialJargonMenuOpen;
             }}
           >
@@ -694,11 +628,11 @@
         </div>
       </div>
 
-      <Menu
+      <AdaptiveMenu
         bind:open={officialJargonMenuOpen}
-        bind:element={officialJargonMenuEl}
         anchor={officialJargonAnchor}
-        style={officialJargonMenuStyle || undefined}
+        portrait={false}
+        placement="bottom-end"
       >
         {#each OFFICIAL_IDS as id (id)}
           {@const presetInfo = OFFICIAL_JARGON_PRESETS[id]}
@@ -711,7 +645,7 @@
             {#snippet supportingText()}{presetInfo.description}{/snippet}
           </MenuItem>
         {/each}
-      </Menu>
+      </AdaptiveMenu>
 
       {#if jargonItems.length === 0}
         <p class="empty-note">有効な Jargon スクリプトはありません。</p>
@@ -792,11 +726,11 @@
   {/snippet}
 
   <!-- Shared per-user role selector menu inside Dialog so showModal() does not mark it inert -->
-  <Menu
+  <AdaptiveMenu
     bind:open={userMenuOpen}
-    bind:element={userMenuEl}
     anchor={userMenuAnchor}
-    style={userMenuStyle || undefined}
+    portrait={false}
+    placement="bottom-end"
   >
     {#if activeUserMenuId}
       {@const activeEntry = userPermissionEntries.find((u) => u.userId === activeUserMenuId)}
@@ -830,7 +764,7 @@
         神視点観戦
       </MenuItem>
     {/if}
-  </Menu>
+  </AdaptiveMenu>
 </Dialog>
 
 <!-- Nested Dialog: ユーザの追加 -->

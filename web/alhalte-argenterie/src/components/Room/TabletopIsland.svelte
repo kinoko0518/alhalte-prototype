@@ -1,11 +1,8 @@
 <script lang="ts">
-  import { IconButton, Menu, MenuItem, Sheet } from 'noph-ui';
+  import { IconButton, MenuItem } from 'noph-ui';
   import { Icon } from 'noph-ui/icons';
-  import {
-    applyMenuPosition,
-    getMenuPositionStyle,
-    type MenuPositionOptions,
-  } from '../../utils/menuPosition';
+  import { usePortrait } from '../../utils/viewport.svelte';
+  import AdaptiveMenu from '../ui/AdaptiveMenu.svelte';
 
   interface Props {
     logOpen?: boolean;
@@ -27,58 +24,12 @@
     onAddPanel,
   }: Props = $props();
 
-  let mediaPortrait = $state(false);
-  const portrait = $derived(isPortrait ?? mediaPortrait);
-
-  $effect(() => {
-    if (typeof window === 'undefined') return;
-    const mq = window.matchMedia('(orientation: portrait)');
-    const sync = () => {
-      mediaPortrait = mq.matches || window.innerWidth < window.innerHeight;
-    };
-    sync();
-    mq.addEventListener('change', sync);
-    window.addEventListener('resize', sync);
-    return () => {
-      mq.removeEventListener('change', sync);
-      window.removeEventListener('resize', sync);
-    };
-  });
+  const portraitState = usePortrait(() => isPortrait);
+  const portrait = $derived(portraitState.current);
 
   let editMenuOpen = $state(false);
-  let editMenuEl = $state<HTMLDivElement | undefined>(undefined);
   let pencilAnchorEl = $state<HTMLElement | undefined>(undefined);
-  let editMenuStyle = $state('');
   let wasOpenOnDown = false;
-
-  const menuOptions: MenuPositionOptions = {
-    placement: 'top-end',
-    offset: 6,
-    estimatedWidth: 168,
-    estimatedHeight: 112,
-  };
-
-  $effect(() => {
-    if (!portrait && editMenuOpen && pencilAnchorEl) {
-      editMenuStyle = getMenuPositionStyle(pencilAnchorEl, menuOptions);
-    }
-  });
-
-  $effect(() => {
-    if (!portrait && editMenuOpen && editMenuEl && pencilAnchorEl) {
-      let cleanup = applyMenuPosition(editMenuEl, pencilAnchorEl, menuOptions);
-      const raf = requestAnimationFrame(() => {
-        if (editMenuOpen && editMenuEl && pencilAnchorEl) {
-          cleanup();
-          cleanup = applyMenuPosition(editMenuEl, pencilAnchorEl, menuOptions);
-        }
-      });
-      return () => {
-        cancelAnimationFrame(raf);
-        cleanup();
-      };
-    }
-  });
 
   function handlePencilPointerDown(): void {
     wasOpenOnDown = editMenuOpen;
@@ -91,9 +42,6 @@
       return;
     }
     wasOpenOnDown = false;
-    if (!portrait && pencilAnchorEl) {
-      editMenuStyle = getMenuPositionStyle(pencilAnchorEl, menuOptions);
-    }
     editMenuOpen = true;
   }
 
@@ -168,22 +116,22 @@
   </MenuItem>
 {/snippet}
 
-{#if !portrait}
-  <Menu
-    bind:open={editMenuOpen}
-    bind:element={editMenuEl}
-    anchor={pencilAnchorEl}
-    style={editMenuStyle || undefined}
-  >
-    {@render editMenuItems()}
-  </Menu>
-{:else}
-  <Sheet bind:open={editMenuOpen} placement="bottom" headline="盤面に追加">
+<AdaptiveMenu
+  bind:open={editMenuOpen}
+  anchor={pencilAnchorEl}
+  {portrait}
+  headline="盤面に追加"
+  placement="top-end"
+  options={{ offset: 6, estimatedWidth: 168, estimatedHeight: 112 }}
+>
+  {#if portrait}
     <div class="tabletop-sheet-actions">
       {@render editMenuItems()}
     </div>
-  </Sheet>
-{/if}
+  {:else}
+    {@render editMenuItems()}
+  {/if}
+</AdaptiveMenu>
 
 <style>
   .tabletop-island-group {

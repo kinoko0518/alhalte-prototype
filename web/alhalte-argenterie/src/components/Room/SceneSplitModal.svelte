@@ -15,7 +15,6 @@
 </script>
 
 <script lang="ts">
-  import { onMount } from 'svelte';
   import {
     Button,
     Card,
@@ -23,22 +22,14 @@
     Divider,
     IconButton,
     InputChip,
-    List,
-    ListItem,
-    Menu,
     MenuItem,
-    Sheet,
     Switch,
   } from 'noph-ui';
   import { Icon } from 'noph-ui/icons';
   import { formatManifestId, type RoomStore } from '../../lib/roomStore.svelte';
   import type { SceneView, UserProfile } from '../../lib/types';
-  import {
-    applyMenuPosition,
-    bindManualPopoverDismiss,
-    getMenuPositionStyle,
-    type MenuPositionOptions,
-  } from '../../utils/menuPosition';
+  import { usePortrait } from '../../utils/viewport.svelte';
+  import AdaptiveMenu from '../ui/AdaptiveMenu.svelte';
 
   interface Props {
     open?: boolean;
@@ -138,44 +129,12 @@
   let nextNewSceneSeq = 1;
 
   // Options Menu / Bottom Sheet state
-  let isPortrait = $state(false);
+  const portraitState = usePortrait();
+  const portrait = $derived(portraitState.current);
   let activeOptionsSceneId = $state<string | null>(null);
   let optionsAnchor = $state<HTMLElement | undefined>(undefined);
-  let optionsMenuEl = $state<HTMLDivElement | undefined>(undefined);
-  let optionsMenuOpen = $state(false);
-  let optionsMenuStyle = $state('');
-  let optionsSheetOpen = $state(false);
+  let optionsOpen = $state(false);
   let longPressTimer: ReturnType<typeof setTimeout> | null = null;
-
-  const optionsMenuOptions: MenuPositionOptions = {
-    placement: 'bottom-end',
-    offset: 4,
-    estimatedWidth: 240,
-    estimatedHeight: 240,
-  };
-
-  onMount(() => {
-    if (typeof window === 'undefined') return;
-    const mq = window.matchMedia('(orientation: portrait)');
-    const sync = () => {
-      isPortrait = mq.matches || window.innerHeight > window.innerWidth;
-    };
-    sync();
-    mq.addEventListener('change', sync);
-    window.addEventListener('resize', sync);
-    return () => {
-      mq.removeEventListener('change', sync);
-      window.removeEventListener('resize', sync);
-    };
-  });
-
-  $effect(() => {
-    if (!isPortrait && optionsMenuOpen && optionsMenuEl) {
-      return bindManualPopoverDismiss(optionsMenuEl, () => {
-        optionsMenuOpen = false;
-      });
-    }
-  });
 
   function resolveUserIconUrl(tinOrUrl: string | undefined): string {
     if (!tinOrUrl) return '';
@@ -248,28 +207,6 @@
       resetDraft();
     }
     wasOpen = open;
-  });
-
-  $effect(() => {
-    if (!isPortrait && optionsMenuOpen && optionsAnchor) {
-      optionsMenuStyle = getMenuPositionStyle(optionsAnchor, optionsMenuOptions);
-    }
-  });
-
-  $effect(() => {
-    if (!isPortrait && optionsMenuOpen && optionsMenuEl && optionsAnchor) {
-      let cleanup = applyMenuPosition(optionsMenuEl, optionsAnchor, optionsMenuOptions);
-      const raf = requestAnimationFrame(() => {
-        if (optionsMenuOpen && optionsMenuEl && optionsAnchor) {
-          cleanup();
-          cleanup = applyMenuPosition(optionsMenuEl, optionsAnchor, optionsMenuOptions);
-        }
-      });
-      return () => {
-        cancelAnimationFrame(raf);
-        cleanup();
-      };
-    }
   });
 
   const existingHeadSceneIds = $derived(new Set(headScenes.map((s) => s.manifestId)));
@@ -397,8 +334,7 @@
   }
 
   function deleteNewScene(sceneId: string): void {
-    optionsMenuOpen = false;
-    optionsSheetOpen = false;
+    optionsOpen = false;
     const nextMap = { ...currentSceneByUser };
     for (const [uid, assigned] of Object.entries(nextMap)) {
       if (assigned === sceneId) {
@@ -419,14 +355,7 @@
   function openSceneOptions(sceneId: string, anchorEl: HTMLElement): void {
     activeOptionsSceneId = sceneId;
     optionsAnchor = anchorEl;
-    if (isPortrait) {
-      optionsMenuOpen = false;
-      optionsSheetOpen = true;
-    } else {
-      optionsSheetOpen = false;
-      optionsMenuStyle = getMenuPositionStyle(anchorEl, optionsMenuOptions);
-      optionsMenuOpen = true;
-    }
+    optionsOpen = true;
   }
 
   function handleScenePointerDown(sceneId: string, event: PointerEvent): void {
@@ -700,13 +629,15 @@
     </Button>
   {/snippet}
 
-  <!-- Landscape anchored Menu inside Dialog so modal showModal() does not mark it inert -->
-  <Menu
-    popover="manual"
-    bind:open={optionsMenuOpen}
-    bind:element={optionsMenuEl}
+  <!-- Options menu/sheet inside Dialog so modal showModal() does not mark it inert -->
+  <AdaptiveMenu
+    bind:open={optionsOpen}
     anchor={optionsAnchor}
-    style={optionsMenuStyle || undefined}
+    {portrait}
+    headline="シーン設定"
+    placement="bottom-end"
+    options={{ offset: 4, estimatedWidth: 240, estimatedHeight: 240 }}
+    manual={true}
   >
     {#if activeOptionsScene}
       <MenuItem
@@ -767,69 +698,8 @@
         削除
       </MenuItem>
     {/if}
-  </Menu>
+  </AdaptiveMenu>
 </Dialog>
-
-<!-- Portrait Bottom Sheet for new scene options -->
-<Sheet
-  bind:open={optionsSheetOpen}
-  placement="bottom"
-  headline="シーン設定"
->
-  {#if activeOptionsScene}
-    <List>
-      <ListItem>
-        秘匿シーン
-        {#snippet end()}
-          <Switch
-            selected={activeOptionsScene.isSecret}
-            aria-label="秘匿シーン"
-            onchange={(e) => {
-              if (activeOptionsScene) {
-                updateNewScene(activeOptionsScene.id, {
-                  isSecret: (e.currentTarget as HTMLInputElement).checked,
-                });
-              }
-            }}
-          />
-        {/snippet}
-      </ListItem>
-      <Divider />
-      <ListItem
-        selected={activeOptionsScene.templateSceneId === null}
-        onclick={() => {
-          if (activeOptionsScene) {
-            updateNewScene(activeOptionsScene.id, { templateSceneId: null });
-          }
-        }}
-      >
-        テンプレート: なし（白紙）
-      </ListItem>
-      {#each resolvedScenes as tplScene (tplScene.manifestId)}
-        <ListItem
-          selected={activeOptionsScene.templateSceneId === tplScene.manifestId}
-          onclick={() => {
-            if (activeOptionsScene) {
-              updateNewScene(activeOptionsScene.id, {
-                templateSceneId: tplScene.manifestId,
-              });
-            }
-          }}
-        >
-          テンプレート: {tplScene.name.trim() || `Scene ${tplScene.manifestId}`}
-        </ListItem>
-      {/each}
-      <Divider />
-      <ListItem
-        class="destructive-menu-item"
-        onclick={() => activeOptionsScene && deleteNewScene(activeOptionsScene.id)}
-      >
-        {#snippet start()}<Icon>delete</Icon>{/snippet}
-        削除
-      </ListItem>
-    </List>
-  {/if}
-</Sheet>
 
 <style>
   :global(.scene-split-dialog) {
