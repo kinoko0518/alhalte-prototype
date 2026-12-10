@@ -42,7 +42,7 @@ pub fn scan_room_db_paths(data_dir: &Path) -> Result<Vec<PathBuf>, MaitreDError>
 /// Returns the per-room SQLite database path `<data_dir>/banquette/{room_id}.db`.
 #[must_use]
 pub(crate) fn room_db_path(banquette_dir: &Path, room_id: RoomId) -> PathBuf {
-    banquette_dir.join(format!("{}.db", room_id.to_hex()))
+    banquette_dir.join(format!("{}.db", room_id.to_base64url()))
 }
 
 /// Removes a per-room SQLite database file and its WAL/SHM sidecars if present.

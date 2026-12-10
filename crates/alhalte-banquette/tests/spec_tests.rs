@@ -17,7 +17,7 @@ fn uid(b: u8) -> UserId {
 }
 
 fn rid(b: u8) -> RoomId {
-    RoomId::from_raw([b; 16])
+    RoomId::from_raw([0, 0, 0, 0, 0, 0, 0, b])
 }
 
 fn make_root_manifest(

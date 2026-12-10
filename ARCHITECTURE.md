@@ -34,15 +34,16 @@ web/
 ## 共通データ型・規約
 
 ### ID 表現
-すべてネットワーク／TOML／URL 上では小文字 16 進文字列（固定桁）で表現し、SQLite の `BLOB` 列には生バイト列を格納する。
+`RoomId` 以外の ID はネットワーク／TOML／URL 上で小文字 16 進文字列（固定桁）で表現し、`RoomId` は 9 文字の無パディング URL-safe Base64（`[A-Za-z0-9_-]{9}`、上位 10bit ゼロパディング＋54bit エントロピ）で表現する。SQLite の `BLOB` 列にはいずれも生バイト列を格納する。
 
-| 型 | ビット幅 | Hex 長 | 構造 |
+| 型 | ビット幅 | 文字列表現 | 構造 |
 | --- | --- | --- | --- |
-| `TinId` | 256 bit | 64 | `blake3::hash(bytes)` |
-| `RoomId` / `UserId` / `SessionId` / `Entropy` | 128 bit | 32 | CSPRNG 乱数 |
-| `ManifestId` | 32 bit | 8 | 部屋内連番（`0` = `/` ルートシーン） |
-| `Address64`（channel / state） | 64 bit | 16 | `(manifest_id << 32) \| local_id` |
-| `Head96`（channel message） | 96 bit | 24 | `(manifest_id << 64) \| (channel_id << 32) \| seq` |
+| `TinId` | 256 bit | 64 hex | `blake3::hash(bytes)` |
+| `RoomId` | 64 bit | 9 Base64URL (`[A-Za-z0-9_-]{9}`) | 上位 10bit ゼロパディング + 54bit CSPRNG 乱数 |
+| `UserId` / `SessionId` / `Entropy` | 128 bit | 32 hex | CSPRNG 乱数 |
+| `ManifestId` | 32 bit | 8 hex | 部屋内連番（`0` = `/` ルートシーン） |
+| `Address64`（channel / state） | 64 bit | 16 hex | `(manifest_id << 32) \| local_id` |
+| `Head96`（channel message） | 96 bit | 24 hex | `(manifest_id << 64) \| (channel_id << 32) \| seq` |
 
 ### 権限モデル（r-auth / c-auth / postmask）
 - **3bit rwo**: `read = 0b100 (4)`, `write = 0b010 (2)`, `ownership = 0b001 (1)`。表現上は 4bit パディング付き `0b0rwo` も許容する。
@@ -173,6 +174,7 @@ dirty-buffer = 32
   - `POST {base}/maitre-d/register`（`account-policy == "private"` なら `403`。`icon` base64 がある場合は自動デコードし `cellar` にユーザー名義で束縛）
   - `POST {base}/maitre-d/auth`（Argon2id + `ALHALTE_PEPPER` 検証、`Set-Cookie` + TOML 返却）
   - `GET {base}/maitre-d/current`
+  - `PUT {base}/maitre-d/account`（要認証・CSRF。`dispname`・`icon` 更新、`icon` に base64 指定時は `cellar` に束縛、空文字 `""` 指定時はアイコン解除、`CurrentResponse` を返却）
   - `POST {base}/maitre-d/logout`
   - `POST {base}/maitre-d/new-room`（`room-policy == "private"` なら `403`。`room` 登録 + manifest 0 初期作成）
   - `POST {base}/maitre-d/import-room`（`room-policy == "private"` なら `403`、`import-zip-limit`・`banquette-capacity` 検証。任意ヘッダ `X-Alhalte-Room-Meta`（Base64 エンコードされた UTF-8 ルームメタデータ／部屋名）を受理し、manifest 0 が作成者に `ownership` を付与している Stored / Deflate ルーム ZIP を単一 SQLite トランザクションで取り込み、`201 application/toml` で `room_id` を返却）

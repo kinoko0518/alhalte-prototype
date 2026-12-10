@@ -652,7 +652,8 @@ async fn full_room_workflow_and_backup_zip_and_sse_notify() {
     .await;
     assert_eq!(st, StatusCode::CREATED);
     let created: NewRoomResponse = parse_toml(&b);
-    let room_hex = created.room_id.to_hex();
+    let room_hex = created.room_id.to_base64url();
+    assert_eq!(room_hex.len(), 9);
 
     // Verify room DB path is listed by list_room_db_paths & scan_room_db_paths
     let paths = maitre.list_room_db_paths().unwrap();
@@ -1066,7 +1067,7 @@ async fn banquette_capacity_limit_and_idle_eviction() {
     let (st, _, _) = send(
         &app,
         Method::GET,
-        &format!("/banquette/{}/manifest/list", missing_room.to_hex()),
+        &format!("/banquette/{}/manifest/list", missing_room.to_base64url()),
         vec![],
         Body::empty(),
     )
@@ -1077,7 +1078,7 @@ async fn banquette_capacity_limit_and_idle_eviction() {
     let (st, _, _) = send(
         &app,
         Method::GET,
-        &format!("/banquette/{}/manifest/list", r1.room_id.to_hex()),
+        &format!("/banquette/{}/manifest/list", r1.room_id.to_base64url()),
         vec![],
         Body::empty(),
     )
@@ -1087,7 +1088,7 @@ async fn banquette_capacity_limit_and_idle_eviction() {
     let (st, _, _) = send(
         &app,
         Method::GET,
-        &format!("/banquette/{}/manifest/list", r2.room_id.to_hex()),
+        &format!("/banquette/{}/manifest/list", r2.room_id.to_base64url()),
         vec![],
         Body::empty(),
     )
@@ -1102,7 +1103,7 @@ async fn banquette_capacity_limit_and_idle_eviction() {
     let (st, _, _) = send(
         &app,
         Method::GET,
-        &format!("/banquette/{}/manifest/list", r2.room_id.to_hex()),
+        &format!("/banquette/{}/manifest/list", r2.room_id.to_base64url()),
         vec![],
         Body::empty(),
     )
@@ -1224,7 +1225,7 @@ async fn import_room_roundtrip_from_backup_and_lockout_and_policy_checks() {
     .await;
     assert_eq!(st, StatusCode::CREATED);
     let orig_room: NewRoomResponse = parse_toml(&b);
-    let orig_hex = orig_room.room_id.to_hex();
+    let orig_hex = orig_room.room_id.to_base64url();
 
     let (st, _, b) = send(
         &app,
@@ -1332,7 +1333,7 @@ default = 0b0110
     );
     let imported_room: NewRoomResponse = parse_toml(&b);
     assert_ne!(imported_room.room_id, orig_room.room_id);
-    let new_hex = imported_room.room_id.to_hex();
+    let new_hex = imported_room.room_id.to_base64url();
 
     // Verify manifests, messages, states, and snapshots match in the imported room
     let (st, _, b) = send(
@@ -1725,7 +1726,7 @@ async fn delete_room_enforces_owner_auth_shuts_down_actor_and_removes_db_files()
     .await;
     assert_eq!(st, StatusCode::CREATED);
     let seed_room: NewRoomResponse = parse_toml(&b);
-    let seed_hex = seed_room.room_id.to_hex();
+    let seed_hex = seed_room.room_id.to_base64url();
 
     let (st, _, backup_zip) = send(
         &app,
@@ -1775,7 +1776,7 @@ async fn delete_room_enforces_owner_auth_shuts_down_actor_and_removes_db_files()
     .await;
     assert_eq!(st, StatusCode::CREATED);
     let imported_room: NewRoomResponse = parse_toml(&b);
-    let room_hex = imported_room.room_id.to_hex();
+    let room_hex = imported_room.room_id.to_base64url();
 
     // GET /maitre-d/list includes imported room with decoded room_meta
     let (st, _, b) = send(
@@ -1861,7 +1862,7 @@ async fn delete_room_enforces_owner_auth_shuts_down_actor_and_removes_db_files()
     let (st, _, _) = send(
         &app,
         Method::DELETE,
-        &format!("/maitre-d/room/{}/delete", missing_room.to_hex()),
+        &format!("/maitre-d/room/{}/delete", missing_room.to_base64url()),
         vec![("Authorization", &alice_bearer), ("X-Alhalte-CSRF", "1")],
         Body::empty(),
     )
@@ -1913,6 +1914,196 @@ async fn delete_room_enforces_owner_auth_shuts_down_actor_and_removes_db_files()
     )
     .await;
     assert_eq!(st, StatusCode::NOT_FOUND);
+
+    maitre.shutdown_all().await;
+}
+
+#[tokio::test]
+async fn maitre_d_update_account_profile() {
+    // spec: ARCHITECTURE.md PUT /maitre-d/account
+    let dir = TempDir::new().unwrap();
+    let cfg = test_config(&dir);
+    let maitre = MaitreD::open(cfg, b"test-pepper".to_vec()).unwrap();
+    let app = maitre.router();
+
+    // Register Alice without an icon
+    let (st, _, b) = send(
+        &app,
+        Method::POST,
+        "/maitre-d/register",
+        vec![("Content-Type", "application/toml")],
+        "username = \"alice\"\npassword = \"secret\"\ndispname = \"Alice\"\n",
+    )
+    .await;
+    assert_eq!(st, StatusCode::CREATED);
+    let reg: RegisterResponse = parse_toml(&b);
+    assert_eq!(reg.icon, None);
+
+    // Authenticate
+    let (st, _, b) = send(
+        &app,
+        Method::POST,
+        "/maitre-d/auth",
+        vec![("Content-Type", "application/toml")],
+        "username = \"alice\"\npassword = \"secret\"\n",
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    let auth: AuthResponse = parse_toml(&b);
+    let bearer = format!("Bearer {}", auth.session_id.to_hex());
+
+    // CSRF check: PUT without Content-Type application/toml or X-Alhalte-CSRF -> 403
+    let (st, _, _) = send(
+        &app,
+        Method::PUT,
+        "/maitre-d/account",
+        vec![("Authorization", &bearer), ("Content-Type", "text/plain")],
+        "dispname = \"Hack\"\n",
+    )
+    .await;
+    assert_eq!(st, StatusCode::FORBIDDEN);
+
+    // Unauthenticated -> 401
+    let (st, _, _) = send(
+        &app,
+        Method::PUT,
+        "/maitre-d/account",
+        vec![("Content-Type", "application/toml")],
+        "dispname = \"Anon\"\n",
+    )
+    .await;
+    assert_eq!(st, StatusCode::UNAUTHORIZED);
+
+    // Empty/whitespace dispname -> 400
+    let (st, _, _) = send(
+        &app,
+        Method::PUT,
+        "/maitre-d/account",
+        vec![
+            ("Authorization", &bearer),
+            ("Content-Type", "application/toml"),
+        ],
+        "dispname = \"   \"\n",
+    )
+    .await;
+    assert_eq!(st, StatusCode::BAD_REQUEST);
+
+    // Invalid base64 icon -> 400
+    let (st, _, _) = send(
+        &app,
+        Method::PUT,
+        "/maitre-d/account",
+        vec![
+            ("Authorization", &bearer),
+            ("Content-Type", "application/toml"),
+        ],
+        "icon = \"!!!not-base64!!!\"\n",
+    )
+    .await;
+    assert_eq!(st, StatusCode::BAD_REQUEST);
+
+    // Update dispname + upload icon
+    let icon1_bytes = b"RIFFwebp-icon-v1";
+    let icon1_uri = format!("data:image/webp;base64,{}", STANDARD.encode(icon1_bytes));
+    let (st, _, b) = send(
+        &app,
+        Method::PUT,
+        "/maitre-d/account",
+        vec![
+            ("Authorization", &bearer),
+            ("Content-Type", "application/toml"),
+        ],
+        format!("dispname = \"Alice Updated\"\nicon = \"{icon1_uri}\"\n"),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    let updated: CurrentResponse = parse_toml(&b);
+    assert_eq!(updated.user_id, reg.user_id);
+    assert_eq!(updated.username, "alice");
+    assert_eq!(updated.dispname, "Alice Updated");
+    assert_eq!(updated.expired_at, auth.expired_at);
+    let expected_tin1 = TinId::hash_bytes(icon1_bytes);
+    assert_eq!(updated.icon, Some(expected_tin1));
+
+    // Verify cellar stored icon with filename = "icon.webp"
+    assert_eq!(
+        maitre.cellar().download(expected_tin1).unwrap(),
+        icon1_bytes
+    );
+    let tins = maitre.cellar().list(reg.user_id).unwrap();
+    let icon1_meta = tins.iter().find(|t| t.tin_id == expected_tin1).unwrap();
+    assert!(icon1_meta.meta.contains("filename = \"icon.webp\""));
+
+    // Update dispname only -> preserves existing icon
+    let (st, _, b) = send(
+        &app,
+        Method::PUT,
+        "/maitre-d/account",
+        vec![
+            ("Authorization", &bearer),
+            ("Content-Type", "application/toml"),
+        ],
+        "dispname = \"Alice v2\"\n",
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    let updated2: CurrentResponse = parse_toml(&b);
+    assert_eq!(updated2.dispname, "Alice v2");
+    assert_eq!(updated2.icon, Some(expected_tin1));
+
+    // Replace icon with raw base64 (preserving dispname)
+    let icon2_bytes = b"RIFFwebp-icon-v2";
+    let icon2_b64 = STANDARD.encode(icon2_bytes);
+    let (st, _, b) = send(
+        &app,
+        Method::PUT,
+        "/maitre-d/account",
+        vec![
+            ("Authorization", &bearer),
+            ("Content-Type", "application/toml"),
+        ],
+        format!("icon = \"{icon2_b64}\"\n"),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    let updated3: CurrentResponse = parse_toml(&b);
+    let expected_tin2 = TinId::hash_bytes(icon2_bytes);
+    assert_eq!(updated3.dispname, "Alice v2");
+    assert_eq!(updated3.icon, Some(expected_tin2));
+    assert_eq!(
+        maitre.cellar().download(expected_tin2).unwrap(),
+        icon2_bytes
+    );
+
+    // Clear icon with ""
+    let (st, _, b) = send(
+        &app,
+        Method::PUT,
+        "/maitre-d/account",
+        vec![
+            ("Authorization", &bearer),
+            ("Content-Type", "application/toml"),
+        ],
+        "icon = \"\"\n",
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    let cleared: CurrentResponse = parse_toml(&b);
+    assert_eq!(cleared.dispname, "Alice v2");
+    assert_eq!(cleared.icon, None);
+
+    // GET /maitre-d/current reflects cleared icon and updated dispname
+    let (st, _, b) = send(
+        &app,
+        Method::GET,
+        "/maitre-d/current",
+        vec![("Authorization", &bearer)],
+        Body::empty(),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    let cur: CurrentResponse = parse_toml(&b);
+    assert_eq!(cur, cleared);
 
     maitre.shutdown_all().await;
 }

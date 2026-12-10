@@ -260,7 +260,10 @@ pub fn export_room_toml(room: &RoomExportInput) -> Result<RoomTomlBundle, Orfevr
     let roomdata_toml = if room.roomdata_toml.trim().is_empty() {
         let mut rd = toml::map::Map::new();
         rd.insert("name".into(), toml::Value::String(room.name.clone()));
-        rd.insert("room_id".into(), toml::Value::String(room.room_id.to_hex()));
+        rd.insert(
+            "room_id".into(),
+            toml::Value::String(room.room_id.to_string()),
+        );
         let mut lobby_ns = toml::map::Map::new();
         lobby_ns.insert("roomdata".into(), toml::Value::Table(rd));
         let mut arg_ns = toml::map::Map::new();

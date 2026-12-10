@@ -123,12 +123,147 @@ impl TinId {
     }
 }
 
-define_byte_id!(
-    /// 128-bit room identifier.
-    RoomId,
-    16,
-    "room_id"
-);
+const BASE64URL_ALPHABET: &[u8; 64] =
+    b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
+
+const fn decode_base64url_sextet(b: u8) -> Option<u8> {
+    match b {
+        b'A'..=b'Z' => Some(b - b'A'),
+        b'a'..=b'z' => Some(b - b'a' + 26),
+        b'0'..=b'9' => Some(b - b'0' + 52),
+        b'-' => Some(62),
+        b'_' => Some(63),
+        _ => None,
+    }
+}
+
+/// 64-bit room identifier (upper 10 bits zero-padded, 54-bit entropy,
+/// encoded as 9-character unpadded URL-safe Base64 `[A-Za-z0-9_-]{9}`).
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct RoomId(pub [u8; 8]);
+
+impl RoomId {
+    /// Byte length of this identifier.
+    pub const LEN: usize = 8;
+
+    /// Character length of the unpadded URL-safe Base64 representation.
+    pub const CHAR_LEN: usize = 9;
+
+    /// Constructs a `RoomId` from raw 8 bytes, zeroing the upper 10 bits so
+    /// the 54-bit invariant always holds.
+    #[must_use]
+    pub const fn from_raw(mut bytes: [u8; 8]) -> Self {
+        bytes[0] = 0;
+        bytes[1] &= 0x3f;
+        Self(bytes)
+    }
+
+    /// Constructs a `RoomId` from a big-endian `u64`, rejecting values whose
+    /// upper 10 bits are non-zero (`value >= (1 << 54)`).
+    pub fn from_u64(value: u64) -> Result<Self, CoreError> {
+        if (value >> 54) != 0 {
+            return Err(CoreError::InvalidId {
+                kind: "room_id",
+                reason: "upper 10 bits must be zero (54-bit limit)".to_string(),
+            });
+        }
+        Ok(Self(value.to_be_bytes()))
+    }
+
+    /// Returns the underlying raw bytes.
+    #[must_use]
+    pub const fn as_bytes(&self) -> &[u8; 8] {
+        &self.0
+    }
+
+    /// Returns the big-endian `u64` value.
+    #[must_use]
+    pub const fn as_u64(self) -> u64 {
+        u64::from_be_bytes(self.0)
+    }
+
+    /// Constructs a `RoomId` from a byte slice, checking exact 8-byte length
+    /// and that the upper 10 bits are zero.
+    pub fn from_slice(slice: &[u8]) -> Result<Self, CoreError> {
+        let arr: [u8; 8] = slice.try_into().map_err(|_| CoreError::InvalidId {
+            kind: "room_id",
+            reason: format!("expected 8 bytes, got {}", slice.len()),
+        })?;
+        Self::from_u64(u64::from_be_bytes(arr))
+    }
+
+    /// Encodes the 54-bit room identifier as a 9-character unpadded URL-safe Base64 string.
+    #[must_use]
+    pub fn to_base64url(&self) -> String {
+        let v = u64::from_be_bytes(self.0);
+        let mut out = String::with_capacity(Self::CHAR_LEN);
+        for i in 0..Self::CHAR_LEN {
+            let idx = ((v >> (48 - i * 6)) & 0x3f) as usize;
+            out.push(char::from(BASE64URL_ALPHABET[idx]));
+        }
+        out
+    }
+
+    /// Encodes the identifier as a 16-character lowercase hex string.
+    #[must_use]
+    pub fn to_hex(&self) -> String {
+        hex::encode(self.0)
+    }
+}
+
+impl fmt::Display for RoomId {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.to_base64url())
+    }
+}
+
+impl fmt::Debug for RoomId {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "RoomId({})", self.to_base64url())
+    }
+}
+
+impl FromStr for RoomId {
+    type Err = CoreError;
+
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        let bytes = s.as_bytes();
+        if bytes.len() != Self::CHAR_LEN {
+            return Err(CoreError::InvalidId {
+                kind: "room_id",
+                reason: format!(
+                    "expected {} base64url chars, got {}",
+                    Self::CHAR_LEN,
+                    bytes.len()
+                ),
+            });
+        }
+        let mut v = 0u64;
+        for &b in bytes {
+            let Some(sextet) = decode_base64url_sextet(b) else {
+                return Err(CoreError::InvalidId {
+                    kind: "room_id",
+                    reason: format!("invalid base64url byte 0x{b:02x}"),
+                });
+            };
+            v = (v << 6) | u64::from(sextet);
+        }
+        Ok(Self(v.to_be_bytes()))
+    }
+}
+
+impl Serialize for RoomId {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_str(&self.to_base64url())
+    }
+}
+
+impl<'de> Deserialize<'de> for RoomId {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let s = String::deserialize(deserializer)?;
+        s.parse().map_err(serde::de::Error::custom)
+    }
+}
 
 define_byte_id!(
     /// 128-bit user account identifier.
@@ -153,9 +288,12 @@ define_byte_id!(
 
 #[cfg(feature = "rand")]
 impl RoomId {
-    /// Generates a cryptographically random `RoomId`.
+    /// Generates a cryptographically random 54-bit `RoomId` (upper 10 bits zeroed).
     pub fn random() -> Result<Self, CoreError> {
-        fill_random::<16>().map(Self)
+        let mut bytes = fill_random::<8>()?;
+        bytes[0] = 0;
+        bytes[1] &= 0x3f;
+        Ok(Self(bytes))
     }
 }
 

@@ -591,7 +591,7 @@ fn exotique_ccfolia_character_and_room_zip_conversion() {
 fn emporter_scene_and_room_toml_and_html_export() {
     // spec: ARCHITECTURE.md / Cutlery / orfevre / emporter
     let alice = uid(1);
-    let room_id = RoomId::from_raw([0x42; 16]);
+    let room_id = RoomId::from_u64(0x42).unwrap();
     let s1 = SceneExportInput {
         manifest_id: ManifestId(1),
         name: "Scene <One>".into(),
@@ -675,6 +675,8 @@ fn emporter_scene_and_room_toml_and_html_export() {
 
     let room_toml = export_room_toml(&room).unwrap();
     assert!(room_toml.files.contains_key("roomdata.toml"));
+    assert!(room_toml.files["roomdata.toml"].contains(&format!("room_id = \"{room_id}\"")));
+    assert_eq!(room_id.to_string(), "AAAAAAABC");
     assert!(room_toml.files.contains_key("metrograph.toml"));
     assert!(
         room_toml

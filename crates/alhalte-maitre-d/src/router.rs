@@ -37,12 +37,13 @@ use crate::types::{
     CurrentResponse, ManifestListItem, ManifestListResponse, ManifestNewResponse, NewRoomRequest,
     NewRoomResponse, RegisterRequest, RegisterResponse, RequirementResponse, RoomListResponse,
     SnapshotGetRequest, SnapshotGetResponse, SnapshotItem, SnapshotTakeRequest,
-    SnapshotTakeResponse, StateMutateRequest, StateMutateResponse, StateReadResponse, UserProfile,
-    UsersBatchRequest, UsersBatchResponse,
+    SnapshotTakeResponse, StateMutateRequest, StateMutateResponse, StateReadResponse,
+    UpdateAccountRequest, UserProfile, UsersBatchRequest, UsersBatchResponse,
 };
 
 const MAX_USERS_BATCH: usize = 128;
 const MAX_ROOM_META_BYTES: usize = 1024;
+const ICON_META: &str = "filename = \"icon.webp\"\nmimetype = \"image/webp\"\n";
 
 /// Builds the complete Axum [`Router`] for `maitre-d`, `cellar`, and `banquette` APIs.
 pub(crate) fn build_router(state: MaitreD) -> Router {
@@ -64,6 +65,10 @@ pub(crate) fn build_router(state: MaitreD) -> Router {
         )
         .route("/maitre-d/auth", post(handle_auth))
         .route("/maitre-d/current", get(handle_current))
+        .route(
+            "/maitre-d/account",
+            put(handle_update_account).layer(DefaultBodyLimit::max(register_limit)),
+        )
         .route("/maitre-d/logout", post(handle_logout))
         .route("/maitre-d/new-room", post(handle_new_room))
         .route(
@@ -190,6 +195,19 @@ fn decode_icon_base64(raw: &str) -> Result<Vec<u8>, MaitreDError> {
         .map_err(|e| MaitreDError::BadRequest(format!("invalid base64 icon: {e}")))
 }
 
+fn store_account_icon(
+    state: &MaitreD,
+    user_id: UserId,
+    bytes: &[u8],
+) -> Result<TinId, MaitreDError> {
+    let limit = state.cellar().config().bindable_bytes_limit();
+    let stored = state
+        .cellar()
+        .store_with_meta(user_id, bytes, ICON_META)
+        .map_err(|e| MaitreDError::from_cellar_store(e, bytes.len(), limit))?;
+    Ok(stored.tin_id)
+}
+
 // ---------------------------------------------------------------------------
 // maitre-d handlers
 // ---------------------------------------------------------------------------
@@ -245,16 +263,8 @@ async fn handle_register(
     let user_id = UserId::random()?;
     let pwdhash = hash_password(&req.password, state.pepper())?;
 
-    const ICON_META: &str = "filename = \"icon.webp\"\nmimetype = \"image/webp\"\n";
     let icon_tin = match icon_bytes {
-        Some(ref bytes) => {
-            let limit = state.cellar().config().bindable_bytes_limit();
-            let stored = state
-                .cellar()
-                .store_with_meta(user_id, bytes, ICON_META)
-                .map_err(|e| MaitreDError::from_cellar_store(e, bytes.len(), limit))?;
-            Some(stored.tin_id)
-        }
+        Some(ref bytes) => Some(store_account_icon(&state, user_id, bytes)?),
         None => None,
     };
 
@@ -326,6 +336,48 @@ async fn handle_current(
         .db()
         .find_profile_by_id(session.user_id)?
         .ok_or(MaitreDError::Unauthorized)?;
+
+    toml_response(
+        StatusCode::OK,
+        &CurrentResponse {
+            user_id: profile.user_id,
+            username: profile.username,
+            dispname: profile.dispname,
+            icon: profile.icon,
+            expired_at: session.expired_at,
+        },
+    )
+}
+
+async fn handle_update_account(
+    State(state): State<MaitreD>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> Result<Response, MaitreDError> {
+    let session = require_session(&state, &headers)?;
+    let req: UpdateAccountRequest = parse_toml_body(&body)?;
+    if let Some(ref dispname) = req.dispname
+        && dispname.trim().is_empty()
+    {
+        return Err(MaitreDError::BadRequest(
+            "dispname must not be empty".into(),
+        ));
+    }
+
+    let icon_update = match req.icon.as_deref() {
+        None => None,
+        Some(raw) if raw.trim().is_empty() => Some(None),
+        Some(raw) => {
+            let bytes = decode_icon_base64(raw)?;
+            let tin_id = store_account_icon(&state, session.user_id, &bytes)?;
+            Some(Some(tin_id))
+        }
+    };
+
+    let profile =
+        state
+            .db()
+            .update_account_profile(session.user_id, req.dispname.as_deref(), icon_update)?;
 
     toml_response(
         StatusCode::OK,

@@ -4,7 +4,7 @@ use std::str::FromStr;
 
 use alhalte_core::{
     Address64, AuthTable, Head96, ManifestDoc, ManifestId, PermBits, PostMask, PostMaskTable,
-    RestaurantConfig, RoomAuth, TinId, UserId, default_root_manifest_toml,
+    RestaurantConfig, RoomAuth, RoomId, TinId, UserId, default_root_manifest_toml,
 };
 
 // spec: ARCHITECTURE.md#ID表現 TinId blake3 hash & shard prefix
@@ -15,6 +15,73 @@ fn tin_id_blake3_and_shard_prefix() {
     assert_eq!(hex_str.len(), 64);
     assert_eq!(tid.shard_prefix(), &hex_str[..2]);
     assert_eq!(TinId::from_str(&hex_str).unwrap(), tid);
+}
+
+// spec: ARCHITECTURE.md#ID表現 RoomId 64-bit (54-bit entropy + 10-bit zero padding) & 9-char Base64URL
+#[test]
+fn room_id_54bit_base64url_roundtrip() {
+    assert_eq!(RoomId::LEN, 8);
+    assert_eq!(RoomId::CHAR_LEN, 9);
+
+    let zero = RoomId::from_u64(0).unwrap();
+    assert_eq!(zero.to_base64url(), "AAAAAAAAA");
+    assert_eq!(zero.to_string(), "AAAAAAAAA");
+    assert_eq!(RoomId::from_str("AAAAAAAAA").unwrap(), zero);
+    assert_eq!(zero.to_hex(), "0000000000000000");
+
+    let max_54 = (1u64 << 54) - 1;
+    let max_rid = RoomId::from_u64(max_54).unwrap();
+    assert_eq!(max_rid.to_base64url(), "_________");
+    assert_eq!(RoomId::from_str("_________").unwrap(), max_rid);
+    assert_eq!(max_rid.as_u64(), max_54);
+
+    // URL-safe '-' (62) and '_' (63)
+    let mixed = RoomId::from_str("Ab09-_XYZ").unwrap();
+    assert_eq!(mixed.to_base64url(), "Ab09-_XYZ");
+    assert_eq!(format!("{mixed:?}"), "RoomId(Ab09-_XYZ)");
+    assert_eq!(RoomId::from_slice(mixed.as_bytes()).unwrap(), mixed);
+
+    // Serde TOML roundtrip uses 9-char Base64URL
+    #[derive(serde::Serialize, serde::Deserialize, PartialEq, Debug)]
+    struct Wrap {
+        room_id: RoomId,
+    }
+    let wrapped = Wrap { room_id: mixed };
+    let serialized = toml::to_string(&wrapped).unwrap();
+    assert!(serialized.contains("room_id = \"Ab09-_XYZ\""));
+    let parsed: Wrap = toml::from_str(&serialized).unwrap();
+    assert_eq!(parsed, wrapped);
+
+    // Upper 10 bits must be zero in from_u64 / from_slice; from_raw masks them
+    assert!(RoomId::from_u64(1u64 << 54).is_err());
+    assert!(RoomId::from_u64(u64::MAX).is_err());
+    assert!(RoomId::from_slice(&[0xff; 8]).is_err());
+    assert!(RoomId::from_slice(&[0u8; 7]).is_err());
+    let masked = RoomId::from_raw([0xff; 8]);
+    assert_eq!(masked, max_rid);
+    assert_eq!(masked.as_u64() >> 54, 0);
+
+    // Random RoomIds always have upper 10 bits zero and valid 9-char encoding
+    for _ in 0..32 {
+        let r = RoomId::random().unwrap();
+        assert_eq!(r.as_u64() >> 54, 0);
+        let s = r.to_base64url();
+        assert_eq!(s.len(), 9);
+        assert!(
+            s.bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+        );
+        assert_eq!(RoomId::from_str(&s).unwrap(), r);
+    }
+
+    // Reject wrong length and invalid characters
+    assert!(RoomId::from_str("").is_err());
+    assert!(RoomId::from_str("AAAAAAAA").is_err());
+    assert!(RoomId::from_str("AAAAAAAAAA").is_err());
+    assert!(RoomId::from_str(&"0".repeat(32)).is_err());
+    assert!(RoomId::from_str("ABCD+EFGH").is_err());
+    assert!(RoomId::from_str("ABCD/EFGH").is_err());
+    assert!(RoomId::from_str("ABCDEFGH=").is_err());
 }
 
 // spec: ARCHITECTURE.md#ID表現 Address64 & Head96 roundtrip

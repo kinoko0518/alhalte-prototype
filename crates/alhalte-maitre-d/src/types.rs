@@ -123,6 +123,16 @@ pub struct CurrentResponse {
     pub expired_at: i64,
 }
 
+/// Request payload for `PUT /maitre-d/account`.
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(default)]
+pub struct UpdateAccountRequest {
+    /// Updated public display name (when omitted, keeps existing).
+    pub dispname: Option<String>,
+    /// Updated icon (`""` clears existing icon; base64 or `data:<mime>;base64,...` replaces it; omitted keeps existing).
+    pub icon: Option<String>,
+}
+
 /// Request payload for `POST /maitre-d/new-room`.
 #[derive(Clone, Debug, Default, Deserialize)]
 #[serde(default)]
@@ -134,14 +144,14 @@ pub struct NewRoomRequest {
 /// Response payload for `POST /maitre-d/new-room`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct NewRoomResponse {
-    /// Newly created 128-bit `RoomId`.
+    /// Newly created 64-bit `RoomId` (54-bit entropy, 9-char Base64URL).
     pub room_id: RoomId,
 }
 
 /// Single room summary entry returned by `GET /maitre-d/list`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RoomSummary {
-    /// 128-bit `RoomId`.
+    /// 64-bit `RoomId` (54-bit entropy, 9-char Base64URL).
     pub room_id: RoomId,
     /// Stored room metadata text.
     pub room_meta: String,

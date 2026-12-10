@@ -202,6 +202,59 @@ impl MaitreDDb {
         .transpose()
     }
 
+    /// Updates `dispname` and/or `icon` for an existing account and returns the updated [`UserProfile`].
+    pub(crate) fn update_account_profile(
+        &self,
+        user_id: UserId,
+        dispname: Option<&str>,
+        icon: Option<Option<TinId>>,
+    ) -> Result<UserProfile, MaitreDError> {
+        let mut conn = self.lock()?;
+        let tx = conn.transaction()?;
+        let row = tx
+            .query_row(
+                "SELECT username, dispname, icon FROM accounts WHERE user_id = ?1",
+                [user_id.as_bytes().as_slice()],
+                |r| {
+                    let username: String = r.get(0)?;
+                    let dispname: String = r.get(1)?;
+                    let icon_bytes: Option<Vec<u8>> = r.get(2)?;
+                    Ok((username, dispname, icon_bytes))
+                },
+            )
+            .optional()?;
+
+        let Some((username, current_dispname, current_icon_bytes)) = row else {
+            return Err(MaitreDError::Unauthorized);
+        };
+
+        let current_icon = match current_icon_bytes {
+            Some(b) => Some(TinId::from_slice(&b)?),
+            None => None,
+        };
+        let next_dispname = dispname.unwrap_or(&current_dispname).to_string();
+        let next_icon = match icon {
+            Some(v) => v,
+            None => current_icon,
+        };
+
+        if dispname.is_some() || icon.is_some() {
+            let icon_blob: Option<&[u8]> = next_icon.as_ref().map(|t| t.as_bytes().as_slice());
+            tx.execute(
+                "UPDATE accounts SET dispname = ?1, icon = ?2 WHERE user_id = ?3",
+                params![next_dispname, icon_blob, user_id.as_bytes().as_slice()],
+            )?;
+        }
+        tx.commit()?;
+
+        Ok(UserProfile {
+            user_id,
+            username,
+            dispname: next_dispname,
+            icon: next_icon,
+        })
+    }
+
     /// Resolves public profiles for up to 128 `user_ids`, skipping missing accounts.
     pub(crate) fn resolve_profiles_batch(
         &self,
