@@ -470,6 +470,11 @@
     bind:open={logOpen}
     {isPortrait}
     sceneName={store.activeScene?.name ?? store.roomName}
+    canRenameScene={Boolean(
+      store.activeScene &&
+        store.activeScene.manifestId !== ROOT_MANIFEST_ID &&
+        store.canWriteRoom,
+    )}
     localTabs={store.activeScene?.localTabs ?? []}
     globalTabs={store.globalTabs}
     activeTabAddr={store.activeTabAddr}
@@ -500,6 +505,10 @@
     onAttachFile={() => openAssetPicker('attachment', 'all')}
     onOpenSceneSplit={() => {
       sceneSplitOpen = true;
+    }}
+    onRenameScene={async (nextName) => {
+      if (!store.activeSceneId) return;
+      await store.renameScene(store.activeSceneId, nextName);
     }}
   />
 
@@ -570,6 +579,10 @@
     {store}
     onOpenSceneSplit={() => {
       sceneSplitOpen = true;
+    }}
+    onRenameScene={async (nextName) => {
+      if (!store.activeSceneId) return;
+      await store.renameScene(store.activeSceneId, nextName);
     }}
   />
 
@@ -693,7 +706,7 @@
   .room-shell {
     position: relative;
     display: flex;
-    width: 100vw;
+    width: 100%;
     height: 100dvh;
     overflow: hidden;
     background: var(--np-color-background);

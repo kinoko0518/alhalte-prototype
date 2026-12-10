@@ -1502,6 +1502,18 @@ export function createRoomStore(roomId: string, api: AlhalteApi) {
     return id;
   }
 
+  async function renameScene(sceneManifestId: string, nextName: string): Promise<void> {
+    const id = formatManifestId(sceneManifestId);
+    const scene = scenes.find((s) => s.manifestId === id);
+    if (!scene || !scene.tabletopStateAddr) return;
+    const trimmed = nextName.trim();
+    if (trimmed) {
+      await mutateState(scene.tabletopStateAddr, { name: trimmed }, []);
+    } else {
+      await mutateState(scene.tabletopStateAddr, {}, ['name']);
+    }
+  }
+
   function updatePanelOrPiece(
     sceneManifestId: string,
     kind: 'panel' | 'piece',
@@ -1852,6 +1864,7 @@ export function createRoomStore(roomId: string, api: AlhalteApi) {
     deleteMessage,
     mutateState,
     createScene,
+    renameScene,
     splitScenes,
     createCharacter,
     importCcfoliaCharacter,

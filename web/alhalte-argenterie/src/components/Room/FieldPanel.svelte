@@ -465,6 +465,10 @@
           </div>
         {/if}
 
+        {#if item.kind === 'piece'}
+          <span class="field-piece-name" title={item.label}>{item.label}</span>
+        {/if}
+
         {#if item.locked}
           <span class="field-lock-badge" aria-label="固定中">
             <Icon>lock</Icon>
@@ -562,6 +566,30 @@
     cursor: move;
     outline: none;
     transition: left 200ms ease-out, top 200ms ease-out;
+  }
+
+  .field-piece {
+    overflow: visible;
+  }
+
+  .field-piece-name {
+    position: absolute;
+    left: 50%;
+    top: calc(100% + 4px);
+    transform: translateX(-50%);
+    max-width: max(100%, 10rem);
+    padding: 0.125rem 0.5rem;
+    border-radius: var(--np-shape-corner-full);
+    background-color: color-mix(in srgb, var(--np-color-surface-container-highest) 92%, transparent);
+    color: var(--np-color-on-surface);
+    font-size: 0.75rem;
+    font-weight: 600;
+    line-height: 1.25;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    pointer-events: none;
+    box-shadow: var(--np-elevation-1);
   }
 
   .field-item-locked {

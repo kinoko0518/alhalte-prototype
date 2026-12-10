@@ -47,7 +47,10 @@
   }: Props = $props();
 
   let composerText = $state('');
+  let composerCursor = $state(0);
   let composerFocused = $state(false);
+  let paletteDismissedText = $state<string | null>(null);
+  let paletteActiveIdx = $state(0);
   let composerFrameEl = $state<HTMLDivElement | undefined>(undefined);
   let composerInputAreaEl = $state<HTMLDivElement | undefined>(undefined);
   let composerPlusAreaEl = $state<HTMLDivElement | undefined>(undefined);
@@ -258,6 +261,68 @@
     return candidates.length > 0 ? { query, candidates } : null;
   });
 
+  function syncComposerCursor(): void {
+    const el = composerInputEl;
+    if (!el) return;
+    composerCursor = el.selectionStart ?? composerText.length;
+  }
+
+  // Chat-palette autocomplete: active when cursor is on the first line
+  const paletteLines = $derived.by<string[]>(() => {
+    const raw = selectedCharacter?.chatPalette ?? '';
+    if (!raw.trim()) return [];
+    const seen = new Set<string>();
+    const out: string[] = [];
+    for (const line of raw.split(/\r?\n/)) {
+      const trimmed = line.trim();
+      if (trimmed && !seen.has(trimmed)) {
+        seen.add(trimmed);
+        out.push(trimmed);
+      }
+    }
+    return out;
+  });
+
+  const isCursorOnFirstLine = $derived(!composerText.slice(0, composerCursor).includes('\n'));
+  const firstLineQuery = $derived.by(() => {
+    const nl = composerText.indexOf('\n');
+    return (nl >= 0 ? composerText.slice(0, nl) : composerText).trim();
+  });
+
+  const paletteMatch = $derived.by(() => {
+    if (mentionMatch || !composerFocused || !isCursorOnFirstLine) return null;
+    if (paletteLines.length === 0 || !firstLineQuery) return null;
+    if (paletteDismissedText === firstLineQuery) return null;
+    const q = firstLineQuery.toLowerCase();
+    const candidates = paletteLines
+      .filter((line) => line.toLowerCase().includes(q))
+      .slice(0, 12);
+    if (candidates.length === 0) return null;
+    if (candidates.length === 1 && candidates[0] === firstLineQuery) return null;
+    return { query: firstLineQuery, candidates };
+  });
+
+  $effect(() => {
+    const len = paletteMatch?.candidates.length ?? 0;
+    if (paletteActiveIdx >= len) {
+      paletteActiveIdx = 0;
+    }
+  });
+
+  function applyPaletteLine(line: string): void {
+    const nl = composerText.indexOf('\n');
+    const rest = nl >= 0 ? composerText.slice(nl) : '';
+    composerText = `${line}${rest}`;
+    composerCursor = line.length;
+    paletteDismissedText = line.trim();
+    void tick().then(() => {
+      if (composerInputEl) {
+        composerInputEl.focus();
+        composerInputEl.setSelectionRange(line.length, line.length);
+      }
+    });
+  }
+
   function insertMentionFilename(filename: string): void {
     composerText = composerText.replace(
       /(^|\s)@[^\s]*$/,
@@ -317,6 +382,30 @@
   }
 
   function handleComposerKeydown(event: KeyboardEvent): void {
+    if (paletteMatch && paletteMatch.candidates.length > 0 && !event.isComposing) {
+      if (event.key === 'ArrowDown') {
+        event.preventDefault();
+        paletteActiveIdx = (paletteActiveIdx + 1) % paletteMatch.candidates.length;
+        return;
+      }
+      if (event.key === 'ArrowUp') {
+        event.preventDefault();
+        paletteActiveIdx =
+          (paletteActiveIdx - 1 + paletteMatch.candidates.length) %
+          paletteMatch.candidates.length;
+        return;
+      }
+      if (event.key === 'Tab') {
+        event.preventDefault();
+        applyPaletteLine(paletteMatch.candidates[paletteActiveIdx] ?? paletteMatch.candidates[0]);
+        return;
+      }
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        paletteDismissedText = firstLineQuery;
+        return;
+      }
+    }
     if (event.key === 'Enter' && !event.shiftKey && !event.isComposing) {
       event.preventDefault();
       void handleSend();
@@ -335,6 +424,22 @@
           >
             {#snippet start()}<Icon>attach_file</Icon>{/snippet}
             @{candidate.name}
+          </ListItem>
+        {/each}
+      </List>
+    </div>
+  {:else if paletteMatch}
+    <div class="mention-suggestions" role="listbox" aria-label="チャットパレット候補">
+      <List>
+        {#each paletteMatch.candidates as line, idx (line)}
+          <ListItem
+            type="button"
+            selected={idx === paletteActiveIdx}
+            onpointerdown={(e) => e.preventDefault()}
+            onclick={() => applyPaletteLine(line)}
+          >
+            {#snippet start()}<Icon>casino</Icon>{/snippet}
+            {line}
           </ListItem>
         {/each}
       </List>
@@ -396,7 +501,14 @@
           aria-label={canWriteActiveTab
             ? `${effectiveSpeakerName}として発言`
             : 'このタブへの書き込み権限がありません'}
-          onfocus={() => (composerFocused = true)}
+          onfocus={() => {
+            composerFocused = true;
+            syncComposerCursor();
+          }}
+          oninput={syncComposerCursor}
+          onclick={syncComposerCursor}
+          onkeyup={syncComposerCursor}
+          onselect={syncComposerCursor}
           onkeydown={handleComposerKeydown}
           class="composer-textarea"
         ></textarea>

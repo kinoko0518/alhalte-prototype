@@ -144,6 +144,8 @@
 
   .novel-standing {
     align-self: flex-start;
+    width: auto;
+    height: auto;
     max-height: min(46vh, 26rem);
     max-width: min(60%, 20rem);
     margin-bottom: -1.25rem;

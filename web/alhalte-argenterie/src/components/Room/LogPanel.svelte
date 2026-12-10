@@ -25,6 +25,7 @@
     open?: boolean;
     isPortrait?: boolean;
     sceneName?: string;
+    canRenameScene?: boolean;
     localTabs?: LogTabRef[];
     globalTabs?: LogTabRef[];
     activeTabAddr?: string;
@@ -49,13 +50,14 @@
     onAttachFile?: () => void | string | string[] | Promise<void | string | string[]>;
     onOpenSceneSplit?: () => void;
     onOpenMetro?: (anchorEl?: HTMLElement) => void;
+    onRenameScene?: (nextName: string) => void | Promise<void>;
   }
 </script>
 
 <script lang="ts">
   import { tick } from 'svelte';
   import { stringify as stringifyToml } from 'smol-toml';
-  import { Button, Divider, IconButton, MenuItem, Sheet, Snackbar } from 'noph-ui';
+  import { Button, Divider, IconButton, MenuItem, Sheet, Snackbar, TextField } from 'noph-ui';
   import { Icon } from 'noph-ui/icons';
   import AdaptiveMenu from '../ui/AdaptiveMenu.svelte';
   import LogComposer from './LogComposer.svelte';
@@ -66,6 +68,7 @@
     open = $bindable(true),
     isPortrait = false,
     sceneName = '',
+    canRenameScene = false,
     localTabs = [],
     globalTabs = [],
     activeTabAddr = $bindable(''),
@@ -90,6 +93,7 @@
     onAttachFile,
     onOpenSceneSplit,
     onOpenMetro,
+    onRenameScene,
   }: LogPanelProps = $props();
 
   // ===========================================================================
@@ -447,6 +451,44 @@
     const target = messageListEl?.querySelector<HTMLElement>(`[data-head="${CSS.escape(head)}"]`);
     target?.scrollIntoView({ behavior: 'smooth', block: 'center' });
   }
+
+  // Inline Scene Rename in Header
+  let editingSceneName = $state(false);
+  let sceneNameDraft = $state('');
+  let savingSceneName = $state(false);
+  let sceneNameInputEl = $state<HTMLInputElement | HTMLTextAreaElement | undefined>(undefined);
+
+  function startEditingSceneName(): void {
+    if (!canRenameScene) return;
+    sceneNameDraft = sceneName;
+    editingSceneName = true;
+    void tick().then(() => {
+      sceneNameInputEl?.focus();
+    });
+  }
+
+  async function commitSceneName(): Promise<void> {
+    if (!editingSceneName || savingSceneName) return;
+    const trimmed = sceneNameDraft.trim();
+    editingSceneName = false;
+    if (trimmed === sceneName.trim()) return;
+    savingSceneName = true;
+    try {
+      await onRenameScene?.(trimmed);
+    } finally {
+      savingSceneName = false;
+    }
+  }
+
+  function handleSceneNameKeydown(event: KeyboardEvent): void {
+    if (event.key === 'Enter' && !event.isComposing) {
+      event.preventDefault();
+      void commitSceneName();
+    } else if (event.key === 'Escape') {
+      event.preventDefault();
+      editingSceneName = false;
+    }
+  }
 </script>
 
 {#snippet panelBody()}
@@ -464,7 +506,33 @@
         </IconButton>
       </div>
 
-      <h2 class="log-header-title" title={sceneName}>{sceneName || 'ログ'}</h2>
+      {#if editingSceneName}
+        <div class="log-header-title-edit">
+          <TextField
+            variant="outlined"
+            bind:value={sceneNameDraft}
+            bind:inputElement={sceneNameInputEl}
+            aria-label="シーン名"
+            placeholder="シーン名（空欄で無題）"
+            disabled={savingSceneName}
+            onblur={() => void commitSceneName()}
+            onkeydown={handleSceneNameKeydown}
+          />
+        </div>
+      {:else if canRenameScene}
+        <Button
+          type="button"
+          variant="text"
+          size="s"
+          class="log-header-title-btn"
+          title="クリックしてシーン名を変更"
+          onclick={startEditingSceneName}
+        >
+          <span class="log-header-title-text">{sceneName || 'ログ'}</span>
+        </Button>
+      {:else}
+        <h2 class="log-header-title" title={sceneName}>{sceneName || 'ログ'}</h2>
+      {/if}
 
       <div class="log-header-right">
         <IconButton
@@ -819,6 +887,28 @@
     text-overflow: ellipsis;
     white-space: nowrap;
     color: var(--np-color-on-surface);
+  }
+
+  :global(.log-header-title-btn) {
+    flex: 1;
+    min-width: 0;
+    max-width: 100%;
+    justify-content: center;
+    --np-button-label-text-color: var(--np-color-on-surface);
+  }
+
+  .log-header-title-text {
+    display: block;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-size: 1rem;
+    font-weight: 600;
+  }
+
+  .log-header-title-edit {
+    flex: 1;
+    min-width: 0;
   }
 
   /* Tab Bar */

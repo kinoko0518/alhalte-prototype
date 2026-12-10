@@ -1077,6 +1077,10 @@
     --np-dialog-container-width: 48rem;
   }
 
+  :global(.character-edit-dialog .np-dialog-scroller) {
+    overflow-x: hidden;
+  }
+
   :global(.char-delete-icon-btn) {
     margin-inline-end: auto;
     color: var(--np-color-error);
@@ -1097,6 +1101,18 @@
     flex-direction: column;
     gap: 1rem;
     padding-block: 0.5rem;
+    min-width: 0;
+    max-width: 100%;
+    box-sizing: border-box;
+  }
+
+  .char-edit-body :global(.np-text-field),
+  .char-edit-body :global(.np-field),
+  .char-edit-body :global(input),
+  .char-edit-body :global(textarea) {
+    min-width: 0;
+    max-width: 100%;
+    box-sizing: border-box;
   }
 
   .error-banner {
@@ -1262,7 +1278,7 @@
 
   .two-col-fields {
     display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(12rem, 1fr));
+    grid-template-columns: repeat(auto-fit, minmax(min(12rem, 100%), 1fr));
     gap: 0.75rem;
   }
 
@@ -1270,6 +1286,7 @@
     display: flex;
     flex-direction: column;
     gap: 0.5rem;
+    min-width: 0;
   }
 
   .dynamic-group-header {
@@ -1283,18 +1300,19 @@
     display: grid;
     gap: 0.5rem;
     align-items: center;
+    min-width: 0;
   }
 
   .status-row {
-    grid-template-columns: 1.4fr 1fr 1fr auto;
+    grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr) minmax(0, 1fr) auto;
   }
 
   .param-row {
-    grid-template-columns: 1fr 1fr auto;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto;
   }
 
   .emotion-row {
-    grid-template-columns: 1fr auto auto;
+    grid-template-columns: minmax(0, 1fr) auto auto;
   }
 
   .emotion-tin-cell {
