@@ -4,13 +4,13 @@
     name: string;
     templateSceneId: string | null;
     isSecret: boolean;
-    characterIds: string[];
+    userIds: string[];
   }
 
   export interface SceneSplitConfirmPayload {
     sourceSceneId: string;
     newScenes: SplitNewSceneDraft[];
-    remainingCharactersByExistingScene: Record<string, string[]>;
+    remainingUsersByExistingScene: Record<string, string[]>;
   }
 </script>
 
@@ -31,10 +31,11 @@
     Switch,
   } from 'noph-ui';
   import { Icon } from 'noph-ui/icons';
-  import type { RoomStore } from '../../lib/roomStore.svelte';
-  import type { CharacterView, SceneView } from '../../lib/types';
+  import { formatManifestId, type RoomStore } from '../../lib/roomStore.svelte';
+  import type { SceneView, UserProfile } from '../../lib/types';
   import {
     applyMenuPosition,
+    bindManualPopoverDismiss,
     getMenuPositionStyle,
     type MenuPositionOptions,
   } from '../../utils/menuPosition';
@@ -43,7 +44,7 @@
     open?: boolean;
     store?: RoomStore;
     scenes?: SceneView[];
-    characters?: CharacterView[];
+    users?: UserProfile[];
     sourceSceneId?: string;
     onConfirmSplit?: (payload: SceneSplitConfirmPayload) => void | Promise<void>;
     onCancel?: () => void;
@@ -60,43 +61,76 @@
     open = $bindable(false),
     store,
     scenes: propScenes,
-    characters: propCharacters,
+    users: propUsers,
     sourceSceneId: propSourceSceneId,
     onConfirmSplit,
     onCancel,
   }: Props = $props();
 
   const resolvedScenes = $derived(propScenes ?? store?.scenes ?? []);
-  const resolvedCharacters = $derived(propCharacters ?? store?.characters ?? []);
 
   // DAG head scenes only: scenes whose manifestId does not appear in any other scene's parents
   const headScenes = $derived.by(() => {
     const parentIdSet = new Set<string>();
     for (const scene of resolvedScenes) {
-      const selfId = scene.manifestId.toLowerCase();
+      const selfId = formatManifestId(scene.manifestId);
       for (const pid of scene.parents) {
-        const norm = pid.toLowerCase();
+        const norm = formatManifestId(pid);
         if (norm !== selfId) {
           parentIdSet.add(norm);
         }
       }
     }
     const heads = resolvedScenes.filter(
-      (s) => !parentIdSet.has(s.manifestId.toLowerCase()),
+      (s) => !parentIdSet.has(formatManifestId(s.manifestId)),
     );
     return heads.length > 0 ? heads : resolvedScenes;
   });
 
+  const resolvedUsers = $derived.by<UserProfile[]>(() => {
+    if (propUsers && propUsers.length > 0) {
+      return propUsers;
+    }
+    if (!store) return [];
+    const idSet = new Set<string>();
+    for (const uid of store.roomMemberUserIds ?? []) {
+      if (uid) idSet.add(uid);
+    }
+    for (const uid of Object.keys(store.userProfiles ?? {})) {
+      if (uid) idSet.add(uid);
+    }
+    if (store.currentUserId) {
+      idSet.add(store.currentUserId);
+    }
+    for (const scene of headScenes) {
+      for (const uid of scene.userIds ?? []) {
+        if (uid) idSet.add(uid);
+      }
+    }
+    return [...idSet].map(
+      (uid) =>
+        store.userProfiles[uid] ?? {
+          user_id: uid,
+          username: uid.slice(0, 8),
+          dispname: uid.slice(0, 8),
+        },
+    );
+  });
+
   const resolvedSourceSceneId = $derived(
-    propSourceSceneId ?? store?.activeSceneId ?? headScenes[0]?.manifestId ?? resolvedScenes[0]?.manifestId ?? '00000000',
+    propSourceSceneId ??
+      store?.activeSceneId ??
+      headScenes[0]?.manifestId ??
+      resolvedScenes[0]?.manifestId ??
+      '00000000',
   );
 
   // State initialized per modal open
-  let originSceneByChar = $state<Record<string, string>>({});
-  let currentSceneByChar = $state<Record<string, string>>({});
+  let originSceneByUser = $state<Record<string, string>>({});
+  let currentSceneByUser = $state<Record<string, string>>({});
   let newScenes = $state<NewSceneState[]>([]);
-  let selectedCharIds = $state<string[]>([]);
-  let draggingCharIds = $state<string[]>([]);
+  let selectedUserIds = $state<string[]>([]);
+  let draggingUserIds = $state<string[]>([]);
   let shakingSceneId = $state<string | null>(null);
   let shakeTimer: ReturnType<typeof setTimeout> | null = null;
   let errorMessage = $state<string | null>(null);
@@ -115,6 +149,9 @@
 
   const optionsMenuOptions: MenuPositionOptions = {
     placement: 'bottom-end',
+    offset: 4,
+    estimatedWidth: 240,
+    estimatedHeight: 240,
   };
 
   onMount(() => {
@@ -132,33 +169,74 @@
     };
   });
 
+  $effect(() => {
+    if (!isPortrait && optionsMenuOpen && optionsMenuEl) {
+      return bindManualPopoverDismiss(optionsMenuEl, () => {
+        optionsMenuOpen = false;
+      });
+    }
+  });
+
+  function resolveUserIconUrl(tinOrUrl: string | undefined): string {
+    if (!tinOrUrl) return '';
+    if (
+      tinOrUrl.startsWith('http://') ||
+      tinOrUrl.startsWith('https://') ||
+      tinOrUrl.startsWith('/') ||
+      tinOrUrl.startsWith('data:') ||
+      tinOrUrl.startsWith('blob:')
+    ) {
+      return tinOrUrl;
+    }
+    return `/cellar/${encodeURIComponent(tinOrUrl)}/download`;
+  }
+
+  function formatUserChipLabel(user: UserProfile): string {
+    const disp = user.dispname?.trim();
+    const uname = user.username?.trim();
+    if (disp && uname && disp !== uname) {
+      return `${disp} (@${uname})`;
+    }
+    if (disp) return disp;
+    if (uname) return `@${uname}`;
+    return user.user_id.slice(0, 8);
+  }
+
+  function userInitial(user: UserProfile): string {
+    return (user.dispname || user.username || user.user_id).slice(0, 1).toUpperCase();
+  }
+
   function resetDraft(): void {
     const origins: Record<string, string> = {};
     const currents: Record<string, string> = {};
-    const fallbackSceneId = headScenes.some((s) => s.manifestId === resolvedSourceSceneId)
-      ? resolvedSourceSceneId
-      : (headScenes[0]?.manifestId ?? resolvedSourceSceneId);
+    const normSourceId = formatManifestId(resolvedSourceSceneId);
+    const fallbackScene =
+      headScenes.find((s) => formatManifestId(s.manifestId) === normSourceId) ??
+      headScenes[0] ??
+      resolvedScenes[0];
+    const fallbackSceneId = fallbackScene?.manifestId ?? resolvedSourceSceneId;
 
-    for (const ch of resolvedCharacters) {
+    for (const user of resolvedUsers) {
+      const uid = user.user_id;
       const ownerScene =
         headScenes.find(
-          (s) => s.manifestId === fallbackSceneId && s.characterIds.includes(ch.manifestId),
+          (s) =>
+            s.manifestId === fallbackSceneId &&
+            (s.userIds ?? []).includes(uid),
         ) ??
-        headScenes.find((s) => s.characterIds.includes(ch.manifestId)) ??
-        headScenes.find((s) => s.manifestId === fallbackSceneId) ??
-        headScenes[0] ??
-        resolvedScenes[0];
+        headScenes.find((s) => (s.userIds ?? []).includes(uid)) ??
+        fallbackScene;
 
       const originId = ownerScene?.manifestId ?? fallbackSceneId;
-      origins[ch.manifestId] = originId;
-      currents[ch.manifestId] = originId;
+      origins[uid] = originId;
+      currents[uid] = originId;
     }
 
-    originSceneByChar = origins;
-    currentSceneByChar = currents;
+    originSceneByUser = origins;
+    currentSceneByUser = currents;
     newScenes = [];
-    selectedCharIds = [];
-    draggingCharIds = [];
+    selectedUserIds = [];
+    draggingUserIds = [];
     shakingSceneId = null;
     errorMessage = null;
     nextNewSceneSeq = 1;
@@ -180,11 +258,21 @@
 
   $effect(() => {
     if (!isPortrait && optionsMenuOpen && optionsMenuEl && optionsAnchor) {
-      return applyMenuPosition(optionsMenuEl, optionsAnchor, optionsMenuOptions);
+      let cleanup = applyMenuPosition(optionsMenuEl, optionsAnchor, optionsMenuOptions);
+      const raf = requestAnimationFrame(() => {
+        if (optionsMenuOpen && optionsMenuEl && optionsAnchor) {
+          cleanup();
+          cleanup = applyMenuPosition(optionsMenuEl, optionsAnchor, optionsMenuOptions);
+        }
+      });
+      return () => {
+        cancelAnimationFrame(raf);
+        cleanup();
+      };
     }
   });
 
-  const existingSceneIds = $derived(new Set(resolvedScenes.map((s) => s.manifestId)));
+  const existingHeadSceneIds = $derived(new Set(headScenes.map((s) => s.manifestId)));
   const newSceneIds = $derived(new Set(newScenes.map((s) => s.id)));
 
   // Chunk newScenes into rows where each row has max 3 columns, leaving room for `+` pill
@@ -204,8 +292,8 @@
     return rows;
   });
 
-  function charsInScene(sceneId: string): CharacterView[] {
-    return resolvedCharacters.filter((ch) => currentSceneByChar[ch.manifestId] === sceneId);
+  function usersInScene(sceneId: string): UserProfile[] {
+    return resolvedUsers.filter((u) => currentSceneByUser[u.user_id] === sceneId);
   }
 
   function triggerShake(targetSceneId: string): void {
@@ -222,54 +310,54 @@
     });
   }
 
-  function moveCharactersToScene(charIds: string[], targetSceneId: string): void {
-    if (charIds.length === 0) return;
+  function moveUsersToScene(userIds: string[], targetSceneId: string): void {
+    if (userIds.length === 0) return;
 
     const isTargetNew = newSceneIds.has(targetSceneId);
-    const isTargetExisting = existingSceneIds.has(targetSceneId);
+    const isTargetExisting = existingHeadSceneIds.has(targetSceneId);
     if (!isTargetNew && !isTargetExisting) return;
 
     let rejected = false;
-    const nextMap = { ...currentSceneByChar };
+    const nextMap = { ...currentSceneByUser };
 
-    for (const cid of charIds) {
-      const originId = originSceneByChar[cid];
+    for (const uid of userIds) {
+      const originId = originSceneByUser[uid];
       if (isTargetNew || (isTargetExisting && targetSceneId === originId)) {
-        nextMap[cid] = targetSceneId;
+        nextMap[uid] = targetSceneId;
       } else {
         rejected = true;
       }
     }
 
-    currentSceneByChar = nextMap;
+    currentSceneByUser = nextMap;
     if (rejected) {
       triggerShake(targetSceneId);
     } else {
-      selectedCharIds = [];
+      selectedUserIds = [];
     }
   }
 
-  function toggleCharSelection(charId: string, event: MouseEvent): void {
+  function toggleUserSelection(userId: string, event: MouseEvent): void {
     event.stopPropagation();
-    if (selectedCharIds.includes(charId)) {
-      selectedCharIds = selectedCharIds.filter((id) => id !== charId);
+    if (selectedUserIds.includes(userId)) {
+      selectedUserIds = selectedUserIds.filter((id) => id !== userId);
     } else {
-      selectedCharIds = [...selectedCharIds, charId];
+      selectedUserIds = [...selectedUserIds, userId];
     }
   }
 
   function handleScenePanelClick(targetSceneId: string): void {
-    if (selectedCharIds.length > 0) {
-      moveCharactersToScene(selectedCharIds, targetSceneId);
+    if (selectedUserIds.length > 0) {
+      moveUsersToScene(selectedUserIds, targetSceneId);
     }
   }
 
-  function handleCharDragStart(charId: string, event: DragEvent): void {
+  function handleUserDragStart(userId: string, event: DragEvent): void {
     const batch =
-      selectedCharIds.includes(charId) && selectedCharIds.length > 0
-        ? [...selectedCharIds]
-        : [charId];
-    draggingCharIds = batch;
+      selectedUserIds.includes(userId) && selectedUserIds.length > 0
+        ? [...selectedUserIds]
+        : [userId];
+    draggingUserIds = batch;
     if (event.dataTransfer) {
       event.dataTransfer.effectAllowed = 'move';
       event.dataTransfer.setData('text/plain', JSON.stringify(batch));
@@ -278,7 +366,7 @@
 
   function handleSceneDrop(targetSceneId: string, event: DragEvent): void {
     event.preventDefault();
-    let ids = [...draggingCharIds];
+    let ids = [...draggingUserIds];
     if (ids.length === 0 && event.dataTransfer) {
       try {
         const raw = event.dataTransfer.getData('text/plain');
@@ -290,8 +378,8 @@
         // Ignore invalid drag data
       }
     }
-    draggingCharIds = [];
-    moveCharactersToScene(ids, targetSceneId);
+    draggingUserIds = [];
+    moveUsersToScene(ids, targetSceneId);
   }
 
   function addNewScene(): void {
@@ -311,13 +399,13 @@
   function deleteNewScene(sceneId: string): void {
     optionsMenuOpen = false;
     optionsSheetOpen = false;
-    const nextMap = { ...currentSceneByChar };
-    for (const [cid, assigned] of Object.entries(nextMap)) {
+    const nextMap = { ...currentSceneByUser };
+    for (const [uid, assigned] of Object.entries(nextMap)) {
       if (assigned === sceneId) {
-        nextMap[cid] = originSceneByChar[cid] ?? resolvedSourceSceneId;
+        nextMap[uid] = originSceneByUser[uid] ?? resolvedSourceSceneId;
       }
     }
-    currentSceneByChar = nextMap;
+    currentSceneByUser = nextMap;
     newScenes = newScenes.filter((s) => s.id !== sceneId);
     if (activeOptionsSceneId === sceneId) {
       activeOptionsSceneId = null;
@@ -372,21 +460,21 @@
     errorMessage = null;
     try {
       const remainingByExisting: Record<string, string[]> = {};
-      for (const s of resolvedScenes) {
-        remainingByExisting[s.manifestId] = charsInScene(s.manifestId).map((c) => c.manifestId);
+      for (const s of headScenes) {
+        remainingByExisting[s.manifestId] = usersInScene(s.manifestId).map((u) => u.user_id);
       }
       const draftOutputs: SplitNewSceneDraft[] = newScenes.map((ns) => ({
         id: ns.id,
-        name: ns.name.trim(),
+        name: '',
         templateSceneId: ns.templateSceneId,
         isSecret: ns.isSecret,
-        characterIds: charsInScene(ns.id).map((c) => c.manifestId),
+        userIds: usersInScene(ns.id).map((u) => u.user_id),
       }));
 
       const payload: SceneSplitConfirmPayload = {
         sourceSceneId: resolvedSourceSceneId,
         newScenes: draftOutputs,
-        remainingCharactersByExistingScene: remainingByExisting,
+        remainingUsersByExistingScene: remainingByExisting,
       };
 
       if (onConfirmSplit) {
@@ -395,7 +483,7 @@
         for (const ns of draftOutputs) {
           await store.createScene(ns.name, {
             parents: [resolvedSourceSceneId],
-            characterIds: ns.characterIds,
+            userIds: ns.userIds,
             copyTabletopFrom: ns.templateSceneId ?? undefined,
           });
         }
@@ -414,10 +502,48 @@
   }
 </script>
 
+{#snippet userChipList(sceneUsers: UserProfile[], emptyText: string)}
+  <div class="scene-user-list" role="list">
+    {#if sceneUsers.length === 0}
+      <span class="empty-user-hint">{emptyText}</span>
+    {:else}
+      {#each sceneUsers as user (user.user_id)}
+        {@const iconUrl = resolveUserIconUrl(user.icon)}
+        <div
+          class="draggable-user-wrap"
+          role="listitem"
+          draggable="true"
+          ondragstart={(e) => handleUserDragStart(user.user_id, e)}
+        >
+          <InputChip
+            label={formatUserChipLabel(user)}
+            selected={selectedUserIds.includes(user.user_id)}
+            onclick={(e) => toggleUserSelection(user.user_id, e)}
+          >
+            {#snippet avatar()}
+              {#if iconUrl}
+                <img
+                  src={iconUrl}
+                  alt={user.dispname || user.username}
+                  class="chip-avatar-img"
+                />
+              {:else}
+                <span class="chip-avatar-initial" aria-hidden="true">
+                  {userInitial(user)}
+                </span>
+              {/if}
+            {/snippet}
+          </InputChip>
+        </div>
+      {/each}
+    {/if}
+  </div>
+{/snippet}
+
 <Dialog
   bind:open
   headline="シーンの振り分け"
-  supportingText="キャラクターをドラッグまたは選択して移動し、新しいシーンへ分割します。"
+  supportingText="ユーザーをドラッグまたは選択して移動し、新しいシーンへ分割します。"
   divider
   class="scene-split-dialog"
   onclose={() => onCancel?.()}
@@ -430,18 +556,18 @@
       </div>
     {/if}
 
-    <!-- Top Panel: Existing Scenes -->
+    <!-- Top Panel: DAG Head Scenes -->
     <section class="split-section-panel" aria-label="既存のシーン">
       <div class="panel-header">
         <span class="panel-title">既存のシーン</span>
-        {#if selectedCharIds.length > 0}
-          <span class="selection-badge">{selectedCharIds.length} 人選択中（移動先をクリック）</span>
+        {#if selectedUserIds.length > 0}
+          <span class="selection-badge">{selectedUserIds.length} 人選択中（移動先をクリック）</span>
         {/if}
       </div>
 
       <div class="existing-scenes-grid">
         {#each headScenes as scene (scene.manifestId)}
-          {@const sceneChars = charsInScene(scene.manifestId)}
+          {@const sceneUsers = usersInScene(scene.manifestId)}
           <!-- svelte-ignore a11y_click_events_have_key_events -->
           <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
           <div
@@ -449,7 +575,7 @@
               'scene-drop-card',
               'existing-scene-card',
               shakingSceneId === scene.manifestId && 'scene-shake',
-              selectedCharIds.length > 0 && 'scene-clickable-target',
+              selectedUserIds.length > 0 && 'scene-clickable-target',
             ]}
             role="region"
             aria-label={scene.name || `Scene ${scene.manifestId}`}
@@ -460,64 +586,39 @@
           >
             <div class="scene-card-head">
               <span class="scene-card-name">{scene.name.trim() || `Scene ${scene.manifestId}`}</span>
-              <span class="scene-count-pill">{sceneChars.length}</span>
+              <span class="scene-count-pill">{sceneUsers.length}</span>
             </div>
 
-            <div class="scene-char-list" role="list">
-              {#if sceneChars.length === 0}
-                <span class="empty-char-hint">キャラクターなし</span>
-              {:else}
-                {#each sceneChars as ch (ch.manifestId)}
-                  <div
-                    class="draggable-char-wrap"
-                    role="listitem"
-                    draggable="true"
-                    ondragstart={(e) => handleCharDragStart(ch.manifestId, e)}
-                  >
-                    <InputChip
-                      label={ch.name}
-                      selected={selectedCharIds.includes(ch.manifestId)}
-                      onclick={(e) => toggleCharSelection(ch.manifestId, e)}
-                    >
-                      {#snippet avatar()}
-                        {#if ch.icon}
-                          <img src={ch.icon} alt={ch.name} class="chip-avatar-img" />
-                        {:else}
-                          <Icon>person</Icon>
-                        {/if}
-                      {/snippet}
-                    </InputChip>
-                  </div>
-                {/each}
-              {/if}
-            </div>
+            {@render userChipList(sceneUsers, 'ユーザーなし')}
           </div>
         {/each}
       </div>
     </section>
 
-    <!-- Bottom Panel: New Split Scenes + `+` Pill -->
+    <!-- Bottom Panel: New Split Scenes (nameless) + `+` Pill -->
     <section class="split-section-panel split-bottom-panel" aria-label="新規シーン">
       <div class="panel-header">
         <span class="panel-title">分岐先の新規シーン</span>
         <span class="panel-hint">長押し / 右クリック / ⋮ で詳細設定</span>
       </div>
 
+      <p class="split-helper-caption">振り分けたユーザーの駒は新シーンへ自動でコピーされます</p>
+
       <div class="new-scenes-rows">
         {#each newSceneRows as row, rowIdx (rowIdx)}
           <div class="new-scene-flex-row">
             {#each row.scenes as ns (ns.id)}
-              {@const nsChars = charsInScene(ns.id)}
+              {@const nsUsers = usersInScene(ns.id)}
               <!-- svelte-ignore a11y_click_events_have_key_events -->
               <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
               <div
                 class={[
                   'scene-drop-card',
                   'new-scene-card',
-                  selectedCharIds.length > 0 && 'scene-clickable-target',
+                  selectedUserIds.length > 0 && 'scene-clickable-target',
                 ]}
                 role="region"
-                aria-label={ns.name || '新規分岐シーン'}
+                aria-label="新規分岐シーン"
                 data-new-scene-id={ns.id}
                 onclick={() => handleScenePanelClick(ns.id)}
                 ondragover={(e) => e.preventDefault()}
@@ -562,34 +663,7 @@
                   </div>
                 </div>
 
-                <div class="scene-char-list" role="list">
-                  {#if nsChars.length === 0}
-                    <span class="empty-char-hint">ここにドロップまたはタップ</span>
-                  {:else}
-                    {#each nsChars as ch (ch.manifestId)}
-                      <div
-                        class="draggable-char-wrap"
-                        role="listitem"
-                        draggable="true"
-                        ondragstart={(e) => handleCharDragStart(ch.manifestId, e)}
-                      >
-                        <InputChip
-                          label={ch.name}
-                          selected={selectedCharIds.includes(ch.manifestId)}
-                          onclick={(e) => toggleCharSelection(ch.manifestId, e)}
-                        >
-                          {#snippet avatar()}
-                            {#if ch.icon}
-                              <img src={ch.icon} alt={ch.name} class="chip-avatar-img" />
-                            {:else}
-                              <Icon>person</Icon>
-                            {/if}
-                          {/snippet}
-                        </InputChip>
-                      </div>
-                    {/each}
-                  {/if}
-                </div>
+                {@render userChipList(nsUsers, 'ここにドロップまたはタップ')}
               </div>
             {/each}
 
@@ -627,8 +701,9 @@
   {/snippet}
 </Dialog>
 
-<!-- Landscape anchored Menu for new scene options -->
+<!-- Landscape anchored Menu for new scene options (persistent style prevents close-jump) -->
 <Menu
+  popover="manual"
   bind:open={optionsMenuOpen}
   bind:element={optionsMenuEl}
   anchor={optionsAnchor}
@@ -647,6 +722,7 @@
         <Switch
           selected={activeOptionsScene.isSecret}
           aria-label="秘匿シーン"
+          onclick={(e) => e.stopPropagation()}
           onchange={(e) => {
             if (activeOptionsScene) {
               updateNewScene(activeOptionsScene.id, {
@@ -698,7 +774,7 @@
 <Sheet
   bind:open={optionsSheetOpen}
   placement="bottom"
-  headline={activeOptionsScene?.name.trim() || 'シーン設定'}
+  headline="シーン設定"
 >
   {#if activeOptionsScene}
     <List>
@@ -794,6 +870,13 @@
   .panel-hint {
     font-size: 0.75rem;
     color: var(--np-color-on-surface-variant);
+  }
+
+  .split-helper-caption {
+    margin: 0;
+    font-size: 0.75rem;
+    color: var(--np-color-on-surface-variant);
+    line-height: 1.4;
   }
 
   .selection-badge {
@@ -920,19 +1003,19 @@
     color: var(--np-color-on-tertiary-container);
   }
 
-  .scene-char-list {
+  .scene-user-list {
     display: flex;
     flex-wrap: wrap;
     gap: 0.375rem;
     align-items: flex-start;
   }
 
-  .draggable-char-wrap {
+  .draggable-user-wrap {
     display: inline-flex;
     cursor: grab;
   }
 
-  .draggable-char-wrap:active {
+  .draggable-user-wrap:active {
     cursor: grabbing;
   }
 
@@ -943,7 +1026,20 @@
     object-fit: cover;
   }
 
-  .empty-char-hint {
+  .chip-avatar-initial {
+    width: 100%;
+    height: 100%;
+    border-radius: var(--np-shape-corner-full);
+    background: var(--np-color-secondary-container);
+    color: var(--np-color-on-secondary-container);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 0.75rem;
+    font-weight: 600;
+  }
+
+  .empty-user-hint {
     font-size: 0.75rem;
     color: var(--np-color-on-surface-variant);
   }

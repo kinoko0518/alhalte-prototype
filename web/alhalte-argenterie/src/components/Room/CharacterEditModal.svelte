@@ -23,6 +23,7 @@
   import { Icon } from "noph-ui/icons";
   import type { AlhalteApi } from "../../lib/api";
   import { convertCcfoliaCharacter } from "../../lib/orfevre";
+  import { resolveAssetUrl } from "../../lib/resolvers";
   import {
     BINDING_CHARACTER_STATUS,
     PERM_ALL,
@@ -46,6 +47,7 @@
     api: AlhalteApi;
     character?: CharacterView | null;
     onSave?: (payload: CharacterEditSavePayload) => void | Promise<void>;
+    onDelete?: (character: CharacterView) => void | Promise<void>;
     onCancel?: () => void;
   }
 
@@ -74,12 +76,16 @@
     api,
     character = null,
     onSave,
+    onDelete,
     onCancel,
   }: Props = $props();
+
+  const SCHEME_TOMBSTONE = "argenterie.tombstone";
 
   let rowSeq = 1;
   let busy = $state(false);
   let errorMessage = $state<string | null>(null);
+  let deleteConfirmOpen = $state(false);
 
   // Profile & secret fields
   let name = $state("");
@@ -109,19 +115,11 @@
   >(null);
 
   const isEditMode = $derived(Boolean(character));
-
-  function resolveImageUrl(val: string | undefined): string | null {
-    if (!val) return null;
-    const trimmed = val.trim();
-    if (!trimmed) return null;
-    if (/^[a-fA-F0-9]{64}$/.test(trimmed)) {
-      return api.downloadUrl(trimmed.toLowerCase());
-    }
-    return trimmed;
-  }
+  const pictureUrl = $derived(resolveAssetUrl(picture, api));
 
   function populateFromCharacter(ch: CharacterView | null): void {
     errorMessage = null;
+    deleteConfirmOpen = false;
     ccfoliaStatus = null;
     showCcfoliaPaste = false;
     ccfoliaJsonText = "";
@@ -621,6 +619,66 @@
     open = false;
     onCancel?.();
   }
+
+  async function tombstoneCharacterManifest(ch: CharacterView): Promise<void> {
+    if (!store) return;
+    const manifest = store.manifests.find(
+      (m) => m.manifestId === ch.manifestId,
+    );
+    const uid = store.currentUserId?.toLowerCase();
+    const body = serializeManifest({
+      meta: {
+        scheme: SCHEME_TOMBSTONE,
+        name: ch.name,
+        parents: manifest?.parents,
+        extra: manifest?.extraMeta,
+        auth: manifest?.metaAuth ?? {
+          default: PERM_READ,
+          users: uid ? { [uid]: PERM_ALL } : {},
+        },
+      },
+      states: (manifest?.states ?? []).map((s) => ({
+        binding: s.binding,
+        ptr: s.ptr,
+        auth: s.auth,
+      })),
+      channels: (manifest?.channels ?? []).map((c) => ({
+        binding: c.binding,
+        ptr: c.ptr,
+        auth: c.auth,
+      })),
+    });
+    await api.setManifest(store.roomId, ch.manifestId, body);
+  }
+
+  async function handleConfirmDelete(): Promise<void> {
+    if (!character) return;
+    busy = true;
+    errorMessage = null;
+    try {
+      const storeWithOptionalDelete = store as
+        | (RoomStore & { deleteCharacter?: (id: string) => Promise<void> })
+        | undefined;
+      if (onDelete) {
+        await onDelete(character);
+      } else if (
+        typeof storeWithOptionalDelete?.deleteCharacter === "function"
+      ) {
+        await storeWithOptionalDelete.deleteCharacter(character.manifestId);
+      } else if (store) {
+        await tombstoneCharacterManifest(character);
+      }
+      deleteConfirmOpen = false;
+      open = false;
+      onCancel?.();
+    } catch (err) {
+      deleteConfirmOpen = false;
+      errorMessage =
+        err instanceof Error ? err.message : "キャラクターの削除に失敗しました";
+    } finally {
+      busy = false;
+    }
+  }
 </script>
 
 <Dialog
@@ -719,7 +777,7 @@
               aria-label="アイコン画像を選択"
               onclick={() => openAssetPicker({ kind: "icon" })}
             >
-              {@const iconUrl = resolveImageUrl(icon)}
+              {@const iconUrl = resolveAssetUrl(icon, api)}
               {#if iconUrl}
                 <img
                   class="icon-picker-img"
@@ -750,10 +808,10 @@
         <div class="picker-block grow-block">
           <span class="field-label">立ち絵（Picture）</span>
           <div class="picker-control-row">
-            {#if resolveImageUrl(picture)}
+            {#if pictureUrl}
               <img
                 class="picture-preview-img"
-                src={resolveImageUrl(picture) ?? ""}
+                src={pictureUrl}
                 alt="立ち絵プレビュー"
               />
             {/if}
@@ -940,6 +998,7 @@
         </div>
 
         {#each emotionRows as row (row.id)}
+          {@const emotionUrl = resolveAssetUrl(row.icon, api)}
           <div class="dynamic-row emotion-row">
             <TextField
               label="表情名"
@@ -948,10 +1007,10 @@
               disabled={busy}
             />
             <div class="emotion-tin-cell">
-              {#if resolveImageUrl(row.icon)}
+              {#if emotionUrl}
                 <img
                   class="emotion-preview-img"
-                  src={resolveImageUrl(row.icon) ?? ""}
+                  src={emotionUrl}
                   alt={row.label || "表情アイコン"}
                 />
               {/if}
@@ -995,6 +1054,18 @@
   </div>
 
   {#snippet actions()}
+    {#if isEditMode && character}
+      <IconButton
+        type="button"
+        variant="text"
+        class="char-delete-icon-btn"
+        aria-label="キャラクターを削除"
+        disabled={busy}
+        onclick={() => (deleteConfirmOpen = true)}
+      >
+        <Icon>delete</Icon>
+      </IconButton>
+    {/if}
     <Button
       type="button"
       variant="outlined"
@@ -1014,6 +1085,35 @@
   {/snippet}
 </Dialog>
 
+<Dialog
+  bind:open={deleteConfirmOpen}
+  headline="キャラクターを削除"
+  supportingText={character ? `"${character.name}" を削除しますか？` : ""}
+>
+  {#snippet icon()}
+    <Icon class="char-delete-dialog-icon">delete</Icon>
+  {/snippet}
+  {#snippet actions()}
+    <Button
+      type="button"
+      variant="text"
+      disabled={busy}
+      onclick={() => (deleteConfirmOpen = false)}
+    >
+      キャンセル
+    </Button>
+    <Button
+      type="button"
+      variant="filled"
+      class="char-delete-confirm-btn"
+      disabled={busy}
+      onclick={handleConfirmDelete}
+    >
+      削除
+    </Button>
+  {/snippet}
+</Dialog>
+
 <AssetPickerModal
   bind:open={assetPickerOpen}
   {api}
@@ -1025,6 +1125,21 @@
 <style>
   :global(.character-edit-dialog) {
     --np-dialog-container-width: 48rem;
+  }
+
+  :global(.char-delete-icon-btn) {
+    margin-inline-end: auto;
+    color: var(--np-color-error);
+    --np-icon-button-icon-color: var(--np-color-error);
+  }
+
+  :global(.char-delete-dialog-icon) {
+    color: var(--np-color-error);
+  }
+
+  :global(.char-delete-confirm-btn) {
+    --np-filled-button-container-color: var(--np-color-error);
+    --np-filled-button-label-text-color: var(--np-color-on-error);
   }
 
   .char-edit-body {

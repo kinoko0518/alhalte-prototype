@@ -179,6 +179,7 @@ export interface CharacterView {
   profileStateAddr: string;
   statusStateAddr: string;
   secretStateAddr: string;
+  ownerUserIds: string[];
   name: string;
   picture?: string;
   icon?: string;
@@ -213,7 +214,7 @@ export interface SceneView {
   isLobby: boolean;
   tabletopStateAddr: string;
   parents: string[];
-  characterIds: string[];
+  userIds: string[];
   localTabs: LogTabRef[];
   panels: FieldPanelItem[];
   pieces: FieldPieceItem[];

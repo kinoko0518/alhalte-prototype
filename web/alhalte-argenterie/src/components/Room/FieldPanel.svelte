@@ -2,10 +2,15 @@
   import { Divider, Menu, MenuItem, Ripple, Sheet } from 'noph-ui';
   import { Icon } from 'noph-ui/icons';
   import type { AlhalteApi } from '../../lib/api';
+  import {
+    resolveAssetUrl as resolveTinOrUrl,
+    resolveCharacterPictureUrl,
+  } from '../../lib/resolvers';
   import { createThrottle, formatManifestId, type RoomStore } from '../../lib/roomStore.svelte';
   import type { CharacterView, FieldPanelItem, FieldPieceItem } from '../../lib/types';
   import {
     applyMenuPosition,
+    bindManualPopoverDismiss,
     getMenuPositionStyle,
     type MenuPositionOptions,
   } from '../../utils/menuPosition';
@@ -90,27 +95,8 @@
     };
   });
 
-  function resolveUrl(tinOrUrl: string | undefined): string {
-    if (!tinOrUrl) return '';
-    if (
-      tinOrUrl.startsWith('http://') ||
-      tinOrUrl.startsWith('https://') ||
-      tinOrUrl.startsWith('/') ||
-      tinOrUrl.startsWith('data:') ||
-      tinOrUrl.startsWith('blob:')
-    ) {
-      return tinOrUrl;
-    }
-    if (resolveAssetUrl) return resolveAssetUrl(tinOrUrl);
-    if (api) return api.downloadUrl(tinOrUrl);
-    return `/cellar/${encodeURIComponent(tinOrUrl)}/download`;
-  }
-
   const activeScene = $derived(store.activeScene);
   const bgi = $derived(activeScene?.bgi);
-  const sceneCharSet = $derived(
-    new Set((activeScene?.characterIds ?? []).map((id) => formatManifestId(id))),
-  );
   const characterMap = $derived(new Map(store.characters.map((c) => [c.manifestId, c])));
 
   const sortedItems = $derived.by<RenderableItem[]>(() => {
@@ -125,20 +111,15 @@
         locked: panel.locked,
         size: panel.size,
         pos: panel.pos,
-        imageUrl: resolveUrl(panel.tin),
+        imageUrl: resolveTinOrUrl(panel.tin, api, resolveAssetUrl),
         label: `パネル ${panel.id}`,
         raw: panel,
       });
     }
 
     for (const piece of activeScene.pieces) {
-      const linkedId = formatManifestId(piece.linkedTo);
-      if (!sceneCharSet.has(linkedId)) {
-        // spec: argenterie/field-panel シーンに存在しないキャラの駒は表示のみ除外（削除しない）
-        continue;
-      }
-      const ch = characterMap.get(linkedId);
-      const imageRef = ch?.picture || ch?.icon || '';
+      const linkedId = piece.linkedTo ? formatManifestId(piece.linkedTo) : '';
+      const ch = linkedId ? characterMap.get(linkedId) : undefined;
       items.push({
         kind: 'piece',
         key: `piece:${piece.id}`,
@@ -146,7 +127,7 @@
         locked: piece.locked,
         size: piece.size,
         pos: piece.pos,
-        imageUrl: resolveUrl(imageRef),
+        imageUrl: resolveCharacterPictureUrl(ch, undefined, api, resolveAssetUrl),
         label: ch?.name ?? `駒 ${piece.id}`,
         character: ch,
         raw: piece,
@@ -247,9 +228,13 @@
           cleanup = applyMenuPosition(contextMenuEl, contextAnchorEl, contextMenuOptions);
         }
       });
+      const dismissCleanup = bindManualPopoverDismiss(contextMenuEl, () => {
+        contextMenuOpen = false;
+      });
       return () => {
         cancelAnimationFrame(raf);
         cleanup();
+        dismissCleanup();
       };
     }
   });
@@ -438,28 +423,46 @@
       await onDeleteItem(item.kind, item.id);
       return;
     }
-    const prefix = item.kind === 'panel' ? `panels.${item.id}` : `pieces.${item.id}`;
+    const legacyPrefix = item.kind === 'panel' ? `panels.${item.id}` : `pieces.${item.id}`;
+    const argPrefix = `argenterie.field.${item.kind}.${item.id}`;
     const deleteKeys =
       item.kind === 'panel'
         ? [
-            `${prefix}.mimetype`,
-            `${prefix}.tin`,
-            `${prefix}.locked`,
-            `${prefix}.size.x`,
-            `${prefix}.size.y`,
-            `${prefix}.pos.x`,
-            `${prefix}.pos.y`,
-            `${prefix}.pos.z`,
+            `${legacyPrefix}.mimetype`,
+            `${legacyPrefix}.tin`,
+            `${legacyPrefix}.locked`,
+            `${legacyPrefix}.size.x`,
+            `${legacyPrefix}.size.y`,
+            `${legacyPrefix}.pos.x`,
+            `${legacyPrefix}.pos.y`,
+            `${legacyPrefix}.pos.z`,
+            `${argPrefix}.mimetype`,
+            `${argPrefix}.tin`,
+            `${argPrefix}.locked`,
+            `${argPrefix}.size.x`,
+            `${argPrefix}.size.y`,
+            `${argPrefix}.pos.x`,
+            `${argPrefix}.pos.y`,
+            `${argPrefix}.pos.z`,
           ]
         : [
-            `${prefix}.linkedTo`,
-            `${prefix}.linked_to`,
-            `${prefix}.locked`,
-            `${prefix}.size.x`,
-            `${prefix}.size.y`,
-            `${prefix}.pos.x`,
-            `${prefix}.pos.y`,
-            `${prefix}.pos.z`,
+            `${legacyPrefix}.linkedTo`,
+            `${legacyPrefix}.linked_to`,
+            `${legacyPrefix}.locked`,
+            `${legacyPrefix}.size.x`,
+            `${legacyPrefix}.size.y`,
+            `${legacyPrefix}.pos.x`,
+            `${legacyPrefix}.pos.y`,
+            `${legacyPrefix}.pos.z`,
+            `${argPrefix}.linked-to`,
+            `${argPrefix}.linkedTo`,
+            `${argPrefix}.linked_to`,
+            `${argPrefix}.locked`,
+            `${argPrefix}.size.x`,
+            `${argPrefix}.size.y`,
+            `${argPrefix}.pos.x`,
+            `${argPrefix}.pos.y`,
+            `${argPrefix}.pos.z`,
           ];
     await store.mutateState(activeScene.tabletopStateAddr, {}, deleteKeys);
   }
@@ -490,7 +493,7 @@
     {#if bgi}
       <img
         class="field-bgi"
-        src={resolveUrl(bgi.tin)}
+        src={resolveTinOrUrl(bgi.tin, api, resolveAssetUrl)}
         alt="シーン背景"
         draggable="false"
         style="width: {bgi.size.x}px; height: {bgi.size.y}px;"
@@ -574,6 +577,7 @@
 
 {#if !portrait}
   <Menu
+    popover="manual"
     bind:open={contextMenuOpen}
     bind:element={contextMenuEl}
     anchor={contextAnchorEl}

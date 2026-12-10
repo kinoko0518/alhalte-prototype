@@ -2,6 +2,7 @@
   import { Button, Divider, IconButton, Menu, Sheet, TextField } from 'noph-ui';
   import { Icon } from 'noph-ui/icons';
   import type { AlhalteApi } from '../../lib/api';
+  import { resolveCharacterIconUrl, resolveInitial } from '../../lib/resolvers';
   import {
     formatManifestId,
     sortCharactersByInitiative,
@@ -23,6 +24,7 @@
     onEditCharacter?: (char: CharacterView) => void;
     onCreateCharacter?: () => void;
     onPasteCharacter?: () => void | Promise<void>;
+    onOpenRoster?: () => void;
   }
 
   let {
@@ -34,6 +36,7 @@
     onEditCharacter,
     onCreateCharacter,
     onPasteCharacter,
+    onOpenRoster,
   }: Props = $props();
 
   let mediaPortrait = $state(false);
@@ -54,27 +57,16 @@
     };
   });
 
-  function resolveUrl(tinOrUrl: string | undefined): string {
-    if (!tinOrUrl) return '';
-    if (
-      tinOrUrl.startsWith('http://') ||
-      tinOrUrl.startsWith('https://') ||
-      tinOrUrl.startsWith('/') ||
-      tinOrUrl.startsWith('data:') ||
-      tinOrUrl.startsWith('blob:')
-    ) {
-      return tinOrUrl;
-    }
-    if (resolveAssetUrl) return resolveAssetUrl(tinOrUrl);
-    if (api) return api.downloadUrl(tinOrUrl);
-    return `/cellar/${encodeURIComponent(tinOrUrl)}/download`;
-  }
-
   const sceneCharIdSet = $derived(
-    new Set((store.activeScene?.characterIds ?? []).map((id) => formatManifestId(id))),
+    new Set(
+      (store.activeScene?.pieces ?? [])
+        .map((piece) => piece.linkedTo?.trim())
+        .filter((id): id is string => Boolean(id))
+        .map((id) => formatManifestId(id)),
+    ),
   );
 
-  // spec: argenterie/character-island 現在のシーンに存在するキャラをイニシアチブ降順で表示
+  // spec: argenterie/character-island 現在のシーンに配置された駒に紐づくキャラをイニシアチブ降順で表示
   const sceneCharacters = $derived(
     sortCharactersByInitiative(
       store.characters.filter((c) => sceneCharIdSet.has(c.manifestId)),
@@ -176,7 +168,7 @@
     <aside class="character-list-pill" aria-label="シーン内キャラクター">
       <div class="character-list">
         {#each sceneCharacters as char (char.manifestId)}
-          {@const imgUrl = resolveUrl(char.icon || char.picture)}
+          {@const imgUrl = resolveCharacterIconUrl(char, api, resolveAssetUrl)}
           <div class="character-slot">
             <IconButton
               variant="text"
@@ -198,7 +190,7 @@
                 {#if imgUrl}
                   <img class="character-avatar" src={imgUrl} alt={char.name} />
                 {:else}
-                  <Icon>person</Icon>
+                  <span class="character-avatar-fallback">{resolveInitial(char.name)}</span>
                 {/if}
               </span>
             </IconButton>
@@ -237,6 +229,15 @@
       onclick={() => onPasteCharacter?.()}
     >
       <Icon>content_paste</Icon>
+    </IconButton>
+
+    <IconButton
+      variant="text"
+      size="s"
+      aria-label="全キャラクター一覧"
+      onclick={() => onOpenRoster?.()}
+    >
+      <Icon>groups</Icon>
     </IconButton>
   </aside>
 </div>
@@ -406,6 +407,8 @@
     justify-content: center;
     background-color: var(--np-color-secondary-container);
     color: var(--np-color-on-secondary-container);
+    font-size: 0.75rem;
+    font-weight: 600;
   }
 
   .character-avatar {

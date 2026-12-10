@@ -2,7 +2,11 @@
   import { IconButton } from 'noph-ui';
   import { Icon } from 'noph-ui/icons';
   import type { AlhalteApi } from '../../lib/api';
-  import { formatManifestId, type RoomStore } from '../../lib/roomStore.svelte';
+  import {
+    resolveAssetUrl as resolveTinOrUrl,
+    resolveCharacterPictureUrl,
+  } from '../../lib/resolvers';
+  import { getScenePieceCharacterIds, type RoomStore } from '../../lib/roomStore.svelte';
   import type { CharacterView, ChatMessage } from '../../lib/types';
 
   interface Props {
@@ -19,22 +23,6 @@
   let dismissedCutinHead = $state<string | null>(null);
   let frameHeight = $state(0);
 
-  function resolveUrl(tinOrUrl: string | undefined): string {
-    if (!tinOrUrl) return '';
-    if (
-      tinOrUrl.startsWith('http://') ||
-      tinOrUrl.startsWith('https://') ||
-      tinOrUrl.startsWith('/') ||
-      tinOrUrl.startsWith('data:') ||
-      tinOrUrl.startsWith('blob:')
-    ) {
-      return tinOrUrl;
-    }
-    if (resolveAssetUrl) return resolveAssetUrl(tinOrUrl);
-    if (api) return api.downloadUrl(tinOrUrl);
-    return `/cellar/${encodeURIComponent(tinOrUrl)}/download`;
-  }
-
   const latestMessage = $derived.by<ChatMessage | undefined>(() => {
     const msgs = store.activeTabMessages;
     for (let i = msgs.length - 1; i >= 0; i -= 1) {
@@ -45,9 +33,7 @@
     return undefined;
   });
 
-  const sceneCharSet = $derived(
-    new Set((store.activeScene?.characterIds ?? []).map((id) => formatManifestId(id))),
-  );
+  const sceneCharSet = $derived(new Set(getScenePieceCharacterIds(store.activeScene)));
 
   const speakerCharacter = $derived.by<CharacterView | undefined>(() => {
     if (!latestMessage) return undefined;
@@ -60,29 +46,18 @@
 
   const standingPictureUrl = $derived.by<string>(() => {
     if (!latestMessage) return '';
-    const emotion = latestMessage.emotion?.trim();
-    if (emotion) {
-      const matched = speakerCharacter?.emotions.find((e) => e.label === emotion);
-      if (matched?.icon) return resolveUrl(matched.icon);
-      // Allow emotion to directly hold a tin ID or image URL
-      if (
-        /^[0-9a-f]{64}$/i.test(emotion) ||
-        emotion.startsWith('http://') ||
-        emotion.startsWith('https://') ||
-        emotion.startsWith('/') ||
-        emotion.startsWith('data:') ||
-        emotion.startsWith('blob:')
-      ) {
-        return resolveUrl(emotion);
-      }
-    }
-    return resolveUrl(speakerCharacter?.picture);
+    return resolveCharacterPictureUrl(
+      speakerCharacter,
+      latestMessage.emotion,
+      api,
+      resolveAssetUrl,
+    );
   });
 
   const cutinUrl = $derived.by<string>(() => {
     if (!latestMessage?.cutin) return '';
     if (dismissedCutinHead === latestMessage.head) return '';
-    return resolveUrl(latestMessage.cutin);
+    return resolveTinOrUrl(latestMessage.cutin, api, resolveAssetUrl);
   });
 
   const isVisible = $derived(

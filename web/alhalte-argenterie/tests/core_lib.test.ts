@@ -8,6 +8,7 @@ import {
   extractSeedArgbFromPixels,
   setColorThemeMode,
 } from '../src/lib/materialYou';
+import * as orfevreMod from '../src/lib/orfevre';
 import {
   buildMetroGraph,
   convertCcfoliaCharacter,
@@ -24,6 +25,14 @@ import {
   loadOfficialJargon,
 } from '../src/lib/jargon';
 import {
+  formatBytes,
+  resolveAssetUrl,
+  resolveCharacterIconUrl,
+  resolveCharacterPictureUrl,
+  resolveInitial,
+  resolveUserDisplayName,
+} from '../src/lib/resolvers';
+import {
   PERM_ALL,
   PERM_OWNERSHIP,
   PERM_READ,
@@ -32,10 +41,12 @@ import {
   POSTMASK_OMNISCIENT_SPECTATOR,
   POSTMASK_PASSTHROUGH,
   POSTMASK_SPECTATOR,
+  SCHEME_TOMBSTONE,
   createRoomStore,
   detectRolePreset,
   evalCAuth,
   evalRAuth,
+  getScenePieceCharacterIds,
   parseManifestRecord,
   rolePresetValues,
   sortCharactersByInitiative,
@@ -450,6 +461,7 @@ default = 0b00001111
       profileStateAddr: `${id}00000001`,
       statusStateAddr: `${id}00000002`,
       secretStateAddr: `${id}00000003`,
+      ownerUserIds: [],
       name,
       canReadStatus,
       canWriteStatus: canReadStatus,
@@ -559,6 +571,7 @@ default = 0b0110
 scheme = "argenterie.character"
 [meta.auth]
 default = 0b0110
+"${plUid}" = 0b0111
 
 [[state]]
 binding = "argenterie.character.profile"
@@ -598,6 +611,14 @@ default = 0b0000
             seq: 1,
             entries: {
               name: '導入シーン',
+              [`argenterie.meta.users.${plUid}`]: 'true',
+              'argenterie.field.piece.abcd1234.linked-to': '00000002',
+              'argenterie.field.piece.abcd1234.locked': 'false',
+              'argenterie.field.piece.abcd1234.size.x': '256',
+              'argenterie.field.piece.abcd1234.size.y': '256',
+              'argenterie.field.piece.abcd1234.pos.x': '120',
+              'argenterie.field.piece.abcd1234.pos.y': '120',
+              'argenterie.field.piece.abcd1234.pos.z': '1',
             },
           };
         }
@@ -685,12 +706,16 @@ default = 0b0000
     expect(store.roomName).toBe('テスト卓');
     expect(store.effectiveRole).toBe('gm');
     expect(store.scenes.map((s) => s.name)).toEqual(['', '導入シーン']);
+    expect(store.scenes[1].userIds).toEqual([plUid]);
+    expect(store.roomMemberUserIds).toEqual(expect.arrayContaining([gmUid, plUid]));
     expect(store.characters).toHaveLength(1);
     expect(store.characters[0].name).toBe('Alice');
+    expect(store.characters[0].ownerUserIds).toEqual([plUid]);
     expect(store.characters[0].initiative).toBe(14);
     expect(store.characters[0].statuses[0]).toEqual({ label: 'HP', value: 10, max: 12 });
 
     await store.setActiveScene('00000001');
+    expect(getScenePieceCharacterIds(store.activeScene)).toEqual(['00000002']);
     expect(store.activeTabMessages).toHaveLength(2);
     expect(store.activeTabMessages[0].edited).toBe(true);
     expect(store.activeTabMessages[0].content).toBe('Edited!');
@@ -726,5 +751,578 @@ default = 0b0000
     store.dispose();
     vi.unstubAllGlobals();
     vi.useRealTimers();
+  });
+
+  // spec: user-based scene split + piece-driven presence + automatic owned piece placement/copying
+  it('places pieces on createCharacter and splits secret scenes with user-scoped c-auth and owned piece copying', async () => {
+    const gmUid = '00000000000000000000000000000001';
+    const pl1Uid = '00000000000000000000000000000002';
+    const pl2Uid = '00000000000000000000000000000003';
+
+    let nextManifestNum = 4;
+    const manifestsList: Array<{ manifest_id: string; timestamp: number; body: string }> = [
+      {
+        manifest_id: '00000000',
+        timestamp: 100,
+        body: `
+[room.auth]
+default = 0b0110
+"${gmUid}" = 0b0111
+"${pl1Uid}" = 0b0110
+"${pl2Uid}" = 0b0110
+
+[room.postmask]
+default = 0b00001111
+"${gmUid}" = 0b11111111
+
+[[state]]
+binding = "argenterie.lobby.roomdata"
+ptr = 1
+[state.auth]
+default = 0b0110
+`,
+      },
+      {
+        manifest_id: '00000001',
+        timestamp: 110,
+        body: `
+[meta]
+scheme = "argenterie.scene"
+name = "合流シーン"
+[meta.auth]
+default = 0b0110
+"${gmUid}" = 0b0111
+
+[[state]]
+binding = "argenterie.scene.tabletop"
+ptr = 1
+[state.auth]
+default = 0b0110
+
+[[channel]]
+binding = "argenterie.scene.log.シーン"
+ptr = 1
+[channel.auth]
+default = 0b0110
+`,
+      },
+      {
+        manifest_id: '00000002',
+        timestamp: 120,
+        body: `
+[meta]
+scheme = "argenterie.character"
+name = "探索者A"
+[meta.auth]
+default = 0b0100
+"${pl1Uid}" = 0b0111
+
+[[state]]
+binding = "argenterie.character.profile"
+ptr = 1
+[state.auth]
+default = 0b0110
+
+[[state]]
+binding = "argenterie.character.status"
+ptr = 2
+[state.auth]
+default = 0b0110
+
+[[state]]
+binding = "argenterie.character.secret"
+ptr = 3
+[state.auth]
+default = 0b0000
+"${pl1Uid}" = 0b0111
+`,
+      },
+      {
+        manifest_id: '00000003',
+        timestamp: 130,
+        body: `
+[meta]
+scheme = "argenterie.character"
+name = "探索者B"
+[meta.auth]
+default = 0b0100
+"${pl2Uid}" = 0b0111
+
+[[state]]
+binding = "argenterie.character.profile"
+ptr = 1
+[state.auth]
+default = 0b0110
+
+[[state]]
+binding = "argenterie.character.status"
+ptr = 2
+[state.auth]
+default = 0b0110
+
+[[state]]
+binding = "argenterie.character.secret"
+ptr = 3
+[state.auth]
+default = 0b0000
+"${pl2Uid}" = 0b0111
+`,
+      },
+    ];
+
+    const stateStore: Record<string, Record<string, string>> = {
+      '0000000000000001': { name: '秘匿分割テスト卓', 'jargon.presets': '[]' },
+      '0000000100000001': {
+        name: '合流シーン',
+        [`argenterie.meta.users.${gmUid}`]: 'true',
+        [`argenterie.meta.users.${pl1Uid}`]: 'true',
+        [`argenterie.meta.users.${pl2Uid}`]: 'true',
+        'argenterie.field.panel.bg1.mimetype': 'image/png',
+        'argenterie.field.panel.bg1.tin': 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
+        'argenterie.field.panel.bg1.locked': 'true',
+        'argenterie.field.panel.bg1.size.x': '800',
+        'argenterie.field.panel.bg1.size.y': '600',
+        'argenterie.field.panel.bg1.pos.x': '0',
+        'argenterie.field.panel.bg1.pos.y': '0',
+        'argenterie.field.panel.bg1.pos.z': '0',
+        'argenterie.field.piece.11111111.linked-to': '00000002',
+        'argenterie.field.piece.11111111.locked': 'false',
+        'argenterie.field.piece.11111111.size.x': '256',
+        'argenterie.field.piece.11111111.size.y': '256',
+        'argenterie.field.piece.11111111.pos.x': '100',
+        'argenterie.field.piece.11111111.pos.y': '200',
+        'argenterie.field.piece.11111111.pos.z': '1',
+        'argenterie.field.piece.22222222.linked-to': '00000003',
+        'argenterie.field.piece.22222222.locked': 'false',
+        'argenterie.field.piece.22222222.size.x': '256',
+        'argenterie.field.piece.22222222.size.y': '256',
+        'argenterie.field.piece.22222222.pos.x': '300',
+        'argenterie.field.piece.22222222.pos.y': '400',
+        'argenterie.field.piece.22222222.pos.z': '1',
+      },
+      '0000000200000001': { 'argenterie.character.name': '探索者A' },
+      '0000000300000001': { 'argenterie.character.name': '探索者B' },
+    };
+
+    const newManifestCalls: Array<{ id: string; body: string }> = [];
+    const mutateCalls: Array<{ addr: string; set: Record<string, unknown>; del: string[] }> = [];
+
+    const fakeApi = {
+      downloadUrl: (tin: string) => `/cellar/${tin}/download`,
+      current: async () => ({
+        user_id: gmUid,
+        username: 'gm',
+        dispname: 'GameMaster',
+        expired_at: 2000000000,
+      }),
+      listManifests: async () => [...manifestsList],
+      readState: async (_roomId: string, addrHex: string) => ({
+        incrn: '00000000000000aa',
+        seq: 1,
+        entries: { ...(stateStore[addrHex] ?? {}) },
+      }),
+      catchupChannel: async () => [],
+      resolveUsers: async () => [],
+      getSnapshots: async () => [],
+      newManifest: async (_roomId: string, body: string) => {
+        const id = nextManifestNum.toString(16).padStart(8, '0');
+        nextManifestNum += 1;
+        manifestsList.push({ manifest_id: id, timestamp: 200, body });
+        newManifestCalls.push({ id, body });
+        return { manifest_id: id };
+      },
+      mutateState: async (
+        _roomId: string,
+        addr: string,
+        setMap: Record<string, unknown>,
+        delKeys: string[] = [],
+      ) => {
+        mutateCalls.push({ addr, set: setMap, del: delKeys });
+        const cur = { ...(stateStore[addr] ?? {}) };
+        for (const [k, v] of Object.entries(setMap)) {
+          cur[k] = typeof v === 'string' ? v : JSON.stringify(v);
+        }
+        for (const dk of delKeys) {
+          delete cur[dk];
+        }
+        stateStore[addr] = cur;
+        return { incrn: '00000000000000aa', seq: 2 };
+      },
+      subscribeNotify: () => () => {},
+    } as unknown as AlhalteApi;
+
+    const store = createRoomStore('0000000000000000000000000000000a', fakeApi);
+    await store.initialize();
+    await store.setActiveScene('00000001');
+
+    // 1. createCharacter places 1 piece on activeScene's tabletop (no argenterie.meta.characters.*)
+    const createdCharId = await store.createCharacter({ name: '探索者C' });
+    const charPieceMutate = mutateCalls.find(
+      (c) =>
+        c.addr === '0000000100000001' &&
+        Object.keys(c.set).some((k) => /^argenterie\.field\.piece\.[0-9a-f]{8}\.linked-to$/.test(k)),
+    );
+    expect(charPieceMutate).toBeDefined();
+    expect(
+      Object.keys(charPieceMutate!.set).some((k) => k.startsWith('argenterie.meta.characters.')),
+    ).toBe(false);
+    const placedPrefix = Object.keys(charPieceMutate!.set)
+      .find((k) => k.endsWith('.linked-to'))!
+      .replace(/\.linked-to$/, '');
+    expect(charPieceMutate!.set[`${placedPrefix}.linked-to`]).toBe(createdCharId);
+    expect(charPieceMutate!.set[`${placedPrefix}.locked`]).toBe(false);
+    expect(charPieceMutate!.set[`${placedPrefix}.size.x`]).toBe(256);
+    expect(charPieceMutate!.set[`${placedPrefix}.size.y`]).toBe(256);
+    expect(charPieceMutate!.set[`${placedPrefix}.pos.x`]).toBe(120);
+    expect(charPieceMutate!.set[`${placedPrefix}.pos.y`]).toBe(120);
+    expect(charPieceMutate!.set[`${placedPrefix}.pos.z`]).toBe(1);
+    expect(getScenePieceCharacterIds(store.activeScene)).toContain(createdCharId);
+
+    // 2. splitScenes creates a secret scene with user-scoped c-auth and copies pieces owned by assigned users
+    const splitIds = await store.splitScenes(
+      '00000001',
+      [
+        {
+          name: '密談A',
+          isSecret: true,
+          templateSceneId: '00000001',
+          userIds: [pl1Uid],
+        },
+      ],
+      {
+        remainingUsersByExistingScene: {
+          '00000001': [gmUid, pl2Uid],
+        },
+      },
+    );
+
+    expect(splitIds).toHaveLength(1);
+    const secretSceneId = splitIds[0];
+    const secretManifestCall = newManifestCalls.find((c) => c.id === secretSceneId);
+    expect(secretManifestCall).toBeDefined();
+
+    const parsedSecret = parseManifestRecord({
+      manifest_id: secretSceneId,
+      timestamp: 200,
+      body: secretManifestCall!.body,
+    });
+    expect(parsedSecret.parents).toEqual(['00000001']);
+    expect(parsedSecret.metaAuth?.default).toBe(0);
+    expect(parsedSecret.metaAuth?.users[gmUid]).toBe(0b111);
+    expect(parsedSecret.metaAuth?.users[pl1Uid]).toBe(0b100);
+    expect(parsedSecret.metaAuth?.users[pl2Uid]).toBeUndefined();
+
+    const secretState = parsedSecret.states.find((s) => s.binding === 'argenterie.scene.tabletop');
+    expect(secretState?.auth.default).toBe(0);
+    expect(secretState?.auth.users[gmUid]).toBe(0b111);
+    expect(secretState?.auth.users[pl1Uid]).toBe(0b110);
+    expect(secretState?.auth.users[pl2Uid]).toBeUndefined();
+
+    const secretChannel = parsedSecret.channels.find((c) => c.binding === 'argenterie.scene.log.シーン');
+    expect(secretChannel?.auth.default).toBe(0);
+    expect(secretChannel?.auth.users[gmUid]).toBe(0b111);
+    expect(secretChannel?.auth.users[pl1Uid]).toBe(0b110);
+    expect(secretChannel?.auth.users[pl2Uid]).toBeUndefined();
+
+    const secretScene = store.scenes.find((s) => s.manifestId === secretSceneId);
+    expect(secretScene).toBeDefined();
+    expect(secretScene!.userIds).toEqual([pl1Uid]);
+    expect(secretScene!.panels.map((p) => p.id)).toEqual(['bg1']);
+    // Only pl1Uid's owned character piece (00000002) is copied, NOT pl2Uid's (00000003)
+    expect(getScenePieceCharacterIds(secretScene)).toEqual(['00000002']);
+
+    // Existing head scene membership updated to remove pl1Uid
+    const sourceSceneAfter = store.scenes.find((s) => s.manifestId === '00000001');
+    expect(sourceSceneAfter?.userIds).toEqual(expect.arrayContaining([gmUid, pl2Uid]));
+    expect(sourceSceneAfter?.userIds).not.toContain(pl1Uid);
+
+    store.dispose();
+  });
+
+  // spec: argenterie/resolvers unified URL & label resolution
+  it('resolves character icons/pictures, asset URLs, initials, display names, and byte labels', () => {
+    const mockApi = { downloadUrl: (tin: string) => `https://cdn.example/cellar/${tin}/download` };
+    const tinIcon = 'a'.repeat(64);
+    const tinPic = 'b'.repeat(64);
+    const tinEmo = 'c'.repeat(64);
+
+    expect(resolveAssetUrl(tinIcon, mockApi)).toBe(
+      `https://cdn.example/cellar/${tinIcon}/download`,
+    );
+    expect(resolveAssetUrl('https://img.example/a.png', mockApi)).toBe('https://img.example/a.png');
+    expect(resolveAssetUrl(null, mockApi)).toBe('');
+
+    // resolveCharacterIconUrl prefers icon and falls back to picture
+    expect(
+      resolveCharacterIconUrl({ icon: tinIcon, picture: tinPic }, mockApi),
+    ).toBe(`https://cdn.example/cellar/${tinIcon}/download`);
+    expect(
+      resolveCharacterIconUrl({ icon: undefined, picture: tinPic }, mockApi),
+    ).toBe(`https://cdn.example/cellar/${tinPic}/download`);
+    expect(resolveCharacterIconUrl(undefined, mockApi)).toBe('');
+
+    // resolveCharacterPictureUrl honors emotion label or direct tin/URL, then falls back to picture -> icon
+    const char = {
+      picture: tinPic,
+      icon: tinIcon,
+      emotions: [{ label: '笑顔', icon: tinEmo }],
+    };
+    expect(resolveCharacterPictureUrl(char, '笑顔', mockApi)).toBe(
+      `https://cdn.example/cellar/${tinEmo}/download`,
+    );
+    expect(resolveCharacterPictureUrl(char, 'https://img.example/custom.png', mockApi)).toBe(
+      'https://img.example/custom.png',
+    );
+    expect(resolveCharacterPictureUrl(char, '存在しない表情', mockApi)).toBe(
+      `https://cdn.example/cellar/${tinPic}/download`,
+    );
+    expect(
+      resolveCharacterPictureUrl({ picture: undefined, icon: tinIcon, emotions: [] }, null, mockApi),
+    ).toBe(`https://cdn.example/cellar/${tinIcon}/download`);
+
+    expect(resolveInitial('alice')).toBe('A');
+    expect(resolveInitial('')).toBe('?');
+    expect(resolveUserDisplayName({ dispname: '表示名', username: 'user', user_id: '12345678' })).toBe(
+      '表示名',
+    );
+    expect(resolveUserDisplayName({ dispname: '', username: 'user', user_id: '12345678' })).toBe(
+      'user',
+    );
+
+    expect(formatBytes(512)).toBe('512 B');
+    expect(formatBytes(2048)).toBe('2.0 KB');
+    expect(formatBytes(1024 * 1024 * 1.5)).toBe('1.50 MB');
+    expect(formatBytes(-1)).toBe('0 B');
+  });
+
+  // spec: character tombstone deletion + linked piece cleanup + HTML export icon resolution
+  it('replaces character manifest with tombstone, removes linked pieces, and exports picture fallback icon', async () => {
+    const gmUid = '00000000000000000000000000000001';
+    const plUid = '00000000000000000000000000000002';
+    const picTin = 'd'.repeat(64);
+
+    const manifestsList: Array<{ manifest_id: string; timestamp: number; body: string }> = [
+      {
+        manifest_id: '00000000',
+        timestamp: 100,
+        body: `
+[room.auth]
+default = 0b0110
+"${gmUid}" = 0b0111
+
+[room.postmask]
+default = 0b00001111
+"${gmUid}" = 0b11111111
+
+[[state]]
+binding = "argenterie.lobby.roomdata"
+ptr = 1
+[state.auth]
+default = 0b0110
+`,
+      },
+      {
+        manifest_id: '00000001',
+        timestamp: 110,
+        body: `
+[meta]
+scheme = "argenterie.scene"
+name = "導入"
+[meta.auth]
+default = 0b0110
+
+[[state]]
+binding = "argenterie.scene.tabletop"
+ptr = 1
+[state.auth]
+default = 0b0110
+
+[[channel]]
+binding = "argenterie.scene.log.main"
+ptr = 1
+[channel.auth]
+default = 0b0110
+`,
+      },
+      {
+        manifest_id: '00000002',
+        timestamp: 120,
+        body: `
+[meta]
+scheme = "argenterie.character"
+name = "削除対象"
+[meta.auth]
+default = 0b0100
+"${plUid}" = 0b0111
+
+[[state]]
+binding = "argenterie.character.profile"
+ptr = 1
+[state.auth]
+default = 0b0110
+
+[[state]]
+binding = "argenterie.character.status"
+ptr = 2
+[state.auth]
+default = 0b0110
+
+[[state]]
+binding = "argenterie.character.secret"
+ptr = 3
+[state.auth]
+default = 0b0000
+"${plUid}" = 0b0111
+`,
+      },
+    ];
+
+    const stateStore: Record<string, Record<string, string>> = {
+      '0000000000000001': { name: '削除テスト卓', 'jargon.presets': '[]' },
+      '0000000100000001': {
+        name: '導入',
+        'argenterie.field.piece.abcd1234.linked-to': '00000002',
+        'argenterie.field.piece.abcd1234.locked': 'false',
+        'argenterie.field.piece.abcd1234.size.x': '256',
+        'argenterie.field.piece.abcd1234.size.y': '256',
+        'argenterie.field.piece.abcd1234.pos.x': '100',
+        'argenterie.field.piece.abcd1234.pos.y': '100',
+        'argenterie.field.piece.abcd1234.pos.z': '1',
+      },
+      '0000000200000001': {
+        'argenterie.character.name': '削除対象',
+        picture: picTin,
+      },
+      '0000000200000002': {},
+    };
+
+    const setManifestCalls: Array<{ manifestId: string; body: string }> = [];
+    const mutateCalls: Array<{ addr: string; set: Record<string, unknown>; del: string[] }> = [];
+
+    const fakeApi = {
+      downloadUrl: (tin: string) => `/cellar/${tin}/download`,
+      current: async () => ({
+        user_id: gmUid,
+        username: 'gm',
+        dispname: 'GameMaster',
+        expired_at: 2000000000,
+      }),
+      listManifests: async () => manifestsList.map((m) => ({ ...m })),
+      setManifest: async (_roomId: string, manifestId: string, body: string) => {
+        setManifestCalls.push({ manifestId, body });
+        const idx = manifestsList.findIndex((m) => m.manifest_id === manifestId);
+        if (idx !== -1) {
+          manifestsList[idx] = { ...manifestsList[idx], body };
+        }
+      },
+      readState: async (_roomId: string, addrHex: string) => ({
+        incrn: '00000000000000aa',
+        seq: 1,
+        entries: { ...(stateStore[addrHex] ?? {}) },
+      }),
+      catchupChannel: async (_roomId: string, addrHex: string) => {
+        if (addrHex !== '0000000100000001') return [];
+        return [
+          {
+            head: '000000010000000100000001',
+            seq: 1,
+            timestamp: 1000,
+            entropy: '1'.repeat(32),
+            account_id: plUid,
+            payload: '[message]\ncontent = "Hi"\nspeaker = "削除対象"\n',
+            payload_b64: '',
+          },
+        ];
+      },
+      resolveUsers: async () => [],
+      getSnapshots: async () => [],
+      mutateState: async (
+        _roomId: string,
+        addr: string,
+        setMap: Record<string, unknown>,
+        delKeys: string[] = [],
+      ) => {
+        mutateCalls.push({ addr, set: setMap, del: delKeys });
+        const cur = { ...(stateStore[addr] ?? {}) };
+        for (const [k, v] of Object.entries(setMap)) {
+          cur[k] = typeof v === 'string' ? v : JSON.stringify(v);
+        }
+        for (const dk of delKeys) {
+          delete cur[dk];
+        }
+        stateStore[addr] = cur;
+        return { incrn: '00000000000000aa', seq: 2 };
+      },
+      subscribeNotify: () => () => {},
+    } as unknown as AlhalteApi;
+
+    const store = createRoomStore('0000000000000000000000000000000b', fakeApi);
+    await store.initialize();
+    await store.setActiveScene('00000001');
+
+    expect(store.characters).toHaveLength(1);
+    expect(store.scenes[1].pieces).toHaveLength(1);
+
+    // Before deletion, export resolves character & message icon_url via icon || picture
+    const exportSpy = vi.spyOn(orfevreMod, 'exportSceneHtml');
+    await store.exportLog({ scope: 'scene', format: 'html' });
+    expect(exportSpy).toHaveBeenCalledTimes(1);
+    const [exportedSceneInput, exportedCharsInput] = exportSpy.mock.calls[0];
+    expect(exportedCharsInput).toEqual([
+      {
+        manifest_id: '00000002',
+        name: '削除対象',
+        icon_url: `/cellar/${picTin}/download`,
+      },
+    ]);
+    expect(exportedSceneInput.tabs?.[0]?.messages[0]?.icon_url).toBe(
+      `/cellar/${picTin}/download`,
+    );
+    exportSpy.mockRestore();
+
+    const exportedToml = await store.exportLog({ scope: 'scene', format: 'toml' });
+    expect(exportedToml.content).toContain(`/cellar/${picTin}/download`);
+
+    await store.deleteCharacter('00000002');
+
+    expect(setManifestCalls).toHaveLength(1);
+    expect(setManifestCalls[0].manifestId).toBe('00000002');
+    const tombstoneToml = parseToml(setManifestCalls[0].body) as {
+      meta?: { scheme?: string; auth?: Record<string, number> };
+      state?: unknown;
+      channel?: unknown;
+    };
+    expect(tombstoneToml.meta?.scheme).toBe(SCHEME_TOMBSTONE);
+    expect(tombstoneToml.meta?.auth?.default).toBe(PERM_READ);
+    expect(tombstoneToml.meta?.auth?.[plUid]).toBe(PERM_ALL);
+    expect(tombstoneToml.meta?.auth?.[gmUid]).toBe(PERM_ALL);
+    expect(tombstoneToml.state).toBeUndefined();
+    expect(tombstoneToml.channel).toBeUndefined();
+
+    const parsedTombstone = parseManifestRecord({
+      manifest_id: '00000002',
+      timestamp: 200,
+      body: setManifestCalls[0].body,
+    });
+    expect(parsedTombstone.scheme).toBe(SCHEME_TOMBSTONE);
+    expect(parsedTombstone.metaAuth?.default).toBe(PERM_READ);
+    expect(parsedTombstone.metaAuth?.users[plUid]).toBe(PERM_ALL);
+    expect(parsedTombstone.metaAuth?.users[gmUid]).toBe(PERM_ALL);
+    expect(parsedTombstone.states).toEqual([]);
+    expect(parsedTombstone.channels).toEqual([]);
+
+    // Linked pieces removed from tabletop state
+    const pieceDeleteCall = mutateCalls.find((c) => c.addr === '0000000100000001');
+    expect(pieceDeleteCall).toBeDefined();
+    expect(pieceDeleteCall!.del).toEqual(
+      expect.arrayContaining([
+        'argenterie.field.piece.abcd1234.linked-to',
+        'pieces.abcd1234.linkedTo',
+      ]),
+    );
+    expect(store.scenes[1].pieces).toHaveLength(0);
+    expect(store.characters).toHaveLength(0);
+
+    store.dispose();
   });
 });

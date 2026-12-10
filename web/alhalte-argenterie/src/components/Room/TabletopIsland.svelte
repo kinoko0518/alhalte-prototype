@@ -15,7 +15,6 @@
     onZoomOut?: () => void;
     onToggleLog?: () => void;
     onAddPanel?: () => void;
-    onPlacePiece?: () => void;
   }
 
   let {
@@ -26,7 +25,6 @@
     onZoomOut,
     onToggleLog,
     onAddPanel,
-    onPlacePiece,
   }: Props = $props();
 
   let mediaPortrait = $state(false);
@@ -167,18 +165,6 @@
       <Icon>add_photo_alternate</Icon>
     {/snippet}
     パネルを追加
-  </MenuItem>
-  <MenuItem
-    disabled={!canWrite}
-    onclick={() => {
-      editMenuOpen = false;
-      onPlacePiece?.();
-    }}
-  >
-    {#snippet start()}
-      <Icon>person_pin_circle</Icon>
-    {/snippet}
-    駒を配置
   </MenuItem>
 {/snippet}
 

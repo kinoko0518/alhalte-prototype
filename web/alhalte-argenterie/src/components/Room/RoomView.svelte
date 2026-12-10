@@ -1,9 +1,10 @@
 <script lang="ts">
   import { onDestroy, onMount } from 'svelte';
-  import { Button, Dialog, LinearProgress, List, ListItem, Snackbar } from 'noph-ui';
+  import { Button, Dialog, IconButton, LinearProgress, List, ListItem, Snackbar } from 'noph-ui';
   import { Icon } from 'noph-ui/icons';
   import { AlhalteApi } from '../../lib/api';
-  import { createRoomStore } from '../../lib/roomStore.svelte';
+  import { resolveCharacterIconUrl, resolveInitial } from '../../lib/resolvers';
+  import { createRoomStore, getScenePieceCharacterIds } from '../../lib/roomStore.svelte';
   import type { BackgroundImage, CharacterView, FieldPanelItem, FieldPieceItem } from '../../lib/types';
   import AssetPickerModal from './AssetPickerModal.svelte';
   import CharacterEditModal from './CharacterEditModal.svelte';
@@ -45,8 +46,10 @@
   let logMetroOpen = $state(false);
   let logMetroAnchorEl = $state<HTMLElement | undefined>(undefined);
   let characterModalOpen = $state(false);
+  let rosterDialogOpen = $state(false);
   let editingCharacter = $state<CharacterView | null>(null);
-  let placePieceDialogOpen = $state(false);
+  let deletingCharacter = $state<CharacterView | null>(null);
+  let deleteCharDialogOpen = $state(false);
 
   // Shared AssetPickerModal target
   type AssetTarget = 'panel' | 'bgi' | 'bgm' | 'attachment' | 'se' | 'cutin' | null;
@@ -70,6 +73,7 @@
   });
 
   const roomUsers = $derived(Object.values(store.userProfiles));
+  const placedCharIdSet = $derived(new Set(getScenePieceCharacterIds(store.activeScene)));
 
   $effect(() => {
     if (audioEl) {
@@ -279,19 +283,16 @@
   }
 
   async function handleConfirmSplit(payload: SceneSplitConfirmPayload) {
-    const names = payload.newScenes.map((s) => s.name.trim());
-    const createdIds = await store.splitScenes(payload.sourceSceneId, names);
-    for (let i = 0; i < createdIds.length; i += 1) {
-      const draft = payload.newScenes[i];
-      const scene = store.scenes.find((s) => s.manifestId === createdIds[i]);
-      if (scene && draft && draft.characterIds.length > 0) {
-        const setMap: Record<string, unknown> = {};
-        for (const cid of draft.characterIds) {
-          setMap[`argenterie.meta.characters.${cid}`] = true;
-        }
-        await store.mutateState(scene.tabletopStateAddr, setMap);
-      }
-    }
+    const createdIds = await store.splitScenes(
+      payload.sourceSceneId,
+      payload.newScenes.map((draft) => ({
+        name: draft.name.trim(),
+        isSecret: draft.isSecret,
+        templateSceneId: draft.templateSceneId,
+        userIds: draft.userIds,
+      })),
+      { remainingUsersByExistingScene: payload.remainingUsersByExistingScene },
+    );
     sceneSplitOpen = false;
     if (createdIds[0]) {
       await store.setActiveScene(createdIds[0]);
@@ -324,7 +325,22 @@
       y: Math.round(-panY + 160),
       z: 2,
     });
-    placePieceDialogOpen = false;
+  }
+
+  async function confirmDeleteCharacter() {
+    if (!deletingCharacter) return;
+    const target = deletingCharacter;
+    deleteCharDialogOpen = false;
+    deletingCharacter = null;
+    try {
+      await store.deleteCharacter(target.manifestId);
+      if (selectedCharacterId === target.manifestId) {
+        selectedCharacterId = null;
+      }
+      showToast(`${target.name} を削除しました`);
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : String(err));
+    }
   }
 </script>
 
@@ -376,6 +392,9 @@
             characterModalOpen = true;
           }}
           onPasteCharacter={handlePasteCharacter}
+          onOpenRoster={() => {
+            rosterDialogOpen = true;
+          }}
         />
       </div>
 
@@ -420,9 +439,6 @@
             logOpen = !logOpen;
           }}
           onAddPanel={() => openAssetPicker('panel', 'image')}
-          onPlacePiece={() => {
-            placePieceDialogOpen = true;
-          }}
         />
       </div>
     </div>
@@ -467,7 +483,6 @@
     }}
     onAddSe={() => openAssetPicker('se', 'audio')}
     onAddCutin={() => openAssetPicker('cutin', 'image')}
-    onStartSecret={() => showToast('ローカルの秘匿タブを作成すると完全に秘匿された会話が可能です')}
   />
 
   <RoomSettingsModal
@@ -483,7 +498,6 @@
     bind:open={sceneSplitOpen}
     {store}
     scenes={store.scenes}
-    characters={store.characters}
     sourceSceneId={store.activeSceneId}
     onConfirmSplit={handleConfirmSplit}
     onCancel={() => {
@@ -528,20 +542,64 @@
     }}
   />
 
-  <Dialog bind:open={placePieceDialogOpen} headline="駒を配置">
+  <Dialog bind:open={rosterDialogOpen} headline="全キャラクター一覧">
     <div class="piece-picker-body">
       {#if store.characters.length === 0}
-        <p class="empty-hint">配置できるキャラクターがいません。先にキャラクターを作成してください。</p>
+        <p class="empty-hint">まだキャラクターが登録されていません。</p>
       {:else}
         <List>
           {#each store.characters as char (char.manifestId)}
+            {@const isPlaced = placedCharIdSet.has(char.manifestId)}
+            {@const iconUrl = resolveCharacterIconUrl(char, api)}
             <ListItem
-              type="button"
-              headline={char.name}
-              onclick={() => void handlePlacePiece(char.manifestId)}
+              supportingText={isPlaced ? '現在の盤面に駒を配置済み' : '現在の盤面には未配置'}
             >
-              {#snippet start()}
-                <Icon>person_pin_circle</Icon>
+              {#snippet avatar()}
+                {#if iconUrl}
+                  <img class="roster-avatar-img" src={iconUrl} alt={char.name} />
+                {:else}
+                  {resolveInitial(char.name)}
+                {/if}
+              {/snippet}
+              {char.name}
+              {#snippet end()}
+                <div class="roster-item-actions">
+                  <IconButton
+                    variant="text"
+                    size="s"
+                    aria-label="盤面に駒を配置"
+                    onclick={() => {
+                      void handlePlacePiece(char.manifestId);
+                      rosterDialogOpen = false;
+                    }}
+                  >
+                    <Icon>add_location_alt</Icon>
+                  </IconButton>
+                  <IconButton
+                    variant="text"
+                    size="s"
+                    aria-label="キャラクターを編集"
+                    onclick={() => {
+                      rosterDialogOpen = false;
+                      editingCharacter = char;
+                      characterModalOpen = true;
+                    }}
+                  >
+                    <Icon>edit</Icon>
+                  </IconButton>
+                  <IconButton
+                    variant="text"
+                    size="s"
+                    class="roster-delete-btn"
+                    aria-label="キャラクターを削除"
+                    onclick={() => {
+                      deletingCharacter = char;
+                      deleteCharDialogOpen = true;
+                    }}
+                  >
+                    <Icon>delete</Icon>
+                  </IconButton>
+                </div>
               {/snippet}
             </ListItem>
           {/each}
@@ -550,12 +608,47 @@
     </div>
     {#snippet actions()}
       <Button
+        variant="tonal"
+        onclick={() => {
+          rosterDialogOpen = false;
+          editingCharacter = null;
+          characterModalOpen = true;
+        }}
+      >
+        {#snippet start()}<Icon>add</Icon>{/snippet}
+        新規作成
+      </Button>
+      <Button
         variant="outlined"
         onclick={() => {
-          placePieceDialogOpen = false;
+          rosterDialogOpen = false;
         }}
       >
         閉じる
+      </Button>
+    {/snippet}
+  </Dialog>
+
+  <Dialog bind:open={deleteCharDialogOpen} headline="キャラクターを削除">
+    <p class="empty-hint">
+      「{deletingCharacter?.name ?? ''}」を削除しますか？（manifest をトゥームストーンに置き換え、盤面上の駒も取り除きます）
+    </p>
+    {#snippet actions()}
+      <Button
+        variant="outlined"
+        onclick={() => {
+          deleteCharDialogOpen = false;
+          deletingCharacter = null;
+        }}
+      >
+        キャンセル
+      </Button>
+      <Button
+        variant="filled"
+        class="destructive-confirm-btn"
+        onclick={() => void confirmDeleteCharacter()}
+      >
+        削除する
       </Button>
     {/snippet}
   </Dialog>
@@ -633,6 +726,29 @@
     display: flex;
     flex-direction: column;
     gap: 0.5rem;
+  }
+
+  .roster-item-actions {
+    display: flex;
+    align-items: center;
+    gap: 0.25rem;
+  }
+
+  .roster-avatar-img {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    display: block;
+  }
+
+  :global(.roster-delete-btn) {
+    --np-icon-button-icon-color: var(--np-color-error);
+    color: var(--np-color-error);
+  }
+
+  :global(.destructive-confirm-btn) {
+    --np-button-container-color: var(--np-color-error);
+    --np-button-label-text-color: var(--np-color-on-error);
   }
 
   .empty-hint {

@@ -757,9 +757,14 @@ default = 0b0110
         entries: roomdata_entries,
     })?;
 
+    let mut tabletop_entries = BTreeMap::new();
+    tabletop_entries.insert(
+        format!("argenterie.meta.users.{owner_hex}"),
+        "true".to_string(),
+    );
     let tabletop_toml = toml::to_string(&DefaultStateZipToml {
         address: "0000000000000002",
-        entries: BTreeMap::new(),
+        entries: tabletop_entries,
     })?;
 
     let mut cursor = Cursor::new(Vec::new());
@@ -1050,6 +1055,33 @@ fn rewrite_channel_toml(
     Ok(toml::to_string(&val)?)
 }
 
+fn rewrite_state_toml(
+    raw: &str,
+    mapping: &BTreeMap<String, RemapAction>,
+) -> Result<String, OrfevreError> {
+    let mut val: toml::Value = toml::from_str(raw)?;
+    if let Some(entries) = val.get_mut("entries").and_then(toml::Value::as_table_mut) {
+        let old_entries: Vec<(String, toml::Value)> = std::mem::take(entries).into_iter().collect();
+        for (k, v) in old_entries {
+            if let Some(raw_uid) = k.strip_prefix("argenterie.meta.users.")
+                && let Ok(uid) = raw_uid.parse::<UserId>()
+            {
+                let old_hex = uid.to_hex();
+                match mapping.get(&old_hex) {
+                    Some(RemapAction::Remove) => continue,
+                    Some(RemapAction::Replace(new_hex)) => {
+                        entries.insert(format!("argenterie.meta.users.{new_hex}"), v);
+                        continue;
+                    }
+                    None => {}
+                }
+            }
+            entries.insert(k, v);
+        }
+    }
+    Ok(toml::to_string(&val)?)
+}
+
 fn rewrite_account_toml(
     raw: &str,
     mapping: &BTreeMap<String, RemapAction>,
@@ -1134,6 +1166,12 @@ pub fn remap_room_zip_accounts(
                 let raw_str = String::from_utf8(raw_bytes)
                     .map_err(|e| OrfevreError::InvalidToml(format!("{name} UTF-8: {e}")))?;
                 let rewritten = rewrite_channel_toml(&raw_str, &normalized_mapping)?;
+                zw.start_file(&name, options)?;
+                zw.write_all(rewritten.as_bytes())?;
+            } else if name.starts_with("states/") && name.ends_with(".toml") {
+                let raw_str = String::from_utf8(raw_bytes)
+                    .map_err(|e| OrfevreError::InvalidToml(format!("{name} UTF-8: {e}")))?;
+                let rewritten = rewrite_state_toml(&raw_str, &normalized_mapping)?;
                 zw.start_file(&name, options)?;
                 zw.write_all(rewritten.as_bytes())?;
             } else if name == "account.toml" {

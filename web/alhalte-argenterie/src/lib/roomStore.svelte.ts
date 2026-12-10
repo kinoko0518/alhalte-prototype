@@ -8,6 +8,7 @@ import {
   type JargonScript,
   type OfficialJargonId,
 } from './jargon';
+import { resolveCharacterIconUrl } from './resolvers';
 import { applyMaterialYouFromImageUrl } from './materialYou';
 import {
   convertCcfoliaCharacter,
@@ -62,6 +63,7 @@ export const POSTMASK_OMNISCIENT_SPECTATOR = 0b01000100;
 
 export const SCHEME_SCENE = 'argenterie.scene';
 export const SCHEME_CHARACTER = 'argenterie.character';
+export const SCHEME_TOMBSTONE = 'argenterie.tombstone';
 
 export const BINDING_LOBBY_ROOMDATA = 'argenterie.lobby.roomdata';
 export const BINDING_LOBBY_LOG_PREFIX = 'argenterie.lobby.log.';
@@ -203,6 +205,20 @@ export function getHeadScenes(scenes: SceneView[]): SceneView[] {
     }
   }
   return scenes.filter((scene) => !referencedParents.has(formatManifestId(scene.manifestId)));
+}
+
+/**
+ * Returns deduplicated normalized character manifest IDs for pieces placed on `scene`.
+ */
+export function getScenePieceCharacterIds(scene: SceneView | undefined): string[] {
+  if (!scene) return [];
+  const ids = new Set<string>();
+  for (const piece of scene.pieces) {
+    const raw = piece.linkedTo?.trim();
+    if (!raw) continue;
+    ids.add(formatManifestId(raw));
+  }
+  return [...ids];
 }
 
 /** Trailing-edge throttle helper (default 200ms) with `.flush()` and `.cancel()`. */
@@ -486,42 +502,55 @@ function parseTabletopItems(entries: Record<string, string>): {
   const bgmIds = new Set<string>();
 
   for (const key of Object.keys(entries)) {
-    const pm = /^panels\.([^.]+)\./.exec(key);
-    if (pm) panelIds.add(pm[1]);
-    const pcm = /^pieces\.([^.]+)\./.exec(key);
-    if (pcm) pieceIds.add(pcm[1]);
+    const pm = /^(?:argenterie\.field\.panel|panels)\.([^.]+)\./.exec(key);
+    if (pm) panelIds.add(unquoteTomlSegment(pm[1]));
+    const pcm = /^(?:argenterie\.field\.piece|pieces)\.([^.]+)\./.exec(key);
+    if (pcm) pieceIds.add(unquoteTomlSegment(pcm[1]));
     const bm = /^bgms\.([^.]+)\./.exec(key);
-    if (bm) bgmIds.add(bm[1]);
+    if (bm) bgmIds.add(unquoteTomlSegment(bm[1]));
   }
 
   const panels: FieldPanelItem[] = [...panelIds].sort().map((id) => ({
     id,
-    mimetype: asString(entries, `panels.${id}.mimetype`) ?? 'image/png',
-    tin: asString(entries, `panels.${id}.tin`) ?? '',
-    locked: asBool(entries, `panels.${id}.locked`) ?? false,
+    mimetype:
+      asString(entries, `argenterie.field.panel.${id}.mimetype`, `panels.${id}.mimetype`) ??
+      'image/png',
+    tin: asString(entries, `argenterie.field.panel.${id}.tin`, `panels.${id}.tin`) ?? '',
+    locked:
+      asBool(entries, `argenterie.field.panel.${id}.locked`, `panels.${id}.locked`) ?? false,
     size: {
-      x: asNumber(entries, `panels.${id}.size.x`) ?? 200,
-      y: asNumber(entries, `panels.${id}.size.y`) ?? 200,
+      x: asNumber(entries, `argenterie.field.panel.${id}.size.x`, `panels.${id}.size.x`) ?? 200,
+      y: asNumber(entries, `argenterie.field.panel.${id}.size.y`, `panels.${id}.size.y`) ?? 200,
     },
     pos: {
-      x: asNumber(entries, `panels.${id}.pos.x`) ?? 0,
-      y: asNumber(entries, `panels.${id}.pos.y`) ?? 0,
-      z: asNumber(entries, `panels.${id}.pos.z`) ?? 0,
+      x: asNumber(entries, `argenterie.field.panel.${id}.pos.x`, `panels.${id}.pos.x`) ?? 0,
+      y: asNumber(entries, `argenterie.field.panel.${id}.pos.y`, `panels.${id}.pos.y`) ?? 0,
+      z: asNumber(entries, `argenterie.field.panel.${id}.pos.z`, `panels.${id}.pos.z`) ?? 0,
     },
   }));
 
   const pieces: FieldPieceItem[] = [...pieceIds].sort().map((id) => ({
     id,
-    linkedTo: asString(entries, `pieces.${id}.linkedTo`, `pieces.${id}.linked_to`) ?? '',
-    locked: asBool(entries, `pieces.${id}.locked`) ?? false,
+    linkedTo:
+      asString(
+        entries,
+        `argenterie.field.piece.${id}.linked-to`,
+        `argenterie.field.piece.${id}.linkedTo`,
+        `argenterie.field.piece.${id}.linked_to`,
+        `pieces.${id}.linkedTo`,
+        `pieces.${id}.linked_to`,
+        `pieces.${id}.linked-to`,
+      ) ?? '',
+    locked:
+      asBool(entries, `argenterie.field.piece.${id}.locked`, `pieces.${id}.locked`) ?? false,
     size: {
-      x: asNumber(entries, `pieces.${id}.size.x`) ?? 80,
-      y: asNumber(entries, `pieces.${id}.size.y`) ?? 80,
+      x: asNumber(entries, `argenterie.field.piece.${id}.size.x`, `pieces.${id}.size.x`) ?? 80,
+      y: asNumber(entries, `argenterie.field.piece.${id}.size.y`, `pieces.${id}.size.y`) ?? 80,
     },
     pos: {
-      x: asNumber(entries, `pieces.${id}.pos.x`) ?? 0,
-      y: asNumber(entries, `pieces.${id}.pos.y`) ?? 0,
-      z: asNumber(entries, `pieces.${id}.pos.z`) ?? 10,
+      x: asNumber(entries, `argenterie.field.piece.${id}.pos.x`, `pieces.${id}.pos.x`) ?? 0,
+      y: asNumber(entries, `argenterie.field.piece.${id}.pos.y`, `pieces.${id}.pos.y`) ?? 0,
+      z: asNumber(entries, `argenterie.field.piece.${id}.pos.z`, `pieces.${id}.pos.z`) ?? 10,
     },
   }));
 
@@ -571,6 +600,35 @@ function unquoteTomlSegment(seg: string): string {
   return s;
 }
 
+function randomHex8(): string {
+  const bytes = new Uint8Array(4);
+  if (typeof crypto !== 'undefined' && crypto.getRandomValues) {
+    crypto.getRandomValues(bytes);
+  } else {
+    for (let i = 0; i < bytes.length; i += 1) {
+      bytes[i] = Math.floor(Math.random() * 256);
+    }
+  }
+  return [...bytes].map((b) => b.toString(16).padStart(2, '0')).join('');
+}
+
+function buildPieceEntries(
+  pieceId: string,
+  linkedTo: string,
+  opts: { locked?: boolean; size?: Vec2; pos?: Vec3 } = {},
+): Record<string, unknown> {
+  const prefix = `argenterie.field.piece.${pieceId}`;
+  return {
+    [`${prefix}.linked-to`]: linkedTo ? formatManifestId(linkedTo) : '',
+    [`${prefix}.locked`]: opts.locked ?? false,
+    [`${prefix}.size.x`]: opts.size?.x ?? 256,
+    [`${prefix}.size.y`]: opts.size?.y ?? 256,
+    [`${prefix}.pos.x`]: opts.pos?.x ?? 120,
+    [`${prefix}.pos.y`]: opts.pos?.y ?? 120,
+    [`${prefix}.pos.z`]: opts.pos?.z ?? 1,
+  };
+}
+
 // ============================================================================
 // Room Store (Svelte 5 Runes)
 // ============================================================================
@@ -589,15 +647,19 @@ export interface SendMessageOptions {
 
 export interface CreateSceneOptions {
   parents?: string[];
-  characterIds?: string[];
   copyTabletopFrom?: string;
   tabs?: string[];
+  isSecret?: boolean;
+  allowedUserIds?: string[];
+  assignedUserIds?: string[];
+  initialPieces?: FieldPieceItem[];
 }
 
-export interface SplitScenesOptions {
-  characterIds?: string[];
-  copyTabletop?: boolean;
-  tabs?: string[];
+export interface SplitSceneTargetSpec {
+  name?: string;
+  isSecret?: boolean;
+  templateSceneId?: string | null;
+  userIds: string[];
 }
 
 export interface CreateCharacterInput {
@@ -754,30 +816,20 @@ export function createRoomStore(roomId: string, api: AlhalteApi) {
       const ttEntries = tabletopAddr ? (stateCache[tabletopAddr]?.entries ?? {}) : {};
       const parsedTt = parseTabletopItems(ttEntries);
 
-      const charIdSet = new Set<string>();
+      const userIdSet = new Set<string>();
       for (const [k, rawVal] of Object.entries(ttEntries)) {
-        if (k.startsWith('argenterie.meta.characters.')) {
+        const match = /^argenterie\.meta\.users\.(.+)$/.exec(k);
+        if (match) {
           const parsed = parseStateLeaf(rawVal);
           if (parsed === true || parsed === 'true') {
-            const rawCid = unquoteTomlSegment(k.slice('argenterie.meta.characters.'.length));
-            if (rawCid) {
-              charIdSet.add(formatManifestId(rawCid));
+            const rawUid = unquoteTomlSegment(match[1]).trim().toLowerCase();
+            if (rawUid) {
+              userIdSet.add(rawUid);
             }
           }
         }
       }
-      const stateCharsRaw = parseStateLeaf(ttEntries.characters);
-      if (Array.isArray(stateCharsRaw)) {
-        for (const c of stateCharsRaw) {
-          charIdSet.add(formatManifestId(String(c)));
-        }
-      }
-      if (Array.isArray(m.extraMeta.characters)) {
-        for (const c of m.extraMeta.characters) {
-          charIdSet.add(formatManifestId(String(c)));
-        }
-      }
-      const characterIds = [...charIdSet];
+      const userIds = [...userIdSet];
 
       const sceneName =
         m.name ??
@@ -794,7 +846,7 @@ export function createRoomStore(roomId: string, api: AlhalteApi) {
         isLobby,
         tabletopStateAddr: tabletopAddr,
         parents: m.parents,
-        characterIds,
+        userIds,
         localTabs,
         panels: parsedTt.panels,
         pieces: parsedTt.pieces,
@@ -982,11 +1034,23 @@ export function createRoomStore(roomId: string, api: AlhalteApi) {
         }
       }
 
+      const ownerUserIdSet = new Set<string>();
+      if (m.metaAuth?.users) {
+        for (const [uid, bits] of Object.entries(m.metaAuth.users)) {
+          if ((bits & PERM_OWNERSHIP) !== 0) {
+            const norm = uid.trim().toLowerCase();
+            if (norm) ownerUserIdSet.add(norm);
+          }
+        }
+      }
+      const ownerUserIds = [...ownerUserIdSet];
+
       list.push({
         manifestId: m.manifestId,
         profileStateAddr: profileAddr,
         statusStateAddr: statusAddr,
         secretStateAddr: secretAddr,
+        ownerUserIds,
         name,
         picture,
         icon,
@@ -1018,6 +1082,27 @@ export function createRoomStore(roomId: string, api: AlhalteApi) {
 
   const activeBgms = $derived(activeScene?.bgms ?? []);
   const activeBgi = $derived(activeScene?.bgi);
+
+  const roomMemberUserIds = $derived.by<string[]>(() => {
+    const ids = new Set<string>();
+    if (rootManifest?.roomAuth?.users) {
+      for (const uid of Object.keys(rootManifest.roomAuth.users)) {
+        const norm = uid.trim().toLowerCase();
+        if (norm) ids.add(norm);
+      }
+    }
+    for (const s of scenes) {
+      for (const uid of s.userIds) {
+        const norm = uid.trim().toLowerCase();
+        if (norm) ids.add(norm);
+      }
+    }
+    if (currentUserId) {
+      const norm = currentUserId.trim().toLowerCase();
+      if (norm) ids.add(norm);
+    }
+    return [...ids];
+  });
 
   // -------------------------------------------------------------------------
   // Internal helpers
@@ -1889,36 +1974,72 @@ export function createRoomStore(roomId: string, api: AlhalteApi) {
     name: string,
     options: CreateSceneOptions = {},
   ): Promise<string> {
-    const uid = currentUserId;
-    const metaAuth: AuthMap = {
-      default: PERM_READ_WRITE,
-      users: uid ? { [uid]: PERM_ALL } : {},
-    };
+    const creatorUid = currentUserId ? currentUserId.toLowerCase() : null;
+    const isSecret = Boolean(options.isSecret);
+    const allowedSet = new Set(
+      (options.allowedUserIds ?? [])
+        .map((u) => u.trim().toLowerCase())
+        .filter((u) => u.length > 0),
+    );
+
+    let metaAuth: AuthMap;
+    let stateAuth: AuthMap;
+    let channelAuth: AuthMap;
+
+    if (isSecret) {
+      const metaUsers: Record<string, number> = {};
+      const rwUsers: Record<string, number> = {};
+      for (const allowedUid of allowedSet) {
+        if (allowedUid !== creatorUid) {
+          metaUsers[allowedUid] = PERM_READ;
+          rwUsers[allowedUid] = PERM_READ_WRITE;
+        }
+      }
+      if (creatorUid) {
+        metaUsers[creatorUid] = PERM_ALL;
+        rwUsers[creatorUid] = PERM_ALL;
+      }
+      metaAuth = { default: PERM_NONE_VALUE, users: metaUsers };
+      stateAuth = { default: PERM_NONE_VALUE, users: { ...rwUsers } };
+      channelAuth = { default: PERM_NONE_VALUE, users: { ...rwUsers } };
+    } else {
+      metaAuth = {
+        default: PERM_READ_WRITE,
+        users: creatorUid ? { [creatorUid]: PERM_ALL } : {},
+      };
+      stateAuth = {
+        default: PERM_READ_WRITE,
+        users: creatorUid ? { [creatorUid]: PERM_ALL } : {},
+      };
+      channelAuth = {
+        default: PERM_READ_WRITE,
+        users: creatorUid ? { [creatorUid]: PERM_ALL } : {},
+      };
+    }
+
     const trimmedName = name.trim();
     const hasName = trimmedName.length > 0;
     const tabs = options.tabs && options.tabs.length > 0 ? options.tabs : ['シーン'];
     const parents = (options.parents ?? []).map(formatManifestId);
-    const charIds = (options.characterIds ?? []).map(formatManifestId);
 
     const manifestBody = serializeManifest({
       meta: {
         scheme: SCHEME_SCENE,
         ...(hasName ? { name: trimmedName } : {}),
         parents,
-        extra: charIds.length > 0 ? { characters: charIds } : undefined,
         auth: metaAuth,
       },
       states: [
         {
           binding: BINDING_SCENE_TABLETOP,
           ptr: 1,
-          auth: { default: PERM_READ_WRITE, users: uid ? { [uid]: PERM_ALL } : {} },
+          auth: stateAuth,
         },
       ],
       channels: tabs.map((tab, idx) => ({
         binding: `${BINDING_SCENE_LOG_PREFIX}${tab}`,
         ptr: idx + 1,
-        auth: { default: PERM_READ_WRITE, users: uid ? { [uid]: PERM_ALL } : {} },
+        auth: { default: channelAuth.default, users: { ...channelAuth.users } },
       })),
     });
 
@@ -1930,13 +2051,44 @@ export function createRoomStore(roomId: string, api: AlhalteApi) {
     if (options.copyTabletopFrom) {
       const src = scenes.find((s) => s.manifestId === formatManifestId(options.copyTabletopFrom!));
       if (src && stateCache[src.tabletopStateAddr]) {
-        Object.assign(initialSet, stateCache[src.tabletopStateAddr].entries);
-        delete initialSet.name;
-        delete initialSet['argenterie.scene.tabletop.name'];
+        for (const [k, v] of Object.entries(stateCache[src.tabletopStateAddr].entries)) {
+          if (
+            k === 'name' ||
+            k === 'argenterie.scene.tabletop.name' ||
+            k.startsWith('argenterie.meta.users.') ||
+            k.startsWith('argenterie.meta.characters.')
+          ) {
+            continue;
+          }
+          if (
+            options.initialPieces !== undefined &&
+            (k.startsWith('pieces.') || k.startsWith('argenterie.field.piece.'))
+          ) {
+            continue;
+          }
+          initialSet[k] = v;
+        }
       }
     }
     if (hasName) {
       initialSet.name = trimmedName;
+    }
+    for (const rawUid of options.assignedUserIds ?? []) {
+      const assignedUid = rawUid.trim().toLowerCase();
+      if (assignedUid) {
+        initialSet[`argenterie.meta.users.${assignedUid}`] = true;
+      }
+    }
+    for (const piece of options.initialPieces ?? []) {
+      const pid = piece.id || randomHex8();
+      Object.assign(
+        initialSet,
+        buildPieceEntries(pid, piece.linkedTo, {
+          locked: piece.locked,
+          size: piece.size,
+          pos: piece.pos,
+        }),
+      );
     }
     if (Object.keys(initialSet).length > 0) {
       await api.mutateState(roomId, tabletopAddr, initialSet);
@@ -1947,20 +2099,72 @@ export function createRoomStore(roomId: string, api: AlhalteApi) {
 
   async function splitScenes(
     sourceSceneManifestId: string,
-    targetNames: string[],
-    options: SplitScenesOptions = {},
+    targets: SplitSceneTargetSpec[],
+    options: { remainingUsersByExistingScene?: Record<string, string[]> } = {},
   ): Promise<string[]> {
     const parentId = formatManifestId(sourceSceneManifestId);
+    const sourceScene = scenes.find((s) => s.manifestId === parentId);
+    const sourcePieces = sourceScene?.pieces ?? [];
+
     const createdIds: string[] = [];
-    for (const sceneName of targetNames) {
-      const id = await createScene(sceneName, {
+    for (const target of targets) {
+      const targetUserIds = [
+        ...new Set(
+          target.userIds.map((u) => u.trim().toLowerCase()).filter((u) => u.length > 0),
+        ),
+      ];
+      const targetUserSet = new Set(targetUserIds);
+      const piecesToCopy = sourcePieces.filter((p) => {
+        if (!p.linkedTo) return false;
+        const linkedCharId = formatManifestId(p.linkedTo);
+        const ch = characters.find((c) => c.manifestId === linkedCharId);
+        if (!ch) return false;
+        return ch.ownerUserIds.some((uid) => targetUserSet.has(uid.toLowerCase()));
+      });
+
+      const id = await createScene(target.name ?? '', {
         parents: [parentId],
-        characterIds: options.characterIds,
-        copyTabletopFrom: options.copyTabletop ? parentId : undefined,
-        tabs: options.tabs,
+        isSecret: target.isSecret,
+        allowedUserIds: targetUserIds,
+        assignedUserIds: targetUserIds,
+        copyTabletopFrom: target.templateSceneId ?? undefined,
+        initialPieces: piecesToCopy,
       });
       createdIds.push(id);
     }
+
+    if (options.remainingUsersByExistingScene) {
+      for (const [rawSceneId, remainingList] of Object.entries(
+        options.remainingUsersByExistingScene,
+      )) {
+        const sceneId = formatManifestId(rawSceneId);
+        const existingScene = scenes.find((s) => s.manifestId === sceneId);
+        if (!existingScene || !existingScene.tabletopStateAddr) continue;
+
+        const remainingSet = new Set(
+          remainingList.map((u) => u.trim().toLowerCase()).filter((u) => u.length > 0),
+        );
+        const existingEntries = stateCache[existingScene.tabletopStateAddr]?.entries ?? {};
+        const deleteKeys: string[] = [];
+        for (const k of Object.keys(existingEntries)) {
+          const match = /^argenterie\.meta\.users\.(.+)$/.exec(k);
+          if (match) {
+            const uid = unquoteTomlSegment(match[1]).trim().toLowerCase();
+            if (!remainingSet.has(uid)) {
+              deleteKeys.push(k);
+            }
+          }
+        }
+        const setMap: Record<string, unknown> = {};
+        for (const uid of remainingSet) {
+          setMap[`argenterie.meta.users.${uid}`] = true;
+        }
+        if (Object.keys(setMap).length > 0 || deleteKeys.length > 0) {
+          await mutateState(existingScene.tabletopStateAddr, setMap, deleteKeys);
+        }
+      }
+    }
+
     return createdIds;
   }
 
@@ -2031,9 +2235,11 @@ export function createRoomStore(roomId: string, api: AlhalteApi) {
     await api.mutateState(roomId, formatAddress64(charId, 3), { pepper });
 
     if (activeScene?.tabletopStateAddr) {
-      await api.mutateState(roomId, activeScene.tabletopStateAddr, {
-        [`argenterie.meta.characters.${charId}`]: true,
-      });
+      await api.mutateState(
+        roomId,
+        activeScene.tabletopStateAddr,
+        buildPieceEntries(randomHex8(), charId),
+      );
     }
 
     await reloadManifests();
@@ -2085,9 +2291,11 @@ export function createRoomStore(roomId: string, api: AlhalteApi) {
     await api.mutateState(roomId, formatAddress64(charId, 2), statusFlat);
 
     if (activeScene?.tabletopStateAddr) {
-      await api.mutateState(roomId, activeScene.tabletopStateAddr, {
-        [`argenterie.meta.characters.${charId}`]: true,
-      });
+      await api.mutateState(
+        roomId,
+        activeScene.tabletopStateAddr,
+        buildPieceEntries(randomHex8(), charId),
+      );
     }
 
     await reloadManifests();
@@ -2147,6 +2355,90 @@ export function createRoomStore(roomId: string, api: AlhalteApi) {
     }
 
     await mutateState(statusAddr, setMap, deleteKeys);
+  }
+
+  async function deleteCharacter(characterManifestId: string): Promise<void> {
+    const charId = formatManifestId(characterManifestId);
+    const existing = manifests.find((m) => m.manifestId === charId);
+    const ownerUsers: Record<string, number> = {};
+    if (existing?.metaAuth?.users) {
+      for (const [uid, bits] of Object.entries(existing.metaAuth.users)) {
+        if ((bits & PERM_OWNERSHIP) !== 0) {
+          const norm = uid.trim().toLowerCase();
+          if (norm) ownerUsers[norm] = bits;
+        }
+      }
+    }
+    if (currentUserId) {
+      const normSelf = currentUserId.trim().toLowerCase();
+      if (normSelf) ownerUsers[normSelf] = PERM_ALL;
+    }
+
+    const tombstoneBody = serializeManifest({
+      meta: {
+        scheme: SCHEME_TOMBSTONE,
+        auth: { default: PERM_READ, users: ownerUsers },
+      },
+      states: [],
+      channels: [],
+    });
+
+    await api.setManifest(roomId, charId, tombstoneBody);
+
+    for (const scene of scenes) {
+      if (!scene.tabletopStateAddr) continue;
+      const linkedPieces = scene.pieces.filter(
+        (piece) => piece.linkedTo && formatManifestId(piece.linkedTo) === charId,
+      );
+      if (linkedPieces.length === 0) continue;
+
+      const sceneManifest = manifests.find((m) => m.manifestId === scene.manifestId);
+      const tabletopEntry = sceneManifest?.states.find(
+        (s) => s.binding === BINDING_SCENE_TABLETOP,
+      );
+      const canWriteScene =
+        canWriteRoom &&
+        (!tabletopEntry ||
+          (evalCAuth(tabletopEntry.auth, postmaskTable, currentUserId) & PERM_WRITE) !== 0);
+      if (!canWriteScene) continue;
+
+      const curEntries = stateCache[scene.tabletopStateAddr]?.entries ?? {};
+      const deleteKeys = new Set<string>();
+      for (const piece of linkedPieces) {
+        const argPrefix = `argenterie.field.piece.${piece.id}`;
+        const legacyPrefix = `pieces.${piece.id}`;
+        for (const k of Object.keys(curEntries)) {
+          if (k.startsWith(`${argPrefix}.`) || k.startsWith(`${legacyPrefix}.`)) {
+            deleteKeys.add(k);
+          }
+        }
+        for (const suffix of [
+          'linked-to',
+          'linkedTo',
+          'linked_to',
+          'locked',
+          'size.x',
+          'size.y',
+          'pos.x',
+          'pos.y',
+          'pos.z',
+        ]) {
+          deleteKeys.add(`${argPrefix}.${suffix}`);
+          deleteKeys.add(`${legacyPrefix}.${suffix}`);
+        }
+      }
+
+      if (deleteKeys.size > 0) {
+        try {
+          await mutateState(scene.tabletopStateAddr, {}, [...deleteKeys]);
+        } catch {
+          // Best-effort cleanup if caller lacks write permission on that scene
+        }
+      }
+    }
+
+    await reloadManifests();
+    await loadAllReadableStates();
   }
 
   async function updateRoomAuth(updates: UpdateRoomAuthInput): Promise<void> {
@@ -2259,11 +2551,16 @@ export function createRoomStore(roomId: string, api: AlhalteApi) {
     const scene = scenes.find((s) => s.manifestId === sceneId);
     if (!scene || !scene.tabletopStateAddr) return;
 
-    const prefix = kind === 'panel' ? `panels.${itemId}` : `pieces.${itemId}`;
+    const curEntries = stateCache[scene.tabletopStateAddr]?.entries ?? {};
+    const argPrefix = `argenterie.field.${kind}.${itemId}`;
+    const hasArgPrefix = Object.keys(curEntries).some((k) => k.startsWith(`${argPrefix}.`));
+    const prefix = hasArgPrefix ? argPrefix : kind === 'panel' ? `panels.${itemId}` : `pieces.${itemId}`;
     const setMap: Record<string, unknown> = {};
     if (patch.mimetype !== undefined) setMap[`${prefix}.mimetype`] = patch.mimetype;
     if (patch.tin !== undefined) setMap[`${prefix}.tin`] = patch.tin;
-    if (patch.linkedTo !== undefined) setMap[`${prefix}.linkedTo`] = patch.linkedTo;
+    if (patch.linkedTo !== undefined) {
+      setMap[hasArgPrefix ? `${prefix}.linked-to` : `${prefix}.linkedTo`] = patch.linkedTo;
+    }
     if (patch.locked !== undefined) setMap[`${prefix}.locked`] = patch.locked;
     if (patch.size) {
       setMap[`${prefix}.size.x`] = patch.size.x;
@@ -2314,16 +2611,15 @@ export function createRoomStore(roomId: string, api: AlhalteApi) {
   ): Promise<string> {
     const scene = scenes.find((s) => s.manifestId === formatManifestId(sceneManifestId));
     if (!scene) throw new Error(`Scene ${sceneManifestId} not found`);
-    const pieceId = `piece_${formatManifestId(characterManifestId)}_${Date.now().toString(36)}`;
-    await mutateState(scene.tabletopStateAddr, {
-      [`pieces.${pieceId}.linkedTo`]: formatManifestId(characterManifestId),
-      [`pieces.${pieceId}.locked`]: false,
-      [`pieces.${pieceId}.size.x`]: size.x ?? 80,
-      [`pieces.${pieceId}.size.y`]: size.y ?? 80,
-      [`pieces.${pieceId}.pos.x`]: pos.x ?? 0,
-      [`pieces.${pieceId}.pos.y`]: pos.y ?? 0,
-      [`pieces.${pieceId}.pos.z`]: pos.z ?? 10,
-    });
+    const pieceId = randomHex8();
+    await mutateState(
+      scene.tabletopStateAddr,
+      buildPieceEntries(pieceId, characterManifestId, {
+        locked: false,
+        size: { x: size.x ?? 256, y: size.y ?? 256 },
+        pos: { x: pos.x ?? 120, y: pos.y ?? 120, z: pos.z ?? 1 },
+      }),
+    );
     return pieceId;
   }
 
@@ -2392,6 +2688,7 @@ export function createRoomStore(roomId: string, api: AlhalteApi) {
       : activeScene?.manifestId ?? ROOT_MANIFEST_ID;
 
     const toSceneExport = async (scene: SceneView): Promise<SceneExportInput> => {
+      const sceneCharSet = new Set(getScenePieceCharacterIds(scene));
       const tabs = [...scene.localTabs, ...(scene.isLobby ? [] : globalTabs)].filter((t) => t.canRead);
       const tabExports = [];
       for (const tab of tabs) {
@@ -2400,13 +2697,20 @@ export function createRoomStore(roomId: string, api: AlhalteApi) {
           name: tab.name,
           messages: msgs
             .filter((m) => !m.deleted)
-            .map((m) => ({
-              head: m.head,
-              timestamp: m.timestamp,
-              user_id: m.userId || '00000000000000000000000000000000',
-              speaker: m.speaker,
-              content_ast: [{ type: 'Text', text: m.content } as GenerastNode],
-            })),
+            .map((m) => {
+              const matchedChar =
+                characters.find((c) => sceneCharSet.has(c.manifestId) && c.name === m.speaker) ??
+                characters.find((c) => c.name === m.speaker);
+              const iconUrl = matchedChar ? resolveCharacterIconUrl(matchedChar, api) || null : null;
+              return {
+                head: m.head,
+                timestamp: m.timestamp,
+                user_id: m.userId || '00000000000000000000000000000000',
+                speaker: m.speaker,
+                ...(iconUrl ? { icon_url: iconUrl } : {}),
+                content_ast: [{ type: 'Text', text: m.content } as GenerastNode],
+              };
+            }),
         });
       }
       const firstTs = tabExports
@@ -2424,7 +2728,7 @@ export function createRoomStore(roomId: string, api: AlhalteApi) {
     const charExports: CharacterExportInput[] = characters.map((c) => ({
       manifest_id: c.manifestId,
       name: c.name,
-      icon_url: c.icon ?? null,
+      icon_url: resolveCharacterIconUrl(c, api) || null,
     }));
 
     if (scope === 'room') {
@@ -2539,6 +2843,9 @@ export function createRoomStore(roomId: string, api: AlhalteApi) {
     get userProfiles() {
       return userProfiles;
     },
+    get roomMemberUserIds() {
+      return roomMemberUserIds;
+    },
     get activeBgms() {
       return activeBgms;
     },
@@ -2572,6 +2879,7 @@ export function createRoomStore(roomId: string, api: AlhalteApi) {
     createCharacter,
     importCcfoliaCharacter,
     updateCharacterStatus,
+    deleteCharacter,
     updateRoomAuth,
     setUserRole,
     createTab,

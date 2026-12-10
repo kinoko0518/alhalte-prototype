@@ -33,6 +33,9 @@ pub const SCHEME_SCENE: &str = "argenterie.scene";
 /// Manifest scheme identifier for characters (`argenterie.character`).
 pub const SCHEME_CHARACTER: &str = "argenterie.character";
 
+/// Manifest scheme identifier for deleted (tombstone) manifests (`argenterie.tombstone`).
+pub const SCHEME_TOMBSTONE: &str = "argenterie.tombstone";
+
 /// AST node for formatted Jargon / Argenterie rich-text output.
 ///
 /// Serialized with an internal `"type"` tag so `jargon/lib/generast.luau` produces identical JSON:

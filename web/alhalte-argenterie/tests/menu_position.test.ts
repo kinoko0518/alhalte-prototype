@@ -4,6 +4,7 @@ import {
   getMenuPositionStyle,
   applyMenuPosition,
   menuPosition,
+  bindManualPopoverDismiss,
 } from '../src/utils/menuPosition.js';
 
 describe('menuPosition utility & actions (Issue #124)', () => {
@@ -472,6 +473,38 @@ describe('menuPosition utility & actions (Issue #124)', () => {
     });
     window.dispatchEvent(new Event('resize'));
     expectPins('246px', '350px');
+
+    cleanup();
+  });
+
+  it('bindManualPopoverDismiss ignores trailing pointerup & inside clicks, dismisses on outside pointerdown or Escape', async () => {
+    const menu = document.createElement('div');
+    const item = document.createElement('button');
+    menu.appendChild(item);
+    const outside = document.createElement('div');
+    document.body.append(menu, outside);
+
+    const onDismiss = vi.fn();
+    const cleanup = bindManualPopoverDismiss(menu, onDismiss);
+
+    // Trailing pointerup (e.g. releasing a long-press or right-click) must NOT dismiss
+    outside.dispatchEvent(new PointerEvent('pointerup', { bubbles: true }));
+    expect(onDismiss).not.toHaveBeenCalled();
+
+    // Wait for arm timer
+    await new Promise((r) => setTimeout(r, 10));
+
+    // Clicking inside menu must NOT dismiss
+    item.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }));
+    expect(onDismiss).not.toHaveBeenCalled();
+
+    // Pressing Escape dismisses
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    expect(onDismiss).toHaveBeenCalledTimes(1);
+
+    // Outside pointerdown dismisses
+    outside.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }));
+    expect(onDismiss).toHaveBeenCalledTimes(2);
 
     cleanup();
   });

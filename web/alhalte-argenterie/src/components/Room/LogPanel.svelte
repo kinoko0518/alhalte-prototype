@@ -55,7 +55,6 @@
     onOpenMetro?: (anchorEl?: HTMLElement) => void;
     onAddSe?: () => void | string | Promise<void | string>;
     onAddCutin?: () => void | string | Promise<void | string>;
-    onStartSecret?: () => void;
   }
 </script>
 
@@ -78,7 +77,18 @@
     TextField,
   } from 'noph-ui';
   import { Icon } from 'noph-ui/icons';
-  import { applyMenuPosition, computeMenuPosition, getMenuPositionStyle } from '../../utils/menuPosition';
+  import {
+    resolveAssetUrl,
+    resolveCharacterIconUrl,
+    resolveInitial,
+    resolveUserDisplayName,
+  } from '../../lib/resolvers';
+  import {
+    applyMenuPosition,
+    bindManualPopoverDismiss,
+    computeMenuPosition,
+    getMenuPositionStyle,
+  } from '../../utils/menuPosition';
 
   let {
     open = $bindable(true),
@@ -112,7 +122,6 @@
     onOpenMetro,
     onAddSe,
     onAddCutin,
-    onStartSecret,
   }: LogPanelProps = $props();
 
   // ===========================================================================
@@ -146,10 +155,11 @@
   );
 
   const baseSpeakerName = $derived(
-    selectedCharacter?.name ??
-      currentUserProfile?.dispname ??
-      currentUserProfile?.username ??
-      'PL',
+    selectedCharacter?.name ?? resolveUserDisplayName(currentUserProfile, 'PL'),
+  );
+
+  const selectedCharacterAvatarUrl = $derived(
+    resolveCharacterIconUrl(selectedCharacter, undefined, downloadUrl),
   );
 
   const participantPool = $derived.by<UserProfile[]>(() => {
@@ -514,29 +524,28 @@
     );
   }
 
-  function resolveAssetUrl(ref: string | undefined): string | undefined {
-    if (!ref) return undefined;
-    return isDirectUrl(ref) ? ref : downloadUrl(ref);
-  }
-
   function resolveMessageAvatar(msg: ChatMessage): { url?: string; initial: string } {
+    const initial = resolveInitial(msg.speaker);
     const matchedChar = characters.find((c) => c.name === msg.speaker);
     if (matchedChar) {
       if (msg.emotion) {
         const emo = matchedChar.emotions.find((e) => e.label === msg.emotion);
         if (emo?.icon) {
-          return { url: resolveAssetUrl(emo.icon), initial: msg.speaker.slice(0, 1) || '?' };
+          const emoUrl = resolveAssetUrl(emo.icon, undefined, downloadUrl);
+          if (emoUrl) return { url: emoUrl, initial };
         }
       }
-      if (matchedChar.icon) {
-        return { url: resolveAssetUrl(matchedChar.icon), initial: msg.speaker.slice(0, 1) || '?' };
+      const charIconUrl = resolveCharacterIconUrl(matchedChar, undefined, downloadUrl);
+      if (charIconUrl) {
+        return { url: charIconUrl, initial };
       }
     }
     const profile = msg.userId ? userProfiles[msg.userId.toLowerCase()] : undefined;
     if (profile?.icon) {
-      return { url: resolveAssetUrl(profile.icon), initial: msg.speaker.slice(0, 1) || '?' };
+      const profileUrl = resolveAssetUrl(profile.icon, undefined, downloadUrl);
+      if (profileUrl) return { url: profileUrl, initial };
     }
-    return { initial: (msg.speaker || '?').slice(0, 1) };
+    return { initial };
   }
 
   const timeFormatter = new Intl.DateTimeFormat('ja-JP', {
@@ -588,7 +597,7 @@
       }
     }
 
-    const url = resolveAssetUrl(tin) ?? tin;
+    const url = resolveAssetUrl(tin, undefined, downloadUrl) || tin;
     let kind: ParsedAttachment['kind'] = 'unknown';
     if (mime.startsWith('image/') || IMAGE_EXT_RE.test(name) || IMAGE_EXT_RE.test(url)) {
       kind = 'image';
@@ -623,7 +632,14 @@
         placement: virtualPointPos ? 'bottom-start' : 'bottom-end',
       } as const;
       msgMenuStyle = computeMenuPosition(anchor, msgMenuEl, opts).styleString;
-      return applyMenuPosition(msgMenuEl, anchor, opts);
+      const posCleanup = applyMenuPosition(msgMenuEl, anchor, opts);
+      const dismissCleanup = bindManualPopoverDismiss(msgMenuEl, () => {
+        msgMenuOpen = false;
+      });
+      return () => {
+        posCleanup();
+        dismissCleanup();
+      };
     }
   });
 
@@ -957,11 +973,6 @@
     if (typeof res === 'string' && res.length > 0) {
       pendingCutin = res;
     }
-  }
-
-  function handleStartSecret(): void {
-    plusMenuOpen = false;
-    onStartSecret?.();
   }
 
   async function handleSend(): Promise<void> {
@@ -1402,15 +1413,15 @@
               onclick={toggleCharMenu}
               class="char-pill-avatar-btn"
             >
-              {#if selectedCharacter?.icon}
+              {#if selectedCharacterAvatarUrl}
                 <img
-                  src={resolveAssetUrl(selectedCharacter.icon)}
-                  alt={selectedCharacter.name}
+                  src={selectedCharacterAvatarUrl}
+                  alt={selectedCharacter?.name ?? effectiveSpeakerName}
                   class="char-pill-avatar-img"
                 />
               {:else}
                 <span class="char-pill-avatar-fallback">
-                  {effectiveSpeakerName.slice(0, 1)}
+                  {resolveInitial(effectiveSpeakerName)}
                 </span>
               {/if}
             </IconButton>
@@ -1711,6 +1722,7 @@
   </Sheet>
 {:else}
   <Menu
+    popover="manual"
     bind:open={msgMenuOpen}
     bind:element={msgMenuEl}
     anchor={virtualPointPos ? virtualPointAnchorEl : msgMenuAnchorEl}
@@ -1767,10 +1779,6 @@
         {#snippet start()}<Icon>movie</Icon>{/snippet}
         カットインを追加
       </ListItem>
-      <ListItem type="button" onclick={handleStartSecret}>
-        {#snippet start()}<Icon>forum</Icon>{/snippet}
-        秘匿会話を開始
-      </ListItem>
     </List>
   </Sheet>
 {:else}
@@ -1796,10 +1804,6 @@
       {#snippet start()}<Icon>movie</Icon>{/snippet}
       カットインを追加
     </MenuItem>
-    <MenuItem onclick={handleStartSecret}>
-      {#snippet start()}<Icon>forum</Icon>{/snippet}
-      秘匿会話を開始
-    </MenuItem>
   </Menu>
 {/if}
 
@@ -1816,21 +1820,22 @@
     onclick={() => selectCharacter(null)}
   >
     {#snippet start()}<Icon>person</Icon>{/snippet}
-    {currentUserProfile?.dispname || currentUserProfile?.username || 'PL本人'}
+    {resolveUserDisplayName(currentUserProfile, 'PL本人')}
   </MenuItem>
   {#if characters.length > 0}
     <Divider />
     {#each characters as ch (ch.manifestId)}
+      {@const chAvatarUrl = resolveCharacterIconUrl(ch, undefined, downloadUrl)}
       <MenuItem
         role="menuitemradio"
         selected={selectedCharacterId === ch.manifestId}
         onclick={() => selectCharacter(ch.manifestId)}
       >
         {#snippet avatar()}
-          {#if ch.icon}
-            <img src={resolveAssetUrl(ch.icon)} alt="" />
+          {#if chAvatarUrl}
+            <img src={chAvatarUrl} alt="" />
           {:else}
-            {ch.name.slice(0, 1)}
+            {resolveInitial(ch.name)}
           {/if}
         {/snippet}
         {ch.name}
