@@ -286,6 +286,52 @@ describe('AlhalteApi (api.ts)', () => {
       },
     ]);
   });
+
+  // spec: ARCHITECTURE.md#maitre-d / import-room X-Alhalte-Room-Meta & deleteRoom
+  it('supports X-Alhalte-Room-Meta on importRoom and DELETE /maitre-d/room/{id}/delete on deleteRoom', async () => {
+    const calls: Array<{ url: string; init: RequestInit }> = [];
+    const roomId = '0123456789abcdef0123456789abcdef';
+
+    const mockFetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      calls.push({ url, init: init ?? {} });
+
+      if (url.endsWith('/maitre-d/import-room')) {
+        return new Response(stringifyToml({ room_id: roomId }), {
+          status: 201,
+          headers: { 'Content-Type': 'application/toml' },
+        });
+      }
+      if (url.endsWith(`/maitre-d/room/${roomId}/delete`)) {
+        return new Response(null, { status: 204 });
+      }
+      return new Response('', { status: 404 });
+    });
+
+    const api = new AlhalteApi({ baseUrl: 'https://vtt.example', fetchImpl: mockFetch as typeof fetch });
+    const bytes = new Uint8Array([0x50, 0x4b, 0x03, 0x04]);
+
+    const resWithMeta = await api.importRoom(bytes, '狂気山脈');
+    expect(resWithMeta).toEqual({ room_id: roomId });
+    expect(calls[0].url).toBe('https://vtt.example/maitre-d/import-room');
+    expect(calls[0].init.method).toBe('POST');
+    const metaHeaders = calls[0].init.headers as Record<string, string>;
+    expect(metaHeaders['Content-Type']).toBe('application/zip');
+    expect(metaHeaders['X-Alhalte-CSRF']).toBe('1');
+    expect(metaHeaders['X-Alhalte-Room-Meta']).toBe(encodeUtf8Base64('狂気山脈'));
+
+    await api.importRoom(bytes, '   ');
+    const blankHeaders = calls[1].init.headers as Record<string, string>;
+    expect(blankHeaders['Content-Type']).toBe('application/zip');
+    expect(blankHeaders['X-Alhalte-CSRF']).toBe('1');
+    expect(blankHeaders['X-Alhalte-Room-Meta']).toBeUndefined();
+
+    await api.deleteRoom(roomId);
+    expect(calls[2].url).toBe(`https://vtt.example/maitre-d/room/${roomId}/delete`);
+    expect(calls[2].init.method).toBe('DELETE');
+    expect(calls[2].init.credentials).toBe('include');
+    expect((calls[2].init.headers as Record<string, string>)['X-Alhalte-CSRF']).toBe('1');
+  });
 });
 
 describe('Material You theme extraction (materialYou.ts)', () => {

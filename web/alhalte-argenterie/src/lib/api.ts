@@ -292,15 +292,27 @@ export class AlhalteApi {
   }
 
   /** `POST {base}/maitre-d/import-room` (Content-Type: application/zip) */
-  async importRoom(zipBytes: Uint8Array | ArrayBuffer): Promise<{ room_id: string }> {
+  async importRoom(
+    zipBytes: Uint8Array | ArrayBuffer,
+    roomMeta?: string,
+  ): Promise<{ room_id: string }> {
     const body = zipBytes instanceof Uint8Array ? zipBytes : new Uint8Array(zipBytes);
+    const headers: Record<string, string> = { 'Content-Type': 'application/zip' };
+    if (roomMeta && roomMeta.trim().length > 0) {
+      headers['X-Alhalte-Room-Meta'] = encodeUtf8Base64(roomMeta);
+    }
     const res = await this.request('POST', '/maitre-d/import-room', {
-      headers: { 'Content-Type': 'application/zip' },
+      headers,
       body: new Blob([new Uint8Array(body)], { type: 'application/zip' }),
     });
     const text = await res.text();
     const parsed = (text.trim() ? parseToml(text) : {}) as TomlRecord;
     return { room_id: String(parsed.room_id ?? '') };
+  }
+
+  /** `DELETE {base}/maitre-d/room/{room}/delete` */
+  async deleteRoom(roomId: string): Promise<void> {
+    await this.request('DELETE', `/maitre-d/room/${encodeURIComponent(roomId)}/delete`);
   }
 
   /** `GET {base}/maitre-d/list` */

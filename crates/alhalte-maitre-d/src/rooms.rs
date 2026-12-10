@@ -180,6 +180,19 @@ impl RoomManager {
         count
     }
 
+    /// Removes `room_id` from active in-memory rooms and shuts down its actor if running.
+    pub(crate) async fn evict_room(&self, room_id: RoomId) {
+        let handle = {
+            let mut guard = self.rooms.write().await;
+            guard.remove(&room_id)
+        };
+        if let Some(handle) = handle
+            && let Err(err) = handle.shutdown().await
+        {
+            tracing::warn!(%room_id, error = %err, "failed to shut down deleted room actor");
+        }
+    }
+
     /// Gracefully shuts down all active room actors and stops the background reaper.
     pub(crate) async fn shutdown_all(&self) {
         let _ = self.stop_tx.send(true);

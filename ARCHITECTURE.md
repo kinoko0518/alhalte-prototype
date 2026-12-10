@@ -175,8 +175,9 @@ dirty-buffer = 32
   - `GET {base}/maitre-d/current`
   - `POST {base}/maitre-d/logout`
   - `POST {base}/maitre-d/new-room`（`room-policy == "private"` なら `403`。`room` 登録 + manifest 0 初期作成）
-  - `POST {base}/maitre-d/import-room`（`room-policy == "private"` なら `403`、`import-zip-limit`・`banquette-capacity` 検証。manifest 0 が作成者に `ownership` を付与している Stored / Deflate ルーム ZIP を単一 SQLite トランザクションで取り込み、`201 application/toml` で `room_id` を返却）
+  - `POST {base}/maitre-d/import-room`（`room-policy == "private"` なら `403`、`import-zip-limit`・`banquette-capacity` 検証。任意ヘッダ `X-Alhalte-Room-Meta`（Base64 エンコードされた UTF-8 ルームメタデータ／部屋名）を受理し、manifest 0 が作成者に `ownership` を付与している Stored / Deflate ルーム ZIP を単一 SQLite トランザクションで取り込み、`201 application/toml` で `room_id` を返却）
   - `GET {base}/maitre-d/list`
+  - `DELETE {base}/maitre-d/room/{room}/delete`（要認証・CSRF・オーナー限定: `room` レコード削除・稼働中 `banquette` アクター停止・部屋 SQLite ファイル削除を行い `204 No Content` を返却）
   - `GET {base}/maitre-d/user/{username}`（要認証）
   - `POST {base}/maitre-d/users`（公開プロフィール一括解決）
 

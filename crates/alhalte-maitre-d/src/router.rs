@@ -42,6 +42,7 @@ use crate::types::{
 };
 
 const MAX_USERS_BATCH: usize = 128;
+const MAX_ROOM_META_BYTES: usize = 1024;
 
 /// Builds the complete Axum [`Router`] for `maitre-d`, `cellar`, and `banquette` APIs.
 pub(crate) fn build_router(state: MaitreD) -> Router {
@@ -70,6 +71,7 @@ pub(crate) fn build_router(state: MaitreD) -> Router {
             post(handle_import_room).layer(DefaultBodyLimit::max(import_zip_limit)),
         )
         .route("/maitre-d/list", get(handle_list_rooms))
+        .route("/maitre-d/room/{room}/delete", delete(handle_delete_room))
         .route("/maitre-d/user/{username}", get(handle_get_user))
         .route("/maitre-d/users", post(handle_users_batch))
         // cellar endpoints
@@ -399,6 +401,7 @@ async fn handle_import_room(
     }
 
     let session = require_session(&state, &headers)?;
+    let room_meta = decode_room_meta_header(&headers)?;
     let limit_bytes = state.config().maitre_d.import_zip_limit_bytes();
     if body.len() > limit_bytes {
         return Err(MaitreDError::PayloadTooLarge(format!(
@@ -418,7 +421,7 @@ async fn handle_import_room(
 
     if let Err(err) = state
         .db()
-        .create_room(room_id, "", session.user_id, capacity)
+        .create_room(room_id, &room_meta, session.user_id, capacity)
     {
         cleanup_room_db_files(&db_path);
         return Err(err);
@@ -434,6 +437,32 @@ async fn handle_list_rooms(
     let session = require_session(&state, &headers)?;
     let rooms = state.db().list_rooms_by_owner(session.user_id)?;
     toml_response(StatusCode::OK, &RoomListResponse { rooms })
+}
+
+async fn handle_delete_room(
+    State(state): State<MaitreD>,
+    headers: HeaderMap,
+    Path(room): Path<String>,
+) -> Result<Response, MaitreDError> {
+    let session = require_session(&state, &headers)?;
+    let room_id: RoomId = parse_hex_id(&room, "room_id")?;
+
+    let Some(owner) = state.db().find_room_owner(room_id)? else {
+        return Err(MaitreDError::NotFound(format!("room {room_id} not found")));
+    };
+    if owner != session.user_id {
+        return Err(MaitreDError::Forbidden(
+            "only the room owner can delete this room".into(),
+        ));
+    }
+
+    // Delete the DB row first so concurrent requests cannot respawn the actor,
+    // then shut down the active actor before removing its SQLite files.
+    state.db().delete_room(room_id)?;
+    state.rooms().evict_room(room_id).await;
+    cleanup_room_db_files(&state.rooms().db_path(room_id));
+
+    Ok(StatusCode::NO_CONTENT.into_response())
 }
 
 async fn handle_get_user(
@@ -483,19 +512,45 @@ async fn handle_users_batch(
 // cellar handlers
 // ---------------------------------------------------------------------------
 
-fn decode_meta_header(headers: &HeaderMap) -> Result<String, MaitreDError> {
-    let Some(val) = headers.get("x-alhalte-meta") else {
+fn decode_base64_utf8_header(
+    headers: &HeaderMap,
+    header_lower: &str,
+    display_name: &str,
+    max_decoded_bytes: Option<usize>,
+) -> Result<String, MaitreDError> {
+    let Some(val) = headers.get(header_lower) else {
         return Ok(String::new());
     };
     let raw = val.to_str().map_err(|e| {
-        MaitreDError::BadRequest(format!("X-Alhalte-Meta header must be valid ASCII: {e}"))
+        MaitreDError::BadRequest(format!("{display_name} header must be valid ASCII: {e}"))
     })?;
     let decoded = STANDARD
         .decode(raw.trim())
-        .map_err(|e| MaitreDError::BadRequest(format!("invalid base64 in X-Alhalte-Meta: {e}")))?;
+        .map_err(|e| MaitreDError::BadRequest(format!("invalid base64 in {display_name}: {e}")))?;
+    if let Some(limit) = max_decoded_bytes
+        && decoded.len() > limit
+    {
+        return Err(MaitreDError::BadRequest(format!(
+            "{display_name} decoded size {} exceeds limit {limit}",
+            decoded.len()
+        )));
+    }
     String::from_utf8(decoded).map_err(|e| {
-        MaitreDError::BadRequest(format!("X-Alhalte-Meta must decode to valid UTF-8: {e}"))
+        MaitreDError::BadRequest(format!("{display_name} must decode to valid UTF-8: {e}"))
     })
+}
+
+fn decode_meta_header(headers: &HeaderMap) -> Result<String, MaitreDError> {
+    decode_base64_utf8_header(headers, "x-alhalte-meta", "X-Alhalte-Meta", None)
+}
+
+fn decode_room_meta_header(headers: &HeaderMap) -> Result<String, MaitreDError> {
+    decode_base64_utf8_header(
+        headers,
+        "x-alhalte-room-meta",
+        "X-Alhalte-Room-Meta",
+        Some(MAX_ROOM_META_BYTES),
+    )
 }
 
 async fn handle_cellar_store(

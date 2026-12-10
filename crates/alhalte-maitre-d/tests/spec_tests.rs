@@ -1665,3 +1665,254 @@ async fn cellar_meta_header_list_and_put_meta_endpoint() {
 
     maitre.shutdown_all().await;
 }
+
+#[tokio::test]
+async fn delete_room_enforces_owner_auth_shuts_down_actor_and_removes_db_files() {
+    // spec: ARCHITECTURE.md POST /maitre-d/import-room X-Alhalte-Room-Meta & DELETE /maitre-d/room/{room}/delete
+    let dir = TempDir::new().unwrap();
+    let cfg = test_config(&dir);
+    let maitre = MaitreD::open(cfg, TEST_PEPPER.to_vec()).unwrap();
+    let app = maitre.router();
+
+    // Register & auth Alice (owner) and Bob (non-owner)
+    for (u, d) in [("alice", "Alice"), ("bob", "Bob")] {
+        let (st, _, _) = send(
+            &app,
+            Method::POST,
+            "/maitre-d/register",
+            vec![("Content-Type", "application/toml")],
+            format!("username = \"{u}\"\npassword = \"pw\"\ndispname = \"{d}\""),
+        )
+        .await;
+        assert_eq!(st, StatusCode::CREATED);
+    }
+
+    let (st, _, b) = send(
+        &app,
+        Method::POST,
+        "/maitre-d/auth",
+        vec![("Content-Type", "application/toml")],
+        "username = \"alice\"\npassword = \"pw\"",
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    let alice_auth: AuthResponse = parse_toml(&b);
+    let alice_bearer = format!("Bearer {}", alice_auth.session_id.to_hex());
+
+    let (st, _, b) = send(
+        &app,
+        Method::POST,
+        "/maitre-d/auth",
+        vec![("Content-Type", "application/toml")],
+        "username = \"bob\"\npassword = \"pw\"",
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    let bob_auth: AuthResponse = parse_toml(&b);
+    let bob_bearer = format!("Bearer {}", bob_auth.session_id.to_hex());
+
+    // Create a seed room to obtain a valid backup ZIP for import-room
+    let (st, _, b) = send(
+        &app,
+        Method::POST,
+        "/maitre-d/new-room",
+        vec![
+            ("Authorization", &alice_bearer),
+            ("Content-Type", "application/toml"),
+        ],
+        "room_meta = \"Seed\"",
+    )
+    .await;
+    assert_eq!(st, StatusCode::CREATED);
+    let seed_room: NewRoomResponse = parse_toml(&b);
+    let seed_hex = seed_room.room_id.to_hex();
+
+    let (st, _, backup_zip) = send(
+        &app,
+        Method::GET,
+        &format!("/banquette/{seed_hex}/backup"),
+        vec![("Authorization", &alice_bearer)],
+        Body::empty(),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+
+    // Invalid X-Alhalte-Room-Meta headers (bad base64, bad UTF-8, > 1024 bytes) -> 400
+    for bad_meta in [
+        "!!!not-base64!!!".to_string(),
+        STANDARD.encode([0xff, 0xfe, 0xfd]),
+        STANDARD.encode(vec![b'a'; 1025]),
+    ] {
+        let (st, _, _) = send(
+            &app,
+            Method::POST,
+            "/maitre-d/import-room",
+            vec![
+                ("Authorization", &alice_bearer),
+                ("Content-Type", "application/zip"),
+                ("X-Alhalte-Room-Meta", &bad_meta),
+            ],
+            backup_zip.clone(),
+        )
+        .await;
+        assert_eq!(st, StatusCode::BAD_REQUEST);
+    }
+
+    // Import room with UTF-8 X-Alhalte-Room-Meta
+    let imported_meta = "新クトゥルフ卓・第1夜";
+    let imported_meta_b64 = STANDARD.encode(imported_meta.as_bytes());
+    let (st, _, b) = send(
+        &app,
+        Method::POST,
+        "/maitre-d/import-room",
+        vec![
+            ("Authorization", &alice_bearer),
+            ("Content-Type", "application/zip"),
+            ("X-Alhalte-Room-Meta", &imported_meta_b64),
+        ],
+        backup_zip,
+    )
+    .await;
+    assert_eq!(st, StatusCode::CREATED);
+    let imported_room: NewRoomResponse = parse_toml(&b);
+    let room_hex = imported_room.room_id.to_hex();
+
+    // GET /maitre-d/list includes imported room with decoded room_meta
+    let (st, _, b) = send(
+        &app,
+        Method::GET,
+        "/maitre-d/list",
+        vec![("Authorization", &alice_bearer)],
+        Body::empty(),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    let list: RoomListResponse = parse_toml(&b);
+    assert!(
+        list.rooms
+            .iter()
+            .any(|r| r.room_id == imported_room.room_id && r.room_meta == imported_meta)
+    );
+
+    // Spawn the imported room actor via /banquette/{room}/manifest/list
+    // First shut down seed_room via reap or check active count delta after spawning imported room
+    let before_active = maitre.active_room_count().await;
+    let (st, _, _) = send(
+        &app,
+        Method::GET,
+        &format!("/banquette/{room_hex}/manifest/list"),
+        vec![("Authorization", &alice_bearer)],
+        Body::empty(),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(maitre.active_room_count().await, before_active + 1);
+
+    let db_path = dir.path().join("banquette").join(format!("{room_hex}.db"));
+    assert!(db_path.exists());
+
+    // CSRF check: DELETE without X-Alhalte-CSRF: 1 or non-simple Content-Type -> 403
+    let (st, _, _) = send(
+        &app,
+        Method::DELETE,
+        &format!("/maitre-d/room/{room_hex}/delete"),
+        vec![("Authorization", &alice_bearer)],
+        Body::empty(),
+    )
+    .await;
+    assert_eq!(st, StatusCode::FORBIDDEN);
+
+    // Unauthenticated DELETE -> 401
+    let (st, _, _) = send(
+        &app,
+        Method::DELETE,
+        &format!("/maitre-d/room/{room_hex}/delete"),
+        vec![("X-Alhalte-CSRF", "1")],
+        Body::empty(),
+    )
+    .await;
+    assert_eq!(st, StatusCode::UNAUTHORIZED);
+
+    // Invalid hex room_id -> 400
+    let (st, _, _) = send(
+        &app,
+        Method::DELETE,
+        "/maitre-d/room/not-hex/delete",
+        vec![("Authorization", &alice_bearer), ("X-Alhalte-CSRF", "1")],
+        Body::empty(),
+    )
+    .await;
+    assert_eq!(st, StatusCode::BAD_REQUEST);
+
+    // Another user (Bob) DELETE -> 403 Forbidden (room remains intact)
+    let (st, _, _) = send(
+        &app,
+        Method::DELETE,
+        &format!("/maitre-d/room/{room_hex}/delete"),
+        vec![("Authorization", &bob_bearer), ("X-Alhalte-CSRF", "1")],
+        Body::empty(),
+    )
+    .await;
+    assert_eq!(st, StatusCode::FORBIDDEN);
+    assert!(db_path.exists());
+
+    // Missing room DELETE -> 404 Not Found
+    let missing_room = RoomId::random().unwrap();
+    let (st, _, _) = send(
+        &app,
+        Method::DELETE,
+        &format!("/maitre-d/room/{}/delete", missing_room.to_hex()),
+        vec![("Authorization", &alice_bearer), ("X-Alhalte-CSRF", "1")],
+        Body::empty(),
+    )
+    .await;
+    assert_eq!(st, StatusCode::NOT_FOUND);
+
+    // Owner DELETE -> 204 No Content, removes DB row, shuts down actor, removes DB files
+    let (st, _, _) = send(
+        &app,
+        Method::DELETE,
+        &format!("/maitre-d/room/{room_hex}/delete"),
+        vec![("Authorization", &alice_bearer), ("X-Alhalte-CSRF", "1")],
+        Body::empty(),
+    )
+    .await;
+    assert_eq!(st, StatusCode::NO_CONTENT);
+
+    // Active actor count drops, DB files removed
+    assert_eq!(maitre.active_room_count().await, before_active);
+    assert!(!db_path.exists());
+    assert!(!db_path.with_extension("db-wal").exists());
+    assert!(!db_path.with_extension("db-shm").exists());
+
+    // Removed from GET /maitre-d/list
+    let (st, _, b) = send(
+        &app,
+        Method::GET,
+        "/maitre-d/list",
+        vec![("Authorization", &alice_bearer)],
+        Body::empty(),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    let list_after: RoomListResponse = parse_toml(&b);
+    assert!(
+        !list_after
+            .rooms
+            .iter()
+            .any(|r| r.room_id == imported_room.room_id)
+    );
+
+    // Subsequent /banquette/{room}/manifest/list returns 404
+    let (st, _, _) = send(
+        &app,
+        Method::GET,
+        &format!("/banquette/{room_hex}/manifest/list"),
+        vec![("Authorization", &alice_bearer)],
+        Body::empty(),
+    )
+    .await;
+    assert_eq!(st, StatusCode::NOT_FOUND);
+
+    maitre.shutdown_all().await;
+}
