@@ -106,79 +106,12 @@
   // M3 Expressive FLIP animation between compact (1-row pill) and expanded (2-row) composer
   let prevComposerExpanded: boolean | null = null;
   let composerFlipSnapshot: {
-    frameHeight: number;
+    frameRect: DOMRect;
     rects: Array<[HTMLElement, DOMRect]>;
   } | null = null;
   let activeComposerAnims: Animation[] = [];
 
-  $effect.pre(() => {
-    const expanded = isComposerExpanded;
-    if (prevComposerExpanded !== null && prevComposerExpanded !== expanded && composerFrameEl) {
-      const targets = [composerInputAreaEl, composerPlusAreaEl, charPillEl].filter(
-        (el): el is HTMLDivElement => Boolean(el),
-      );
-      composerFlipSnapshot = {
-        frameHeight: composerFrameEl.getBoundingClientRect().height,
-        rects: targets.map((el) => [el, el.getBoundingClientRect()]),
-      };
-    }
-    prevComposerExpanded = expanded;
-  });
-
-  $effect(() => {
-    const _expanded = isComposerExpanded;
-    const snap = composerFlipSnapshot;
-    composerFlipSnapshot = null;
-    if (!snap || !composerFrameEl || typeof window === 'undefined') return;
-    if (window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) return;
-    if (typeof composerFrameEl.animate !== 'function') return;
-
-    for (const anim of activeComposerAnims) {
-      anim.cancel();
-    }
-    activeComposerAnims = [];
-
-    // M3 Expressive default-spatial spring curve (matches --np-motion-expressive-default-spatial)
-    const spatialTiming: KeyframeAnimationOptions = {
-      duration: 420,
-      easing: 'cubic-bezier(0.38, 1.21, 0.22, 1)',
-    };
-
-    const nextFrameHeight = composerFrameEl.getBoundingClientRect().height;
-    if (Math.abs(snap.frameHeight - nextFrameHeight) > 1) {
-      activeComposerAnims.push(
-        composerFrameEl.animate(
-          [
-            { height: `${snap.frameHeight}px`, overflow: 'hidden' },
-            { height: `${nextFrameHeight}px`, overflow: 'hidden' },
-          ],
-          spatialTiming,
-        ),
-      );
-    }
-
-    for (const [el, prevRect] of snap.rects) {
-      if (typeof el.animate !== 'function') continue;
-      const nextRect = el.getBoundingClientRect();
-      const dx = prevRect.left - nextRect.left;
-      const dy = prevRect.top - nextRect.top;
-      if (Math.abs(dx) > 0.5 || Math.abs(dy) > 0.5) {
-        activeComposerAnims.push(
-          el.animate(
-            [
-              { transform: `translate(${dx}px, ${dy}px)` },
-              { transform: 'translate(0, 0)' },
-            ],
-            spatialTiming,
-          ),
-        );
-      }
-    }
-  });
-
-  $effect(() => {
-    const _text = composerText;
-    const expanded = isComposerExpanded;
+  function syncTextareaHeight(expanded: boolean): void {
     const el = composerInputEl;
     if (!el) return;
     if (!expanded) {
@@ -190,6 +123,78 @@
       el.style.height = `${Math.min(el.scrollHeight, 144)}px`;
     } else {
       el.style.height = '';
+    }
+  }
+
+  $effect.pre(() => {
+    const expanded = isComposerExpanded;
+    if (prevComposerExpanded !== null && prevComposerExpanded !== expanded && composerFrameEl) {
+      const targets = [composerInputAreaEl, composerPlusAreaEl, charPillEl].filter(
+        (el): el is HTMLDivElement => Boolean(el),
+      );
+      composerFlipSnapshot = {
+        frameRect: composerFrameEl.getBoundingClientRect(),
+        rects: targets.map((el) => [el, el.getBoundingClientRect()]),
+      };
+    }
+    prevComposerExpanded = expanded;
+  });
+
+  $effect(() => {
+    const _text = composerText;
+    const expanded = isComposerExpanded;
+    // Sync textarea height BEFORE measuring final FLIP target geometry so
+    // collapsing never measures a stale expanded inline height.
+    syncTextareaHeight(expanded);
+
+    const snap = composerFlipSnapshot;
+    composerFlipSnapshot = null;
+    if (!snap || !composerFrameEl || typeof window === 'undefined') return;
+    if (window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) return;
+    if (typeof composerFrameEl.animate !== 'function') return;
+
+    for (const anim of activeComposerAnims) {
+      anim.cancel();
+    }
+    activeComposerAnims = [];
+
+    // Expand uses M3E default-spatial spring; collapse uses M3E slow-effects
+    // deceleration so the frame never overshoots below its 1-row compact height.
+    const timing: KeyframeAnimationOptions = expanded
+      ? { duration: 420, easing: 'cubic-bezier(0.38, 1.21, 0.22, 1)' }
+      : { duration: 300, easing: 'cubic-bezier(0.34, 0.88, 0.34, 1)' };
+
+    const nextFrameRect = composerFrameEl.getBoundingClientRect();
+    if (Math.abs(snap.frameRect.height - nextFrameRect.height) > 0.5) {
+      activeComposerAnims.push(
+        composerFrameEl.animate(
+          [
+            { height: `${snap.frameRect.height}px`, overflow: 'hidden' },
+            { height: `${nextFrameRect.height}px`, overflow: 'hidden' },
+          ],
+          timing,
+        ),
+      );
+    }
+
+    for (const [el, prevRect] of snap.rects) {
+      if (typeof el.animate !== 'function') continue;
+      const nextRect = el.getBoundingClientRect();
+      // Compute deltas relative to composerFrameEl's top-left so the bottom-anchored
+      // frame height transition does not double-count vertical displacement.
+      const dx = prevRect.left - snap.frameRect.left - (nextRect.left - nextFrameRect.left);
+      const dy = prevRect.top - snap.frameRect.top - (nextRect.top - nextFrameRect.top);
+      if (Math.abs(dx) > 0.5 || Math.abs(dy) > 0.5) {
+        activeComposerAnims.push(
+          el.animate(
+            [
+              { transform: `translate(${dx}px, ${dy}px)` },
+              { transform: 'translate(0, 0)' },
+            ],
+            timing,
+          ),
+        );
+      }
     }
   });
 
@@ -590,6 +595,7 @@
   }
 
   .composer-frame {
+    box-sizing: border-box;
     background-color: var(--np-color-surface-container-highest);
     border-radius: 1.5rem;
     padding: 0.25rem 0.375rem;
