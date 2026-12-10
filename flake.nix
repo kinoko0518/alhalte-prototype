@@ -339,11 +339,13 @@
                 RemainAfterExit = true;
                 Restart = "on-failure";
                 RestartSec = "3s";
-                ExecStartPre = pkgs.writeShellScript "wait-for-tailscale-alhalte" ''
-                  until ${pkgs.tailscale}/bin/tailscale status >/dev/null 2>&1; do
-                    sleep 1
-                  done
-                '';
+                ExecStartPre = lib.mkDefault (
+                  pkgs.writeShellScript "wait-for-tailscale-alhalte" ''
+                    until ${pkgs.tailscale}/bin/tailscale status >/dev/null 2>&1; do
+                      sleep 1
+                    done
+                  ''
+                );
                 ExecStart = "${pkgs.tailscale}/bin/tailscale funnel --bg --yes --https=${toString cfg.tailscaleFunnel.port} ${toString cfg.port}";
                 ExecStop = "${pkgs.tailscale}/bin/tailscale funnel --yes --https=${toString cfg.tailscaleFunnel.port} off";
               };
