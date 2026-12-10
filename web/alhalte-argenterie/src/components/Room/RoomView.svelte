@@ -4,7 +4,11 @@
   import { Icon } from 'noph-ui/icons';
   import { AlhalteApi } from '../../lib/api';
   import { parseTinMeta, resolveCharacterIconUrl, resolveInitial } from '../../lib/resolvers';
-  import { createRoomStore, getScenePieceCharacterIds } from '../../lib/roomStore.svelte';
+  import {
+    ROOT_MANIFEST_ID,
+    createRoomStore,
+    getScenePieceCharacterIds,
+  } from '../../lib/roomStore.svelte';
   import type { BackgroundImage, CharacterView, FieldPanelItem, FieldPieceItem } from '../../lib/types';
   import AccountSettingsDialog from '../Home/AccountSettingsDialog.svelte';
   import AssetPickerModal from './AssetPickerModal.svelte';
@@ -579,10 +583,6 @@
     {store}
     onOpenSceneSplit={() => {
       sceneSplitOpen = true;
-    }}
-    onRenameScene={async (nextName) => {
-      if (!store.activeSceneId) return;
-      await store.renameScene(store.activeSceneId, nextName);
     }}
   />
 
