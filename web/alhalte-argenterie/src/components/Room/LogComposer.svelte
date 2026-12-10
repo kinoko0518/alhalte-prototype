@@ -1,0 +1,789 @@
+<script lang="ts">
+  import { tick } from 'svelte';
+  import { Button, IconButton, InputChip, List, ListItem, MenuItem, TextField } from 'noph-ui';
+  import { Icon } from 'noph-ui/icons';
+  import AdaptiveMenu from '../ui/AdaptiveMenu.svelte';
+  import {
+    resolveCharacterIconUrl,
+    resolveInitial,
+    resolveUserDisplayName,
+  } from '../../lib/resolvers';
+  import { parseAttachment } from './LogMessageItem.svelte';
+  import type { CharacterView, ChatMessage, UserProfile } from '../../lib/types';
+  import type { LogPanelSendPayload } from './LogPanel.svelte';
+
+  interface Props {
+    activeTabAddr?: string;
+    canWriteActiveTab?: boolean;
+    characters?: CharacterView[];
+    selectedCharacterId?: string | null;
+    currentUserProfile?: UserProfile;
+    downloadUrl?: (tin: string) => string;
+    isPortrait?: boolean;
+    replyToHead?: string | undefined;
+    replyTargetMessage?: ChatMessage;
+    pendingAttachments?: string[];
+    attachmentNames?: Record<string, string>;
+    onSendMessage?: (payload: LogPanelSendPayload) => void | Promise<void>;
+    onAttachFile?: () => void | string | string[] | Promise<void | string | string[]>;
+    onOpenSceneSplit?: () => void;
+  }
+
+  let {
+    activeTabAddr = '',
+    canWriteActiveTab = true,
+    characters = [],
+    selectedCharacterId = $bindable<string | null>(null),
+    currentUserProfile,
+    downloadUrl = (tin: string) => `/cellar/${encodeURIComponent(tin)}/download`,
+    isPortrait = false,
+    replyToHead = $bindable<string | undefined>(undefined),
+    replyTargetMessage,
+    pendingAttachments = $bindable<string[]>([]),
+    attachmentNames = {},
+    onSendMessage,
+    onAttachFile,
+    onOpenSceneSplit,
+  }: Props = $props();
+
+  let composerText = $state('');
+  let composerFocused = $state(false);
+  let composerFrameEl = $state<HTMLDivElement | undefined>(undefined);
+  let composerInputAreaEl = $state<HTMLDivElement | undefined>(undefined);
+  let composerPlusAreaEl = $state<HTMLDivElement | undefined>(undefined);
+  let composerInputEl = $state<HTMLTextAreaElement | undefined>(undefined);
+  let sendingMessage = $state(false);
+
+  // Speaker override persists until a character is re-selected
+  let speakerOverride = $state('');
+  let editingSpeakerName = $state(false);
+  let speakerDraft = $state('');
+  let speakerInputEl = $state<HTMLInputElement | HTMLTextAreaElement | undefined>(undefined);
+
+  let charPillEl = $state<HTMLDivElement | undefined>(undefined);
+  let charMenuOpen = $state(false);
+
+  let plusBtnEl = $state<HTMLElement | undefined>(undefined);
+  let plusMenuOpen = $state(false);
+
+  const selectedCharacter = $derived(
+    selectedCharacterId
+      ? characters.find((c) => c.manifestId === selectedCharacterId)
+      : undefined,
+  );
+
+  const baseSpeakerName = $derived(
+    selectedCharacter?.name ?? resolveUserDisplayName(currentUserProfile, 'PL'),
+  );
+
+  const effectiveSpeakerName = $derived(speakerOverride || baseSpeakerName);
+
+  const selectedCharacterAvatarUrl = $derived(
+    resolveCharacterIconUrl(selectedCharacter, undefined, downloadUrl),
+  );
+
+  const isComposerExpanded = $derived(
+    composerFocused ||
+      composerText.length > 0 ||
+      Boolean(replyToHead) ||
+      pendingAttachments.length > 0 ||
+      editingSpeakerName ||
+      charMenuOpen ||
+      plusMenuOpen,
+  );
+
+  const canSend = $derived(
+    !sendingMessage &&
+      canWriteActiveTab &&
+      (composerText.trim().length > 0 || pendingAttachments.length > 0),
+  );
+
+  /** Focuses the composer textarea (e.g. after triggering a reply action). */
+  export function focusInput(): void {
+    composerInputEl?.focus();
+  }
+
+  // M3 Expressive FLIP animation between compact (1-row pill) and expanded (2-row) composer
+  let prevComposerExpanded: boolean | null = null;
+  let composerFlipSnapshot: {
+    frameHeight: number;
+    rects: Array<[HTMLElement, DOMRect]>;
+  } | null = null;
+  let activeComposerAnims: Animation[] = [];
+
+  $effect.pre(() => {
+    const expanded = isComposerExpanded;
+    if (prevComposerExpanded !== null && prevComposerExpanded !== expanded && composerFrameEl) {
+      const targets = [composerInputAreaEl, composerPlusAreaEl, charPillEl].filter(
+        (el): el is HTMLDivElement => Boolean(el),
+      );
+      composerFlipSnapshot = {
+        frameHeight: composerFrameEl.getBoundingClientRect().height,
+        rects: targets.map((el) => [el, el.getBoundingClientRect()]),
+      };
+    }
+    prevComposerExpanded = expanded;
+  });
+
+  $effect(() => {
+    const _expanded = isComposerExpanded;
+    const snap = composerFlipSnapshot;
+    composerFlipSnapshot = null;
+    if (!snap || !composerFrameEl || typeof window === 'undefined') return;
+    if (window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) return;
+    if (typeof composerFrameEl.animate !== 'function') return;
+
+    for (const anim of activeComposerAnims) {
+      anim.cancel();
+    }
+    activeComposerAnims = [];
+
+    // M3 Expressive default-spatial spring curve (matches --np-motion-expressive-default-spatial)
+    const spatialTiming: KeyframeAnimationOptions = {
+      duration: 420,
+      easing: 'cubic-bezier(0.38, 1.21, 0.22, 1)',
+    };
+
+    const nextFrameHeight = composerFrameEl.getBoundingClientRect().height;
+    if (Math.abs(snap.frameHeight - nextFrameHeight) > 1) {
+      activeComposerAnims.push(
+        composerFrameEl.animate(
+          [
+            { height: `${snap.frameHeight}px`, overflow: 'hidden' },
+            { height: `${nextFrameHeight}px`, overflow: 'hidden' },
+          ],
+          spatialTiming,
+        ),
+      );
+    }
+
+    for (const [el, prevRect] of snap.rects) {
+      if (typeof el.animate !== 'function') continue;
+      const nextRect = el.getBoundingClientRect();
+      const dx = prevRect.left - nextRect.left;
+      const dy = prevRect.top - nextRect.top;
+      if (Math.abs(dx) > 0.5 || Math.abs(dy) > 0.5) {
+        activeComposerAnims.push(
+          el.animate(
+            [
+              { transform: `translate(${dx}px, ${dy}px)` },
+              { transform: 'translate(0, 0)' },
+            ],
+            spatialTiming,
+          ),
+        );
+      }
+    }
+  });
+
+  $effect(() => {
+    const _text = composerText;
+    const expanded = isComposerExpanded;
+    const el = composerInputEl;
+    if (!el) return;
+    if (!expanded) {
+      el.style.height = '';
+      return;
+    }
+    el.style.height = 'auto';
+    if (el.scrollHeight > 0) {
+      el.style.height = `${Math.min(el.scrollHeight, 144)}px`;
+    } else {
+      el.style.height = '';
+    }
+  });
+
+  function handleComposerFocusOut(event: FocusEvent): void {
+    const next = event.relatedTarget as Node | null;
+    if (next && composerFrameEl?.contains(next)) {
+      return;
+    }
+    composerFocused = false;
+  }
+
+  function selectCharacter(charId: string | null): void {
+    selectedCharacterId = charId;
+    // Temporary speaker override persists until a character is re-selected
+    speakerOverride = '';
+    editingSpeakerName = false;
+    charMenuOpen = false;
+  }
+
+  function startEditingSpeakerName(): void {
+    speakerDraft = effectiveSpeakerName;
+    editingSpeakerName = true;
+    void tick().then(() => {
+      speakerInputEl?.focus();
+    });
+  }
+
+  function commitSpeakerName(): void {
+    const trimmed = speakerDraft.trim();
+    if (trimmed === '' || trimmed === baseSpeakerName) {
+      speakerOverride = '';
+    } else {
+      speakerOverride = trimmed;
+    }
+    editingSpeakerName = false;
+  }
+
+  function handleSpeakerKeydown(event: KeyboardEvent): void {
+    if (event.key === 'Enter' && !event.isComposing) {
+      event.preventDefault();
+      commitSpeakerName();
+    } else if (event.key === 'Escape') {
+      event.preventDefault();
+      editingSpeakerName = false;
+    }
+  }
+
+  // @ファイル名 support: derive parsed attachment items & autocomplete suggestions
+  const parsedPendingAttachments = $derived(
+    pendingAttachments.map((raw) => parseAttachment(raw, attachmentNames, downloadUrl)),
+  );
+
+  const mentionMatch = $derived.by(() => {
+    if (parsedPendingAttachments.length === 0) return null;
+    const match = /(?:^|\s)@([^\s]*)$/.exec(composerText);
+    if (!match) return null;
+    const query = match[1].toLowerCase();
+    const candidates = parsedPendingAttachments.filter((att) =>
+      att.name.toLowerCase().includes(query),
+    );
+    return candidates.length > 0 ? { query, candidates } : null;
+  });
+
+  function insertMentionFilename(filename: string): void {
+    composerText = composerText.replace(
+      /(^|\s)@[^\s]*$/,
+      (_full, prefix: string) => `${prefix}@${filename} `,
+    );
+    void tick().then(() => {
+      composerInputEl?.focus();
+    });
+  }
+
+  function removePendingAttachment(raw: string): void {
+    pendingAttachments = pendingAttachments.filter((a) => a !== raw);
+  }
+
+  async function handleAttachFile(): Promise<void> {
+    plusMenuOpen = false;
+    const res = await onAttachFile?.();
+    if (typeof res === 'string' && res.length > 0) {
+      pendingAttachments = [...pendingAttachments, res];
+    } else if (Array.isArray(res) && res.length > 0) {
+      pendingAttachments = [...pendingAttachments, ...res];
+    }
+  }
+
+  function handleSceneSplit(): void {
+    plusMenuOpen = false;
+    onOpenSceneSplit?.();
+  }
+
+  async function handleSend(): Promise<void> {
+    if (!canSend) return;
+    const text = composerText;
+    const attachments = [...pendingAttachments];
+    const replyTo = replyToHead;
+    const override = speakerOverride || undefined;
+
+    sendingMessage = true;
+    try {
+      await onSendMessage?.({
+        channelAddrHex: activeTabAddr,
+        content: text,
+        characterId: selectedCharacterId ?? undefined,
+        speakerOverride: override,
+        speaker: override,
+        replyTo,
+        attachments,
+      });
+      composerText = '';
+      replyToHead = undefined;
+      pendingAttachments = [];
+      if (typeof document !== 'undefined' && document.activeElement !== composerInputEl) {
+        composerFocused = false;
+      }
+    } finally {
+      sendingMessage = false;
+    }
+  }
+
+  function handleComposerKeydown(event: KeyboardEvent): void {
+    if (event.key === 'Enter' && !event.shiftKey && !event.isComposing) {
+      event.preventDefault();
+      void handleSend();
+    }
+  }
+</script>
+
+<div class="composer-wrapper">
+  {#if mentionMatch}
+    <div class="mention-suggestions" role="listbox" aria-label="添付ファイル候補">
+      <List>
+        {#each mentionMatch.candidates as candidate (candidate.raw)}
+          <ListItem
+            type="button"
+            onclick={() => insertMentionFilename(candidate.name)}
+          >
+            {#snippet start()}<Icon>attach_file</Icon>{/snippet}
+            @{candidate.name}
+          </ListItem>
+        {/each}
+      </List>
+    </div>
+  {/if}
+
+  {#if replyToHead}
+    <div class="composer-reply-bar">
+      <span class="composer-reply-label">
+        <Icon>reply</Icon>
+        {#if replyTargetMessage && !replyTargetMessage.deleted}
+          {replyTargetMessage.speaker} へ返信: {replyTargetMessage.content.slice(0, 36)}
+        {:else}
+          返信 ({replyToHead.slice(0, 8)}…)
+        {/if}
+      </span>
+      <IconButton
+        size="xs"
+        variant="text"
+        aria-label="返信を解除"
+        onclick={() => (replyToHead = undefined)}
+      >
+        <Icon>close</Icon>
+      </IconButton>
+    </div>
+  {/if}
+
+  {#if parsedPendingAttachments.length > 0}
+    <div class="composer-pending-chips">
+      {#each parsedPendingAttachments as att (att.raw)}
+        <InputChip
+          label={`@${att.name}`}
+          removeAriaLabel={`${att.name} を削除`}
+          onremove={() => removePendingAttachment(att.raw)}
+        >
+          {#snippet icon()}<Icon>attach_file</Icon>{/snippet}
+        </InputChip>
+      {/each}
+    </div>
+  {/if}
+
+  <div
+    class={['composer-frame', isComposerExpanded && 'composer-frame-expanded']}
+    bind:this={composerFrameEl}
+    onfocusin={() => (composerFocused = true)}
+    onfocusout={handleComposerFocusOut}
+  >
+    <div class={['composer-grid', isComposerExpanded && 'composer-expanded']}>
+      <!-- Text input (kept mounted across compact <-> expanded to preserve focus & IME) -->
+      <div class="composer-input-area" bind:this={composerInputAreaEl}>
+        <textarea
+          bind:this={composerInputEl}
+          bind:value={composerText}
+          rows={1}
+          disabled={!canWriteActiveTab}
+          placeholder={canWriteActiveTab
+            ? `${effectiveSpeakerName}として発言……`
+            : 'このタブへの書き込み権限がありません'}
+          aria-label={canWriteActiveTab
+            ? `${effectiveSpeakerName}として発言`
+            : 'このタブへの書き込み権限がありません'}
+          onfocus={() => (composerFocused = true)}
+          onkeydown={handleComposerKeydown}
+          class="composer-textarea"
+        ></textarea>
+      </div>
+
+      <!-- Plus action button -->
+      <div class="composer-plus-area" bind:this={composerPlusAreaEl}>
+        <IconButton
+          bind:element={plusBtnEl}
+          width="default"
+          size="s"
+          variant="text"
+          disabled={!canWriteActiveTab}
+          aria-label="アクションメニュー"
+          aria-expanded={plusMenuOpen}
+          onclick={() => (plusMenuOpen = !plusMenuOpen)}
+        >
+          <Icon>add</Icon>
+        </IconButton>
+      </div>
+
+      <!-- Character icon / expandable speaker pill -->
+      <div
+        class={['composer-char-area', isComposerExpanded && 'char-pill-expanded']}
+        bind:this={charPillEl}
+      >
+        <IconButton
+          size="xs"
+          variant="text"
+          aria-label="キャラクターを選択"
+          aria-expanded={charMenuOpen}
+          onclick={() => (charMenuOpen = !charMenuOpen)}
+          class="char-pill-avatar-btn"
+        >
+          {#if selectedCharacterAvatarUrl}
+            <img
+              src={selectedCharacterAvatarUrl}
+              alt={selectedCharacter?.name ?? effectiveSpeakerName}
+              class="char-pill-avatar-img"
+            />
+          {:else}
+            <span class="char-pill-avatar-fallback">
+              {resolveInitial(effectiveSpeakerName)}
+            </span>
+          {/if}
+        </IconButton>
+
+        {#if isComposerExpanded}
+          <div class="char-pill-name-wrap">
+            {#if editingSpeakerName}
+              <div class="char-pill-name-edit">
+                <TextField
+                  variant="outlined"
+                  bind:value={speakerDraft}
+                  bind:inputElement={speakerInputEl}
+                  aria-label="一時発言者名"
+                  placeholder={baseSpeakerName}
+                  onblur={commitSpeakerName}
+                  onkeydown={handleSpeakerKeydown}
+                />
+              </div>
+            {:else}
+              <Button
+                variant="text"
+                size="xs"
+                onclick={startEditingSpeakerName}
+                class="char-pill-name-btn"
+              >
+                {effectiveSpeakerName}
+              </Button>
+            {/if}
+          </div>
+        {/if}
+      </div>
+
+      <!-- Send button (rendered only when input or pending media is non-empty) -->
+      {#if canSend}
+        <div class="composer-send-area">
+          <IconButton
+            variant="filled"
+            shape="round"
+            size="s"
+            aria-label="送信"
+            onclick={handleSend}
+          >
+            <Icon>send</Icon>
+          </IconButton>
+        </div>
+      {/if}
+    </div>
+  </div>
+</div>
+
+<!-- Composer + Action Menu -->
+<AdaptiveMenu
+  bind:open={plusMenuOpen}
+  anchor={plusBtnEl ?? null}
+  portrait={isPortrait}
+  headline="アクション"
+  ariaLabel="アクションメニュー"
+  placement="top-start"
+>
+  <MenuItem onclick={handleAttachFile}>
+    {#snippet start()}<Icon>attach_file</Icon>{/snippet}
+    ファイル添付
+  </MenuItem>
+  <MenuItem onclick={handleSceneSplit}>
+    {#snippet start()}<Icon>call_split</Icon>{/snippet}
+    シーンを切る
+  </MenuItem>
+</AdaptiveMenu>
+
+<!-- Composer Character Selector Menu (characters ONLY; baseSpeakerName falls back to account name) -->
+<AdaptiveMenu
+  bind:open={charMenuOpen}
+  anchor={charPillEl ?? null}
+  portrait={isPortrait}
+  headline="キャラクターを選択"
+  ariaLabel="キャラクターを選択"
+  placement="top-start"
+>
+  {#if characters.length === 0}
+    <MenuItem disabled>キャラクターがいません</MenuItem>
+  {:else}
+    {#each characters as ch (ch.manifestId)}
+      {@const chAvatarUrl = resolveCharacterIconUrl(ch, undefined, downloadUrl)}
+      <MenuItem
+        role="menuitemradio"
+        selected={selectedCharacterId === ch.manifestId}
+        onclick={() => selectCharacter(ch.manifestId)}
+      >
+        {#snippet avatar()}
+          {#if chAvatarUrl}
+            <img src={chAvatarUrl} alt="" />
+          {:else}
+            {resolveInitial(ch.name)}
+          {/if}
+        {/snippet}
+        {ch.name}
+      </MenuItem>
+    {/each}
+  {/if}
+</AdaptiveMenu>
+
+<style>
+  .composer-wrapper {
+    position: relative;
+    flex: none;
+    display: flex;
+    flex-direction: column;
+    gap: 0.375rem;
+    padding: 0.5rem 0.625rem 0.625rem;
+    background-color: var(--np-color-surface-container-low);
+    border-top: 1px solid var(--np-color-outline-variant);
+  }
+
+  .mention-suggestions {
+    position: absolute;
+    inset-inline: 0.625rem;
+    bottom: 100%;
+    margin-bottom: 0.25rem;
+    max-height: 11rem;
+    overflow-y: auto;
+    border-radius: var(--np-shape-corner-medium);
+    background-color: var(--np-color-surface-container-high);
+    box-shadow: var(--np-elevation-2);
+    z-index: 4;
+  }
+
+  .composer-reply-bar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.5rem;
+    padding: 0.25rem 0.5rem;
+    border-radius: var(--np-shape-corner-small);
+    background-color: var(--np-color-surface-container);
+    font-size: 0.8125rem;
+    color: var(--np-color-on-surface-variant);
+  }
+
+  .composer-reply-label {
+    display: flex;
+    align-items: center;
+    gap: 0.375rem;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .composer-pending-chips {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.375rem;
+  }
+
+  .composer-frame {
+    background-color: var(--np-color-surface-container-highest);
+    border-radius: 1.5rem;
+    padding: 0.25rem 0.375rem;
+    border: 1px solid var(--np-color-outline-variant);
+    transition:
+      border-color var(--np-motion-expressive-fast-effects),
+      border-radius var(--np-motion-expressive-fast-spatial),
+      background-color var(--np-motion-expressive-fast-effects);
+  }
+
+  .composer-frame.composer-frame-expanded {
+    border-radius: 1.25rem;
+  }
+
+  .composer-frame:focus-within {
+    border-color: var(--np-color-primary);
+  }
+
+  .composer-grid {
+    display: grid;
+    grid-template-columns: auto auto 1fr;
+    grid-template-areas: 'plus char input';
+    align-items: center;
+    gap: 0.25rem;
+  }
+
+  .composer-grid.composer-expanded {
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    grid-template-rows: auto auto;
+    grid-template-areas:
+      'input input input'
+      'plus char send';
+    row-gap: 0.375rem;
+    column-gap: 0.25rem;
+  }
+
+  .composer-plus-area {
+    grid-area: plus;
+    display: flex;
+    align-items: center;
+  }
+
+  .composer-char-area {
+    grid-area: char;
+    display: flex;
+    align-items: center;
+    min-width: 0;
+    border-radius: var(--np-shape-corner-full);
+    transition:
+      background-color var(--np-motion-expressive-fast-effects),
+      padding var(--np-motion-expressive-fast-spatial),
+      gap var(--np-motion-expressive-fast-spatial);
+  }
+
+  .composer-char-area.char-pill-expanded {
+    justify-self: start;
+    max-width: 100%;
+    padding: 0.125rem 0.5rem 0.125rem 0.125rem;
+    gap: 0.25rem;
+    border-radius: var(--np-shape-corner-full);
+    background-color: var(--np-color-secondary-container);
+    color: var(--np-color-on-secondary-container);
+  }
+
+  .char-pill-name-wrap {
+    display: flex;
+    align-items: center;
+    min-width: 0;
+    transform-origin: left center;
+    animation:
+      composer-pill-fade var(--np-motion-expressive-fast-effects) both,
+      composer-pill-slide var(--np-motion-expressive-fast-spatial) both;
+  }
+
+  @keyframes composer-pill-fade {
+    from {
+      opacity: 0;
+    }
+    to {
+      opacity: 1;
+    }
+  }
+
+  @keyframes composer-pill-slide {
+    from {
+      transform: translateX(-0.375rem) scale(0.94);
+    }
+    to {
+      transform: translateX(0) scale(1);
+    }
+  }
+
+  :global(.char-pill-avatar-btn) {
+    flex: none;
+  }
+
+  .char-pill-avatar-img,
+  .char-pill-avatar-fallback {
+    width: 1.5rem;
+    height: 1.5rem;
+    border-radius: var(--np-shape-corner-full);
+    object-fit: cover;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+  }
+
+  .char-pill-avatar-fallback {
+    background-color: var(--np-color-primary-container);
+    color: var(--np-color-on-primary-container);
+    font-size: 0.75rem;
+    font-weight: 600;
+  }
+
+  :global(.char-pill-name-btn) {
+    min-width: 0;
+    max-width: 11rem;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .char-pill-name-edit {
+    min-width: 7rem;
+    max-width: 12rem;
+  }
+
+  .composer-input-area {
+    grid-area: input;
+    min-width: 0;
+    display: flex;
+    align-items: center;
+  }
+
+  .composer-textarea {
+    width: 100%;
+    min-width: 0;
+    margin: 0;
+    padding: 0.375rem 0.25rem;
+    background: transparent;
+    border: none;
+    outline: none;
+    color: var(--np-color-on-surface);
+    font: inherit;
+    font-size: 0.9375rem;
+    line-height: 1.4;
+    resize: none;
+    max-height: 9rem;
+    overflow-y: auto;
+    field-sizing: content;
+  }
+
+  .composer-textarea::placeholder {
+    color: var(--np-color-on-surface-variant);
+  }
+
+  .composer-textarea:disabled {
+    opacity: 0.38;
+    cursor: not-allowed;
+  }
+
+  .composer-grid.composer-expanded .composer-textarea {
+    padding: 0.375rem 0.5rem;
+    min-height: 2.5rem;
+  }
+
+  .composer-send-area {
+    grid-area: send;
+    display: flex;
+    align-items: center;
+    transform-origin: center;
+    animation:
+      composer-pill-fade var(--np-motion-expressive-fast-effects) both,
+      composer-send-pop var(--np-motion-expressive-fast-spatial) both;
+  }
+
+  @keyframes composer-send-pop {
+    from {
+      transform: scale(0.65);
+    }
+    to {
+      transform: scale(1);
+    }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .composer-frame,
+    .composer-char-area {
+      transition: none;
+    }
+
+    .char-pill-name-wrap,
+    .composer-send-area {
+      animation: none;
+    }
+  }
+</style>
