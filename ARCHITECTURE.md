@@ -217,7 +217,7 @@ Feature フラグ（`carte`, `garcon`, `hotesse`, `cuisinier`, `exotique`, `empo
 - Svelte 5 + Noph UI（M3 Expressive）+ 背景画像からの Material You 動的カラー抽出（`@material/material-color-utilities`）。
 - ルート: `/`（ホーム画面）、`/banquette/{room}`（部屋画面）。
 - 部屋画面レイアウト:
-  - フィールドパネル（パン・ズーム・ピンチ、パネル/駒の `contain` 表示、0.2s 間引き + tween、長押しメニュー）。盤面に駒（`argenterie.field.piece.*`）が置かれているキャラクターがそのシーンに表示される。
+  - フィールドパネル（パン・ズーム・ピンチ、パネル/駒の `contain` 表示、0.2s 間引き + tween、長押しメニュー）。盤面に駒（`pieces.*`）が置かれているキャラクターがそのシーンに表示される。
   - ノベルレイヤー（盤面の上・island の下）。表示中は盤面操作 island がノベル枠の上辺へ追従。
   - 3 つの不透明ピル型 Floating Island:
     - 左上 **Character Island**（現シーン盤面に駒があるキャラをイニシアチブ降順表示、権限に応じた `??` / 読み取り専用 / stepper 付きステータス編集）＋下段の独立操作 island（`+` 新規作成・`貼り付け` ccfolia 駒取り込み・`全キャラクター一覧`）

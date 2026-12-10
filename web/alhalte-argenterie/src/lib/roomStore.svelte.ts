@@ -1,4 +1,4 @@
-import { parse as parseToml, stringify as stringifyToml } from 'smol-toml';
+import { stringify as stringifyToml } from 'smol-toml';
 import type { AlhalteApi } from './api';
 import {
   declareJargon,
@@ -8,19 +8,93 @@ import {
   type JargonScript,
   type OfficialJargonId,
 } from './jargon';
-import { resolveCharacterIconUrl } from './resolvers';
+import {
+  buildWorldFromLocks,
+  resolveChannelTimeline,
+  type ChannelCacheEntry,
+  type JargonTimelineContext,
+} from './jargonTimeline';
 import { applyMaterialYouFromImageUrl } from './materialYou';
 import {
   convertCcfoliaCharacter,
   exportRoomHtml,
   exportSceneHtml,
   flattenToml,
-  renderGenerastHtml,
   type CharacterExportInput,
   type SceneExportInput,
 } from './orfevre';
+import {
+  BINDING_CHARACTER_PROFILE,
+  BINDING_CHARACTER_SECRET,
+  BINDING_CHARACTER_STATUS,
+  BINDING_LOBBY_LOG_PREFIX,
+  BINDING_LOBBY_ROOMDATA,
+  BINDING_SCENE_LOG_PREFIX,
+  BINDING_SCENE_TABLETOP,
+  PERM_ALL,
+  PERM_NONE,
+  PERM_OWNERSHIP,
+  PERM_READ,
+  PERM_READ_WRITE,
+  PERM_WRITE,
+  POSTMASK_ALLOW_ALL,
+  POSTMASK_OMNISCIENT_SPECTATOR,
+  POSTMASK_PASSTHROUGH,
+  POSTMASK_SPECTATOR,
+  ROOT_MANIFEST_ID,
+  SCHEME_CHARACTER,
+  SCHEME_SCENE,
+  SCHEME_TOMBSTONE,
+  detectRolePreset,
+  evalCAuth,
+  evalPostmask,
+  evalRAuth,
+  formatAddress64,
+  formatManifestId,
+  parseAddress64,
+  parseAuthMap,
+  parseHead96,
+  parseManifestBody,
+  parseManifestRecord,
+  rolePresetToAuth,
+  rolePresetValues,
+  serializeAuthMap,
+  serializeManifest,
+  serializeManifestBody,
+  type AuthMap,
+  type ManifestSerializeInput,
+  type PostmaskTable,
+} from './roomAuth';
+import {
+  PANEL_MUTATE_THROTTLE_MS,
+  asBool,
+  asNumber,
+  asString,
+  buildPanelEntries,
+  buildPieceEntries,
+  createThrottle,
+  decodeBase64Bytes,
+  getHeadScenes,
+  getScenePieceCharacterIds,
+  panelDeleteKeys,
+  parseCcfoliaProfileToml,
+  parseCharacterProfile,
+  parseCharacterStatus,
+  parseJsonRecord,
+  parseSceneDag,
+  parseStateLeaf,
+  parseTabletopItems,
+  pieceDeleteKeys,
+  randomHex32,
+  randomHex8,
+  sortCharactersByInitiative,
+  toCanonicalProfileEntries,
+  unquoteTomlSegment,
+  type ParsedCcfoliaProfile,
+  type ParsedCharacterProfile,
+  type ParsedCharacterStatus,
+} from './roomParsers';
 import type {
-  AuthMap,
   BackgroundImage,
   BanquetteNotifyEvent,
   BgmTrack,
@@ -35,7 +109,6 @@ import type {
   FieldPieceItem,
   GenerastNode,
   LogTabRef,
-  ManifestRecord,
   ManifestResourceEntry,
   ParsedManifest,
   RoomRolePreset,
@@ -45,592 +118,86 @@ import type {
   Vec2,
   Vec3,
 } from './types';
+import { resolveCharacterIconUrl } from './resolvers';
+
+// Re-export split module symbols so all existing component & test imports stay intact.
+export {
+  BINDING_CHARACTER_PROFILE,
+  BINDING_CHARACTER_SECRET,
+  BINDING_CHARACTER_STATUS,
+  BINDING_LOBBY_LOG_PREFIX,
+  BINDING_LOBBY_ROOMDATA,
+  BINDING_SCENE_LOG_PREFIX,
+  BINDING_SCENE_TABLETOP,
+  PANEL_MUTATE_THROTTLE_MS,
+  PERM_ALL,
+  PERM_NONE,
+  PERM_OWNERSHIP,
+  PERM_READ,
+  PERM_READ_WRITE,
+  PERM_WRITE,
+  POSTMASK_ALLOW_ALL,
+  POSTMASK_OMNISCIENT_SPECTATOR,
+  POSTMASK_PASSTHROUGH,
+  POSTMASK_SPECTATOR,
+  ROOT_MANIFEST_ID,
+  SCHEME_CHARACTER,
+  SCHEME_SCENE,
+  SCHEME_TOMBSTONE,
+  asBool,
+  asNumber,
+  asString,
+  buildPanelEntries,
+  buildPieceEntries,
+  buildWorldFromLocks,
+  createThrottle,
+  decodeBase64Bytes,
+  detectRolePreset,
+  evalCAuth,
+  evalPostmask,
+  evalRAuth,
+  formatAddress64,
+  formatManifestId,
+  getHeadScenes,
+  getScenePieceCharacterIds,
+  panelDeleteKeys,
+  parseAddress64,
+  parseAuthMap,
+  parseCcfoliaProfileToml,
+  parseCharacterProfile,
+  parseCharacterStatus,
+  parseHead96,
+  parseJsonRecord,
+  parseManifestBody,
+  parseManifestRecord,
+  parseSceneDag,
+  parseStateLeaf,
+  parseTabletopItems,
+  pieceDeleteKeys,
+  randomHex8,
+  resolveChannelTimeline,
+  rolePresetToAuth,
+  rolePresetValues,
+  serializeAuthMap,
+  serializeManifest,
+  serializeManifestBody,
+  sortCharactersByInitiative,
+  toCanonicalProfileEntries,
+  unquoteTomlSegment,
+};
+export type {
+  AuthMap,
+  ChannelCacheEntry,
+  JargonTimelineContext,
+  ManifestSerializeInput,
+  ParsedCcfoliaProfile,
+  ParsedCharacterProfile,
+  ParsedCharacterStatus,
+  PostmaskTable,
+};
 
 // ============================================================================
-// Constants & Permission Helpers (spec: ARCHITECTURE.md / alhalte-core/auth)
-// ============================================================================
-
-export const PERM_READ = 0b100;
-export const PERM_WRITE = 0b010;
-export const PERM_OWNERSHIP = 0b001;
-export const PERM_READ_WRITE = 0b110;
-export const PERM_ALL = 0b111;
-
-export const POSTMASK_PASSTHROUGH = 0b00001111;
-export const POSTMASK_ALLOW_ALL = 0b11111111;
-export const POSTMASK_SPECTATOR = 0b00000100;
-export const POSTMASK_OMNISCIENT_SPECTATOR = 0b01000100;
-
-export const SCHEME_SCENE = 'argenterie.scene';
-export const SCHEME_CHARACTER = 'argenterie.character';
-export const SCHEME_TOMBSTONE = 'argenterie.tombstone';
-
-export const BINDING_LOBBY_ROOMDATA = 'argenterie.lobby.roomdata';
-export const BINDING_LOBBY_LOG_PREFIX = 'argenterie.lobby.log.';
-export const BINDING_SCENE_TABLETOP = 'argenterie.scene.tabletop';
-export const BINDING_SCENE_LOG_PREFIX = 'argenterie.scene.log.';
-export const BINDING_CHARACTER_PROFILE = 'argenterie.character.profile';
-export const BINDING_CHARACTER_STATUS = 'argenterie.character.status';
-export const BINDING_CHARACTER_SECRET = 'argenterie.character.secret';
-
-export const ROOT_MANIFEST_ID = '00000000';
-export const PANEL_MUTATE_THROTTLE_MS = 200;
-
-/** Formats a 32-bit manifest ID as 8 lowercase hex characters. */
-export function formatManifestId(id: number | string): string {
-  if (typeof id === 'number') {
-    return (id >>> 0).toString(16).padStart(8, '0');
-  }
-  return id.toLowerCase().padStart(8, '0');
-}
-
-/** Formats a 64-bit `(manifest_id << 32) | local_id` address as 16 lowercase hex characters. */
-export function formatAddress64(manifestId: string | number, ptr: number): string {
-  const mHex = formatManifestId(manifestId);
-  const pHex = (ptr >>> 0).toString(16).padStart(8, '0');
-  return `${mHex}${pHex}`;
-}
-
-/** Splits a 16-hex `Address64` into `{ manifestId, localId }`. */
-export function parseAddress64(addrHex: string): { manifestId: string; localId: number } {
-  const norm = addrHex.toLowerCase().padStart(16, '0');
-  return {
-    manifestId: norm.slice(0, 8),
-    localId: Number.parseInt(norm.slice(8, 16), 16) >>> 0,
-  };
-}
-
-/** Splits a 24-hex `Head96` into `{ manifestId, channelId, channelAddr, seq }`. */
-export function parseHead96(headHex: string): {
-  manifestId: string;
-  channelId: number;
-  channelAddr: string;
-  seq: number;
-} {
-  const norm = headHex.toLowerCase().padStart(24, '0');
-  return {
-    manifestId: norm.slice(0, 8),
-    channelId: Number.parseInt(norm.slice(8, 16), 16) >>> 0,
-    channelAddr: norm.slice(0, 16),
-    seq: Number.parseInt(norm.slice(16, 24), 16) >>> 0,
-  };
-}
-
-/** Evaluates room-level `r-auth` (`0..=7`, uncorrelated with `postmask`). */
-export function evalRAuth(rAuth: AuthMap | undefined, userId: string | null): number {
-  if (!rAuth) return 0;
-  const raw = userId && userId in rAuth.users ? rAuth.users[userId] : rAuth.default;
-  return raw & 0b111;
-}
-
-/** Evaluates the 8-bit `postmask` for `userId`. */
-export function evalPostmask(postmask: AuthMap | undefined, userId: string | null): number {
-  if (!postmask) return POSTMASK_PASSTHROUGH;
-  const raw = userId && userId in postmask.users ? postmask.users[userId] : postmask.default;
-  return raw & 0xff;
-}
-
-/**
- * Evaluates content-level `c-auth` followed by `room.postmask`:
- * `((c_auth | ((postmask >> 4) & 0b111)) & (postmask & 0b111)) & 0b111`.
- */
-export function evalCAuth(
-  cAuth: AuthMap | undefined,
-  postmaskTable: AuthMap | undefined,
-  userId: string | null,
-): number {
-  if (!cAuth) return 0;
-  const base = (userId && userId in cAuth.users ? cAuth.users[userId] : cAuth.default) & 0b111;
-  const mask = evalPostmask(postmaskTable, userId);
-  const orBits = (mask >> 4) & 0b111;
-  const andBits = mask & 0b111;
-  return ((base | orBits) & andBits) & 0b111;
-}
-
-/** Returns `(r-auth, postmask)` values for a standard role preset. */
-export function rolePresetValues(preset: RoomRolePreset): { rAuth: number; postmask: number } {
-  switch (preset) {
-    case 'gm':
-      return { rAuth: PERM_ALL, postmask: POSTMASK_ALLOW_ALL };
-    case 'pl':
-      return { rAuth: PERM_READ_WRITE, postmask: POSTMASK_PASSTHROUGH };
-    case 'spectator':
-      return { rAuth: PERM_READ, postmask: POSTMASK_SPECTATOR };
-    case 'omniscient':
-      return { rAuth: PERM_READ, postmask: POSTMASK_OMNISCIENT_SPECTATOR };
-  }
-}
-
-/** Detects which standard role preset matches `(rAuth, postmask)`, or `'custom'`. */
-export function detectRolePreset(rAuth: number, postmask: number): RoomRolePreset | 'custom' {
-  const r = rAuth & 0b111;
-  const m = postmask & 0xff;
-  if (r === PERM_ALL && m === POSTMASK_ALLOW_ALL) return 'gm';
-  if (r === PERM_READ_WRITE && m === POSTMASK_PASSTHROUGH) return 'pl';
-  if (r === PERM_READ && m === POSTMASK_SPECTATOR) return 'spectator';
-  if (r === PERM_READ && m === POSTMASK_OMNISCIENT_SPECTATOR) return 'omniscient';
-  return 'custom';
-}
-
-/** Sorts characters by initiative descending (null / unreadable last, tie-broken by manifestId). */
-export function sortCharactersByInitiative(chars: CharacterView[]): CharacterView[] {
-  return [...chars].sort((a, b) => {
-    const aHas = a.canReadStatus && a.initiative !== null;
-    const bHas = b.canReadStatus && b.initiative !== null;
-    if (aHas && bHas) {
-      if ((b.initiative as number) !== (a.initiative as number)) {
-        return (b.initiative as number) - (a.initiative as number);
-      }
-      return a.manifestId.localeCompare(b.manifestId);
-    }
-    if (aHas) return -1;
-    if (bHas) return 1;
-    return a.manifestId.localeCompare(b.manifestId);
-  });
-}
-
-/**
- * Returns head scenes in the scene DAG: scenes whose `manifestId` does not
- * appear in any other scene's `parents` array (normalized via `formatManifestId`).
- */
-export function getHeadScenes(scenes: SceneView[]): SceneView[] {
-  const referencedParents = new Set<string>();
-  for (const scene of scenes) {
-    const selfId = formatManifestId(scene.manifestId);
-    for (const parentId of scene.parents) {
-      const normParent = formatManifestId(parentId);
-      if (normParent !== selfId) {
-        referencedParents.add(normParent);
-      }
-    }
-  }
-  return scenes.filter((scene) => !referencedParents.has(formatManifestId(scene.manifestId)));
-}
-
-/**
- * Returns deduplicated normalized character manifest IDs for pieces placed on `scene`.
- */
-export function getScenePieceCharacterIds(scene: SceneView | undefined): string[] {
-  if (!scene) return [];
-  const ids = new Set<string>();
-  for (const piece of scene.pieces) {
-    const raw = piece.linkedTo?.trim();
-    if (!raw) continue;
-    ids.add(formatManifestId(raw));
-  }
-  return [...ids];
-}
-
-/** Trailing-edge throttle helper (default 200ms) with `.flush()` and `.cancel()`. */
-export function createThrottle<Args extends unknown[]>(
-  fn: (...args: Args) => void,
-  delayMs = PANEL_MUTATE_THROTTLE_MS,
-): ((...args: Args) => void) & { flush: () => void; cancel: () => void } {
-  let timer: ReturnType<typeof setTimeout> | null = null;
-  let lastArgs: Args | null = null;
-  let lastRun = 0;
-
-  const invoke = () => {
-    if (lastArgs !== null) {
-      const args = lastArgs;
-      lastArgs = null;
-      lastRun = Date.now();
-      fn(...args);
-    }
-  };
-
-  const throttled = (...args: Args) => {
-    lastArgs = args;
-    const now = Date.now();
-    const remaining = delayMs - (now - lastRun);
-    if (remaining <= 0) {
-      if (timer !== null) {
-        clearTimeout(timer);
-        timer = null;
-      }
-      invoke();
-    } else if (timer === null) {
-      timer = setTimeout(() => {
-        timer = null;
-        invoke();
-      }, remaining);
-    }
-  };
-
-  throttled.flush = () => {
-    if (timer !== null) {
-      clearTimeout(timer);
-      timer = null;
-    }
-    invoke();
-  };
-
-  throttled.cancel = () => {
-    if (timer !== null) {
-      clearTimeout(timer);
-      timer = null;
-    }
-    lastArgs = null;
-  };
-
-  return throttled;
-}
-
-// ============================================================================
-// Manifest Parsing & Serialization
-// ============================================================================
-
-function parseAuthMap(tbl: unknown, fallbackDefault: number): AuthMap {
-  const users: Record<string, number> = {};
-  let def = fallbackDefault;
-  if (tbl && typeof tbl === 'object' && !Array.isArray(tbl)) {
-    for (const [k, v] of Object.entries(tbl as Record<string, unknown>)) {
-      const num = typeof v === 'bigint' ? Number(v) : Number(v);
-      if (!Number.isFinite(num)) continue;
-      if (k === 'default') {
-        def = num;
-      } else {
-        users[k.toLowerCase()] = num;
-      }
-    }
-  }
-  return { default: def, users };
-}
-
-function serializeAuthMap(map: AuthMap): Record<string, number> {
-  const out: Record<string, number> = { default: map.default };
-  for (const uid of Object.keys(map.users).sort()) {
-    out[uid] = map.users[uid];
-  }
-  return out;
-}
-
-/** Parses a `ManifestRecord` TOML body into a structured `ParsedManifest`. */
-export function parseManifestRecord(record: ManifestRecord): ParsedManifest {
-  const manifestId = formatManifestId(record.manifest_id);
-  const manifestNum = Number.parseInt(manifestId, 16) >>> 0;
-  let root: Record<string, unknown> = {};
-  try {
-    root = parseToml(record.body) as Record<string, unknown>;
-  } catch {
-    root = {};
-  }
-
-  const roomTbl =
-    root.room && typeof root.room === 'object' ? (root.room as Record<string, unknown>) : undefined;
-  const roomAuth = roomTbl?.auth ? parseAuthMap(roomTbl.auth, PERM_READ_WRITE) : undefined;
-  const postmask = roomTbl?.postmask ? parseAuthMap(roomTbl.postmask, POSTMASK_PASSTHROUGH) : undefined;
-
-  const metaTbl =
-    root.meta && typeof root.meta === 'object' ? (root.meta as Record<string, unknown>) : undefined;
-  const scheme = typeof metaTbl?.scheme === 'string' ? metaTbl.scheme : undefined;
-  const name = typeof metaTbl?.name === 'string' ? metaTbl.name : undefined;
-  const parents = Array.isArray(metaTbl?.parents)
-    ? metaTbl.parents.map((p) => formatManifestId(String(p)))
-    : [];
-  const metaAuth = metaTbl?.auth ? parseAuthMap(metaTbl.auth, PERM_READ) : undefined;
-
-  const extraMeta: Record<string, unknown> = {};
-  if (metaTbl) {
-    for (const [k, v] of Object.entries(metaTbl)) {
-      if (k !== 'scheme' && k !== 'auth' && k !== 'name' && k !== 'parents') {
-        extraMeta[k] = v;
-      }
-    }
-  }
-
-  const parseResources = (raw: unknown): ManifestResourceEntry[] => {
-    if (!Array.isArray(raw)) return [];
-    const list: ManifestResourceEntry[] = [];
-    for (const item of raw) {
-      if (!item || typeof item !== 'object') continue;
-      const obj = item as Record<string, unknown>;
-      const ptr = typeof obj.ptr === 'bigint' ? Number(obj.ptr) : Number(obj.ptr ?? 0);
-      const binding = String(obj.binding ?? '');
-      const auth = parseAuthMap(obj.auth, PERM_READ_WRITE);
-      list.push({
-        binding,
-        ptr,
-        auth,
-        addrHex: formatAddress64(manifestId, ptr),
-      });
-    }
-    return list;
-  };
-
-  return {
-    manifestId,
-    manifestNum,
-    timestamp: record.timestamp,
-    rawBody: record.body,
-    scheme,
-    name,
-    parents,
-    metaAuth,
-    roomAuth,
-    postmask,
-    states: parseResources(root.state),
-    channels: parseResources(root.channel),
-    extraMeta,
-  };
-}
-
-/** Serializes a manifest back to TOML compatible with `alhalte-core::ManifestDoc::parse`. */
-export function serializeManifest(doc: {
-  roomAuth?: AuthMap;
-  postmask?: AuthMap;
-  meta?: {
-    scheme: string;
-    auth: AuthMap;
-    name?: string;
-    parents?: string[];
-    extra?: Record<string, unknown>;
-  };
-  states?: Array<{ binding: string; ptr: number; auth: AuthMap }>;
-  channels?: Array<{ binding: string; ptr: number; auth: AuthMap }>;
-}): string {
-  const root: Record<string, unknown> = {};
-  if (doc.roomAuth || doc.postmask) {
-    root.room = {
-      auth: serializeAuthMap(doc.roomAuth ?? { default: PERM_READ_WRITE, users: {} }),
-      postmask: serializeAuthMap(doc.postmask ?? { default: POSTMASK_PASSTHROUGH, users: {} }),
-    };
-  }
-  if (doc.meta) {
-    const metaObj: Record<string, unknown> = {
-      scheme: doc.meta.scheme,
-      ...(doc.meta.name !== undefined ? { name: doc.meta.name } : {}),
-      ...(doc.meta.parents && doc.meta.parents.length > 0 ? { parents: doc.meta.parents } : {}),
-      ...(doc.meta.extra ?? {}),
-      auth: serializeAuthMap(doc.meta.auth),
-    };
-    root.meta = metaObj;
-  }
-  if (doc.states && doc.states.length > 0) {
-    root.state = doc.states.map((s) => ({
-      binding: s.binding,
-      ptr: s.ptr,
-      auth: serializeAuthMap(s.auth),
-    }));
-  }
-  if (doc.channels && doc.channels.length > 0) {
-    root.channel = doc.channels.map((c) => ({
-      binding: c.binding,
-      ptr: c.ptr,
-      auth: serializeAuthMap(c.auth),
-    }));
-  }
-  return stringifyToml(root);
-}
-
-// ============================================================================
-// State Leaf Helpers
-// ============================================================================
-
-function parseStateLeaf(raw: string | undefined): unknown {
-  if (raw === undefined) return undefined;
-  const trimmed = raw.trim();
-  if (trimmed === 'true') return true;
-  if (trimmed === 'false') return false;
-  if (/^-?\d+(\.\d+)?$/.test(trimmed)) {
-    const n = Number(trimmed);
-    if (Number.isFinite(n)) return n;
-  }
-  if (
-    trimmed.startsWith('"') ||
-    trimmed.startsWith("'") ||
-    trimmed.startsWith('[') ||
-    trimmed.startsWith('{')
-  ) {
-    try {
-      const parsed = parseToml(`_v = ${trimmed}`) as { _v?: unknown };
-      if ('_v' in parsed) {
-        return parsed._v;
-      }
-    } catch {
-      // Fall through to raw string
-    }
-  }
-  return raw;
-}
-
-function asString(entries: Record<string, string>, ...keys: string[]): string | undefined {
-  for (const key of keys) {
-    if (key in entries) {
-      const v = parseStateLeaf(entries[key]);
-      if (typeof v === 'string') return v;
-      if (v !== undefined && v !== null) return String(v);
-    }
-  }
-  return undefined;
-}
-
-function asNumber(entries: Record<string, string>, ...keys: string[]): number | undefined {
-  for (const key of keys) {
-    if (key in entries) {
-      const v = parseStateLeaf(entries[key]);
-      if (typeof v === 'number' && Number.isFinite(v)) return v;
-      if (typeof v === 'string' && v.trim() !== '') {
-        const n = Number(v);
-        if (Number.isFinite(n)) return n;
-      }
-    }
-  }
-  return undefined;
-}
-
-function asBool(entries: Record<string, string>, ...keys: string[]): boolean | undefined {
-  for (const key of keys) {
-    if (key in entries) {
-      const v = parseStateLeaf(entries[key]);
-      if (typeof v === 'boolean') return v;
-      if (v === 'true') return true;
-      if (v === 'false') return false;
-    }
-  }
-  return undefined;
-}
-
-function parseTabletopItems(entries: Record<string, string>): {
-  panels: FieldPanelItem[];
-  pieces: FieldPieceItem[];
-  bgms: BgmTrack[];
-  bgi?: BackgroundImage;
-} {
-  const panelIds = new Set<string>();
-  const pieceIds = new Set<string>();
-  const bgmIds = new Set<string>();
-
-  for (const key of Object.keys(entries)) {
-    const pm = /^(?:argenterie\.field\.panel|panels)\.([^.]+)\./.exec(key);
-    if (pm) panelIds.add(unquoteTomlSegment(pm[1]));
-    const pcm = /^(?:argenterie\.field\.piece|pieces)\.([^.]+)\./.exec(key);
-    if (pcm) pieceIds.add(unquoteTomlSegment(pcm[1]));
-    const bm = /^bgms\.([^.]+)\./.exec(key);
-    if (bm) bgmIds.add(unquoteTomlSegment(bm[1]));
-  }
-
-  const panels: FieldPanelItem[] = [...panelIds].sort().map((id) => ({
-    id,
-    mimetype:
-      asString(entries, `argenterie.field.panel.${id}.mimetype`, `panels.${id}.mimetype`) ??
-      'image/png',
-    tin: asString(entries, `argenterie.field.panel.${id}.tin`, `panels.${id}.tin`) ?? '',
-    locked:
-      asBool(entries, `argenterie.field.panel.${id}.locked`, `panels.${id}.locked`) ?? false,
-    size: {
-      x: asNumber(entries, `argenterie.field.panel.${id}.size.x`, `panels.${id}.size.x`) ?? 200,
-      y: asNumber(entries, `argenterie.field.panel.${id}.size.y`, `panels.${id}.size.y`) ?? 200,
-    },
-    pos: {
-      x: asNumber(entries, `argenterie.field.panel.${id}.pos.x`, `panels.${id}.pos.x`) ?? 0,
-      y: asNumber(entries, `argenterie.field.panel.${id}.pos.y`, `panels.${id}.pos.y`) ?? 0,
-      z: asNumber(entries, `argenterie.field.panel.${id}.pos.z`, `panels.${id}.pos.z`) ?? 0,
-    },
-  }));
-
-  const pieces: FieldPieceItem[] = [...pieceIds].sort().map((id) => ({
-    id,
-    linkedTo:
-      asString(
-        entries,
-        `argenterie.field.piece.${id}.linked-to`,
-        `argenterie.field.piece.${id}.linkedTo`,
-        `argenterie.field.piece.${id}.linked_to`,
-        `pieces.${id}.linkedTo`,
-        `pieces.${id}.linked_to`,
-        `pieces.${id}.linked-to`,
-      ) ?? '',
-    locked:
-      asBool(entries, `argenterie.field.piece.${id}.locked`, `pieces.${id}.locked`) ?? false,
-    size: {
-      x: asNumber(entries, `argenterie.field.piece.${id}.size.x`, `pieces.${id}.size.x`) ?? 80,
-      y: asNumber(entries, `argenterie.field.piece.${id}.size.y`, `pieces.${id}.size.y`) ?? 80,
-    },
-    pos: {
-      x: asNumber(entries, `argenterie.field.piece.${id}.pos.x`, `pieces.${id}.pos.x`) ?? 0,
-      y: asNumber(entries, `argenterie.field.piece.${id}.pos.y`, `pieces.${id}.pos.y`) ?? 0,
-      z: asNumber(entries, `argenterie.field.piece.${id}.pos.z`, `pieces.${id}.pos.z`) ?? 10,
-    },
-  }));
-
-  const bgms: BgmTrack[] = [...bgmIds]
-    .sort()
-    .map((id) => ({
-      id,
-      mimetype: asString(entries, `bgms.${id}.mimetype`) ?? 'audio/mpeg',
-      tin: asString(entries, `bgms.${id}.tin`) ?? '',
-      name: asString(entries, `bgms.${id}.name`),
-    }))
-    .filter((b) => b.tin !== '');
-
-  const bgiTin = asString(entries, 'bgi.tin');
-  const bgi: BackgroundImage | undefined = bgiTin
-    ? {
-        mimetype: asString(entries, 'bgi.mimetype') ?? 'image/png',
-        tin: bgiTin,
-        size: {
-          x: asNumber(entries, 'bgi.size.x') ?? 1920,
-          y: asNumber(entries, 'bgi.size.y') ?? 1080,
-        },
-      }
-    : undefined;
-
-  return { panels, pieces, bgms, bgi };
-}
-
-function decodeBase64Bytes(b64: string): Uint8Array {
-  const bin = atob(b64);
-  const bytes = new Uint8Array(bin.length);
-  for (let i = 0; i < bin.length; i += 1) {
-    bytes[i] = bin.charCodeAt(i);
-  }
-  return bytes;
-}
-
-function unquoteTomlSegment(seg: string): string {
-  const s = seg.trim();
-  if (s.startsWith('"') && s.endsWith('"')) {
-    try {
-      return JSON.parse(s) as string;
-    } catch {
-      return s.slice(1, -1);
-    }
-  }
-  return s;
-}
-
-function randomHex8(): string {
-  const bytes = new Uint8Array(4);
-  if (typeof crypto !== 'undefined' && crypto.getRandomValues) {
-    crypto.getRandomValues(bytes);
-  } else {
-    for (let i = 0; i < bytes.length; i += 1) {
-      bytes[i] = Math.floor(Math.random() * 256);
-    }
-  }
-  return [...bytes].map((b) => b.toString(16).padStart(2, '0')).join('');
-}
-
-function buildPieceEntries(
-  pieceId: string,
-  linkedTo: string,
-  opts: { locked?: boolean; size?: Vec2; pos?: Vec3 } = {},
-): Record<string, unknown> {
-  const prefix = `argenterie.field.piece.${pieceId}`;
-  return {
-    [`${prefix}.linked-to`]: linkedTo ? formatManifestId(linkedTo) : '',
-    [`${prefix}.locked`]: opts.locked ?? false,
-    [`${prefix}.size.x`]: opts.size?.x ?? 256,
-    [`${prefix}.size.y`]: opts.size?.y ?? 256,
-    [`${prefix}.pos.x`]: opts.pos?.x ?? 120,
-    [`${prefix}.pos.y`]: opts.pos?.y ?? 120,
-    [`${prefix}.pos.z`]: opts.pos?.z ?? 1,
-  };
-}
-
-// ============================================================================
-// Room Store (Svelte 5 Runes)
+// Room Store Types
 // ============================================================================
 
 export interface SendMessageOptions {
@@ -712,11 +279,9 @@ interface StateCacheEntry {
   }>;
 }
 
-interface ChannelCacheEntry {
-  localHeadSeq: number;
-  rawItems: Map<number, CatchupMessageItem>;
-  messages: ChatMessage[];
-}
+// ============================================================================
+// Room Store (Svelte 5 Runes)
+// ============================================================================
 
 /** Creates a Svelte 5 runes-based reactive room store for a given `roomId`. */
 export function createRoomStore(roomId: string, api: AlhalteApi) {
@@ -727,7 +292,7 @@ export function createRoomStore(roomId: string, api: AlhalteApi) {
   let stateCache = $state<Record<string, StateCacheEntry>>({});
   let channelCache = $state<Record<string, ChannelCacheEntry>>({});
   let userProfiles = $state<Record<string, UserProfile>>({});
-  let snapshotCache = new Map<string, Record<string, string>>();
+  const snapshotCache = new Map<string, Record<string, string>>();
   let activeSceneId = $state<string>(ROOT_MANIFEST_ID);
   let activeTabAddr = $state<string>('');
   let lastAppliedBgiTin = '';
@@ -758,9 +323,7 @@ export function createRoomStore(roomId: string, api: AlhalteApi) {
   const roomData = $derived(
     lobbyRoomDataAddr ? (stateCache[lobbyRoomDataAddr]?.entries ?? {}) : {},
   );
-  const roomName = $derived(
-    asString(roomData, 'name', 'argenterie.lobby.roomdata.name') ?? 'Alhalte Room',
-  );
+  const roomName = $derived(asString(roomData, 'name') ?? 'Alhalte Room');
 
   const activeJargonPresets = $derived.by<OfficialJargonId[]>(() => {
     const raw = parseStateLeaf(roomData['jargon.presets']);
@@ -806,56 +369,16 @@ export function createRoomStore(roomId: string, api: AlhalteApi) {
       .map((ch) => buildTabRef(rootManifest.manifestId, ch, true));
   });
 
-  const scenes = $derived.by<SceneView[]>(() => {
-    const list: SceneView[] = [];
-    for (const m of manifests) {
-      const isLobby = m.manifestId === ROOT_MANIFEST_ID;
-      if (!isLobby && m.scheme !== SCHEME_SCENE) continue;
-      const tabletopEntry = m.states.find((s) => s.binding === BINDING_SCENE_TABLETOP);
-      const tabletopAddr = tabletopEntry?.addrHex ?? '';
-      const ttEntries = tabletopAddr ? (stateCache[tabletopAddr]?.entries ?? {}) : {};
-      const parsedTt = parseTabletopItems(ttEntries);
-
-      const userIdSet = new Set<string>();
-      for (const [k, rawVal] of Object.entries(ttEntries)) {
-        const match = /^argenterie\.meta\.users\.(.+)$/.exec(k);
-        if (match) {
-          const parsed = parseStateLeaf(rawVal);
-          if (parsed === true || parsed === 'true') {
-            const rawUid = unquoteTomlSegment(match[1]).trim().toLowerCase();
-            if (rawUid) {
-              userIdSet.add(rawUid);
-            }
-          }
-        }
-      }
-      const userIds = [...userIdSet];
-
-      const sceneName =
-        m.name ??
-        asString(ttEntries, 'name', 'argenterie.scene.tabletop.name') ??
-        '';
-
-      const localTabs = m.channels
-        .filter((ch) => ch.binding.startsWith(BINDING_SCENE_LOG_PREFIX))
-        .map((ch) => buildTabRef(m.manifestId, ch, false));
-
-      list.push({
-        manifestId: m.manifestId,
-        name: sceneName,
-        isLobby,
-        tabletopStateAddr: tabletopAddr,
-        parents: m.parents,
-        userIds,
-        localTabs,
-        panels: parsedTt.panels,
-        pieces: parsedTt.pieces,
-        bgms: parsedTt.bgms,
-        bgi: parsedTt.bgi,
-      });
-    }
-    return list;
-  });
+  const scenes = $derived.by<SceneView[]>(() =>
+    parseSceneDag(
+      manifests,
+      (addr) => stateCache[addr]?.entries ?? {},
+      (m) =>
+        m.channels
+          .filter((ch) => ch.binding.startsWith(BINDING_SCENE_LOG_PREFIX))
+          .map((ch) => buildTabRef(m.manifestId, ch, false)),
+    ),
+  );
 
   const lobbyScene = $derived(scenes.find((s) => s.isLobby));
   const activeScene = $derived(
@@ -883,156 +406,13 @@ export function createRoomStore(roomId: string, api: AlhalteApi) {
       const pEntries = stateCache[profileAddr]?.entries ?? {};
       const sEntries = canReadStatus ? (stateCache[statusAddr]?.entries ?? {}) : {};
 
-      const name =
-        asString(pEntries, 'argenterie.character.name', 'name') ??
-        m.name ??
-        `Character ${m.manifestId}`;
-      const picture = asString(
+      const profile = parseCharacterProfile(
         pEntries,
-        'picture',
-        'argenterie.character.picture',
+        m.name ?? `Character ${m.manifestId}`,
       );
-      const icon = asString(
-        pEntries,
-        'icon',
-        'argenterie.character.icon_url',
-        'argenterie.profile.icon_url',
-      );
-      const memo =
-        asString(
-          pEntries,
-          'memo',
-          'argenterie.profile.memo',
-          'argenterie.profile.character-memo',
-        ) ?? '';
-      const refUrl =
-        asString(
-          pEntries,
-          'refUrl',
-          'argenterie.profile.external_url',
-          'argenterie.character.external_url',
-          'argenterie.profile.ref-url',
-        ) ?? '';
-
-      const paletteRaw = parseStateLeaf(
-        pEntries['argenterie.chat-palette.lines'] ??
-          pEntries['argenterie.chat-palette.chplt'] ??
-          pEntries.chatPalette,
-      );
-      let chatPalette: string[] = [];
-      if (Array.isArray(paletteRaw)) {
-        chatPalette = paletteRaw.map(String);
-      } else if (typeof paletteRaw === 'string' && paletteRaw.length > 0) {
-        chatPalette = paletteRaw.split(/\r?\n/).filter((l) => l.length > 0);
-      } else {
-        const cmds = asString(
-          pEntries,
-          'argenterie.chat-palette.commands',
-          'argenterie.chat-palette.chplt',
-        );
-        if (cmds) chatPalette = cmds.split(/\r?\n/).filter((l) => l.length > 0);
-      }
-
-      const facesRaw = parseStateLeaf(pEntries['argenterie.profile.faces'] ?? pEntries.emotions);
-      const emotions: CharacterEmotionEntry[] = Array.isArray(facesRaw)
-        ? facesRaw
-            .filter((f): f is Record<string, unknown> => Boolean(f && typeof f === 'object'))
-            .map((f) => ({
-              label: String(f.label ?? ''),
-              icon: typeof f.icon_url === 'string' ? f.icon_url : typeof f.icon === 'string' ? f.icon : undefined,
-            }))
-            .filter((e) => e.label.length > 0)
-        : [];
-
-      let initiative: number | null = null;
-      const statuses: CharacterStatusEntry[] = [];
-      const parameters: CharacterParameterEntry[] = [];
-
-      if (canReadStatus) {
-        const initVal =
-          asNumber(
-            sEntries,
-            'argenterie.status.initiative',
-            'argenterie.profile.initiative',
-            'initiative',
-          ) ?? asNumber(pEntries, 'argenterie.profile.initiative', 'initiative');
-        initiative = initVal !== undefined ? initVal : null;
-
-        const statusMap = new Map<string, { value?: number; max?: number }>();
-        for (const [k, rawVal] of Object.entries(sEntries)) {
-          if (
-            k === 'argenterie.status.initiative' ||
-            k === 'argenterie.profile.initiative' ||
-            k === 'initiative'
-          ) {
-            continue;
-          }
-          if (k.startsWith('argenterie.status.') || k.startsWith('status.')) {
-            const rest = k.startsWith('argenterie.status.')
-              ? k.slice('argenterie.status.'.length)
-              : k.slice('status.'.length);
-
-            let label: string | undefined;
-            let field: 'value' | 'max' | undefined;
-
-            const dotMatch = /^(.+)\.(value|max)$/.exec(rest);
-            if (dotMatch) {
-              label = unquoteTomlSegment(dotMatch[1]);
-              field = dotMatch[2] as 'value' | 'max';
-            } else {
-              const dashMatch = /^(.+)-(current|max)$/.exec(rest);
-              if (dashMatch) {
-                label = unquoteTomlSegment(dashMatch[1]);
-                field = dashMatch[2] === 'current' ? 'value' : 'max';
-              } else {
-                const unquoted = unquoteTomlSegment(rest);
-                const quotedDashMatch = /^(.+)-(current|max)$/.exec(unquoted);
-                if (quotedDashMatch) {
-                  label = quotedDashMatch[1];
-                  field = quotedDashMatch[2] === 'current' ? 'value' : 'max';
-                }
-              }
-            }
-
-            if (label && field) {
-              const parsedVal = parseStateLeaf(rawVal);
-              const num =
-                typeof parsedVal === 'number'
-                  ? parsedVal
-                  : typeof parsedVal === 'string' && /^-?\d+(\.\d+)?$/.test(parsedVal.trim())
-                    ? Number(parsedVal.trim())
-                    : Number.NaN;
-              if (Number.isFinite(num)) {
-                const cur = statusMap.get(label) ?? {};
-                if (dotMatch || cur[field] === undefined) {
-                  cur[field] = num;
-                }
-                statusMap.set(label, cur);
-              }
-            }
-            continue;
-          }
-          const prMatch = /^(?:argenterie\.)?parameter\.(.+)$/.exec(k);
-          if (prMatch) {
-            const label = unquoteTomlSegment(prMatch[1]);
-            const val = parseStateLeaf(rawVal);
-            parameters.push({
-              label,
-              value:
-                typeof val === 'number' || typeof val === 'boolean' || typeof val === 'string'
-                  ? val
-                  : String(val ?? ''),
-            });
-          }
-        }
-        for (const [label, st] of statusMap.entries()) {
-          statuses.push({
-            label,
-            value: st.value ?? 0,
-            ...(st.max !== undefined ? { max: st.max } : {}),
-          });
-        }
-      }
+      const status = canReadStatus
+        ? parseCharacterStatus(sEntries)
+        : { initiative: null, statuses: [], parameters: [] };
 
       const ownerUserIdSet = new Set<string>();
       if (m.metaAuth?.users) {
@@ -1043,26 +423,25 @@ export function createRoomStore(roomId: string, api: AlhalteApi) {
           }
         }
       }
-      const ownerUserIds = [...ownerUserIdSet];
 
       list.push({
         manifestId: m.manifestId,
         profileStateAddr: profileAddr,
         statusStateAddr: statusAddr,
         secretStateAddr: secretAddr,
-        ownerUserIds,
-        name,
-        picture,
-        icon,
+        ownerUserIds: [...ownerUserIdSet],
+        name: profile.name,
+        picture: profile.picture,
+        icon: profile.icon,
         canReadStatus,
         canWriteStatus,
-        initiative,
-        statuses,
-        parameters,
-        emotions,
-        memo,
-        refUrl,
-        chatPalette,
+        initiative: status.initiative,
+        statuses: status.statuses,
+        parameters: status.parameters,
+        emotions: profile.emotions,
+        memo: profile.memo,
+        refUrl: profile.refUrl,
+        chatPalette: profile.chatPalette,
       });
     }
     return sortCharactersByInitiative(list);
@@ -1105,7 +484,7 @@ export function createRoomStore(roomId: string, api: AlhalteApi) {
   });
 
   // -------------------------------------------------------------------------
-  // Internal helpers
+  // Internal Helpers
   // -------------------------------------------------------------------------
 
   function applyBgiMaterialYouIfNeeded(bgi: BackgroundImage | undefined): void {
@@ -1135,370 +514,23 @@ export function createRoomStore(roomId: string, api: AlhalteApi) {
     return scripts;
   }
 
-  function buildWorldFromLocks(
-    locks: Record<string, Record<string, string>>,
-    speakerChar: CharacterView | undefined,
-  ): {
-    world: Record<string, unknown>;
-    deniedKeys: string[];
-    deniedPrefixes: string[];
-  } {
-    const world: Record<string, unknown> = {};
-    const deniedKeys: string[] = [];
-    const deniedPrefixes: string[] = [];
-
-    for (const [addrHex, kv] of Object.entries(locks)) {
-      const { manifestId } = parseAddress64(addrHex);
-      const isCharStatus = speakerChar && addrHex === speakerChar.statusStateAddr;
-      const isCharSecret = speakerChar && addrHex === speakerChar.secretStateAddr;
-
-      for (const [k, rawVal] of Object.entries(kv)) {
-        const parsedVal = parseStateLeaf(rawVal);
-        world[`${addrHex}.${k}`] = parsedVal;
-        if (isCharStatus) {
-          if (k.startsWith('argenterie.status.')) {
-            world[`${manifestId}.status.${k.slice('argenterie.status.'.length)}`] = parsedVal;
-          } else if (k.startsWith('status.')) {
-            world[`${manifestId}.${k}`] = parsedVal;
-          } else if (k.startsWith('argenterie.parameter.')) {
-            world[`${manifestId}.parameter.${k.slice('argenterie.parameter.'.length)}`] = parsedVal;
-          } else {
-            world[`${manifestId}.status.${k}`] = parsedVal;
-          }
-        } else if (isCharSecret) {
-          const clean = k.startsWith('secret.') ? k.slice('secret.'.length) : k;
-          world[`${manifestId}.secret.${clean}`] = parsedVal;
-        } else {
-          world[`${manifestId}.${k}`] = parsedVal;
-        }
-      }
-    }
-
-    if (speakerChar) {
-      const hasSecretLock = speakerChar.secretStateAddr in locks;
-      if (!hasSecretLock) {
-        deniedPrefixes.push(`${speakerChar.manifestId}.secret.`);
-        deniedKeys.push(`${speakerChar.manifestId}.secret.pepper`);
-      }
-    }
-
-    return { world, deniedKeys, deniedPrefixes };
-  }
-
-  async function resolveChannelTimeline(
-    channelAddrHex: string,
-    entry: ChannelCacheEntry,
-  ): Promise<ChatMessage[]> {
-    const { manifestId, localId } = parseAddress64(channelAddrHex);
-    const chManifest = manifests.find((m) => m.manifestId === manifestId);
-    const chResource = chManifest?.channels.find((c) => c.ptr === localId);
-    const channelOwnerIds = new Set<string>();
-    if (chResource) {
-      for (const [uid, bits] of Object.entries(chResource.auth.users)) {
-        const eff = evalCAuth(
-          { default: bits, users: { [uid]: bits } },
-          postmaskTable,
-          uid,
-        );
-        if ((eff & PERM_OWNERSHIP) !== 0) {
-          channelOwnerIds.add(uid);
-        }
-      }
-    }
-
-    const decoder = new TextDecoder();
-    const sortedRaw = [...entry.rawItems.values()].sort((a, b) => a.seq - b.seq);
-
-    // 1. Parse raw message TOML payloads and collect missing lock snapshots.
-    const parsedItems: Array<{
-      raw: CatchupMessageItem;
-      msgTbl: Record<string, unknown>;
-      op: 'normal' | 'edit' | 'delete' | 'insert';
-      target?: string;
-      snapRefs: Record<string, number>;
-    }> = [];
-    const missingByState = new Map<string, Set<number>>();
-
-    for (const raw of sortedRaw) {
-      const text =
-        raw.payload !== undefined
-          ? raw.payload
-          : decoder.decode(decodeBase64Bytes(raw.payload_b64));
-      let rootTbl: Record<string, unknown> = {};
-      try {
-        rootTbl = parseToml(text) as Record<string, unknown>;
-      } catch {
-        rootTbl = {};
-      }
-      const msgTbl =
-        rootTbl.message && typeof rootTbl.message === 'object'
-          ? (rootTbl.message as Record<string, unknown>)
-          : {};
-
-      let op: 'normal' | 'edit' | 'delete' | 'insert' = 'normal';
-      let target: string | undefined;
-      if (typeof msgTbl.op === 'string' && typeof msgTbl.target === 'string') {
-        if (msgTbl.op === 'edit' || msgTbl.op === 'delete' || msgTbl.op === 'insert') {
-          op = msgTbl.op;
-          target = msgTbl.target.toLowerCase();
-        }
-      } else if (typeof msgTbl.edit === 'string') {
-        op = 'edit';
-        target = msgTbl.edit.toLowerCase();
-      } else if (typeof msgTbl.delete === 'string') {
-        op = 'delete';
-        target = msgTbl.delete.toLowerCase();
-      } else if (typeof msgTbl.insert === 'string') {
-        op = 'insert';
-        target = msgTbl.insert.toLowerCase();
-      }
-
-      const snapRefs: Record<string, number> = {};
-      const lockTbl =
-        msgTbl.lock && typeof msgTbl.lock === 'object'
-          ? (msgTbl.lock as Record<string, unknown>)
-          : undefined;
-      const snapTbl =
-        lockTbl?.snap && typeof lockTbl.snap === 'object'
-          ? (lockTbl.snap as Record<string, unknown>)
-          : undefined;
-      if (snapTbl) {
-        for (const [addrHex, snapVal] of Object.entries(snapTbl)) {
-          const normAddr = addrHex.toLowerCase();
-          const snapNum = typeof snapVal === 'bigint' ? Number(snapVal) : Number(snapVal);
-          if (Number.isFinite(snapNum) && snapNum > 0) {
-            snapRefs[normAddr] = snapNum;
-            const cacheKey = `${normAddr}:${snapNum}`;
-            if (!snapshotCache.has(cacheKey)) {
-              let set = missingByState.get(normAddr);
-              if (!set) {
-                set = new Set<number>();
-                missingByState.set(normAddr, set);
-              }
-              set.add(snapNum);
-            }
-          }
-        }
-      }
-
-      parsedItems.push({ raw, msgTbl, op, target, snapRefs });
-    }
-
-    // Batch-fetch missing snapshots
-    for (const [addrHex, snapsSet] of missingByState.entries()) {
-      try {
-        const fetched = await api.getSnapshots(roomId, addrHex, [...snapsSet]);
-        for (const item of fetched) {
-          snapshotCache.set(`${addrHex}:${item.snap}`, item.entries);
-        }
-      } catch {
-        // State snapshot may be unreadable (e.g. secret state denied to current viewer);
-        // cache empty denial marker so Jargon treats it as denied.
-        for (const s of snapsSet) {
-          snapshotCache.set(`${addrHex}:${s}`, {});
-        }
-      }
-    }
-
-    // 2. Apply OverwrapMap rules (Normal / Insert / Edit / Delete)
-    interface OverwrapEntry {
-      head: string;
-      seq: number;
-      timestamp: number;
-      entropy: string;
-      userId: string;
-      msgTbl: Record<string, unknown>;
-      locks: Record<string, Record<string, string>>;
-      edited: boolean;
-      deleted: boolean;
-    }
-
-    const timeline: string[] = [];
-    const entriesByHead = new Map<string, OverwrapEntry>();
-
-    const collectLocks = (snapRefs: Record<string, number>): Record<string, Record<string, string>> => {
-      const locks: Record<string, Record<string, string>> = {};
-      for (const [addrHex, snapNum] of Object.entries(snapRefs)) {
-        const entries = snapshotCache.get(`${addrHex}:${snapNum}`);
-        if (entries && Object.keys(entries).length > 0) {
-          locks[addrHex] = entries;
-        }
-      }
-      return locks;
-    };
-
-    for (const item of parsedItems) {
-      const head = item.raw.head.toLowerCase();
-      const author = (item.raw.account_id ?? '').toLowerCase();
-
-      if (item.op === 'normal') {
-        entriesByHead.set(head, {
-          head,
-          seq: item.raw.seq,
-          timestamp: item.raw.timestamp,
-          entropy: item.raw.entropy,
-          userId: author,
-          msgTbl: item.msgTbl,
-          locks: collectLocks(item.snapRefs),
-          edited: false,
-          deleted: false,
-        });
-        timeline.push(head);
-      } else if (item.op === 'insert' && item.target) {
-        const targetEntry = entriesByHead.get(item.target);
-        if (!targetEntry || targetEntry.seq >= item.raw.seq) continue;
-        entriesByHead.set(head, {
-          head,
-          seq: item.raw.seq,
-          timestamp: item.raw.timestamp,
-          entropy: item.raw.entropy,
-          userId: author,
-          msgTbl: item.msgTbl,
-          locks: collectLocks(item.snapRefs),
-          edited: false,
-          deleted: false,
-        });
-        const pos = timeline.indexOf(item.target);
-        if (pos !== -1) timeline.splice(pos, 0, head);
-      } else if (item.op === 'edit' && item.target) {
-        const orig = entriesByHead.get(item.target);
-        if (!orig || orig.seq >= item.raw.seq || orig.deleted) continue;
-        const canMod =
-          (author !== '' && author === orig.userId) ||
-          channelOwnerIds.has(author) ||
-          isRoomOwner;
-        if (!canMod) continue;
-        orig.entropy = item.raw.entropy;
-        orig.msgTbl = item.msgTbl;
-        orig.locks = collectLocks(item.snapRefs);
-        orig.edited = true;
-      } else if (item.op === 'delete' && item.target) {
-        const orig = entriesByHead.get(item.target);
-        if (!orig || orig.seq >= item.raw.seq) continue;
-        const canMod =
-          (author !== '' && author === orig.userId) ||
-          channelOwnerIds.has(author) ||
-          isRoomOwner;
-        if (!canMod) continue;
-        orig.deleted = true;
-      }
-    }
-
-    // 3. Resolve missing speaker UserProfiles
-    const unknownUids = new Set<string>();
-    for (const e of entriesByHead.values()) {
-      if (e.userId && !(e.userId in userProfiles)) {
-        unknownUids.add(e.userId);
-      }
-    }
-    if (unknownUids.size > 0) {
-      try {
-        const profiles = await api.resolveUsers([...unknownUids]);
-        const nextProfiles = { ...userProfiles };
-        for (const p of profiles) {
-          nextProfiles[p.user_id.toLowerCase()] = p;
-        }
+  function createTimelineContext(): JargonTimelineContext {
+    return {
+      roomId,
+      api,
+      manifests,
+      postmaskTable,
+      isRoomOwner,
+      characters,
+      scenes,
+      activeScene,
+      snapshotCache,
+      userProfiles,
+      onUserProfilesUpdated: (nextProfiles) => {
         userProfiles = nextProfiles;
-      } catch {
-        // Ignore profile resolution failure
-      }
-    }
-
-    // 4. Execute Jargon + orfevre HTML rendering per message
-    const jargonScripts = await resolveActiveJargonScripts();
-    const sceneManifestId = manifestId;
-    const msgScene = scenes.find((s) => s.manifestId === sceneManifestId) ?? activeScene;
-
-    const resolved: ChatMessage[] = [];
-    for (const head of timeline) {
-      const e = entriesByHead.get(head);
-      if (!e) continue;
-
-      if (e.deleted) {
-        resolved.push({
-          head: e.head,
-          seq: e.seq,
-          timestamp: e.timestamp,
-          entropy: e.entropy,
-          userId: e.userId,
-          speaker: '',
-          content: '',
-          renderedHtml: '',
-          attachments: [],
-          deleted: true,
-          edited: e.edited,
-        });
-        continue;
-      }
-
-      const content = typeof e.msgTbl.content === 'string' ? e.msgTbl.content : '';
-      const charId =
-        typeof e.msgTbl.character_id === 'string'
-          ? formatManifestId(e.msgTbl.character_id)
-          : undefined;
-      const speakerChar = charId ? characters.find((c) => c.manifestId === charId) : undefined;
-      const speaker =
-        typeof e.msgTbl.speaker === 'string' && e.msgTbl.speaker.length > 0
-          ? e.msgTbl.speaker
-          : speakerChar?.name ??
-            userProfiles[e.userId]?.dispname ??
-            userProfiles[e.userId]?.username ??
-            '匿名';
-
-      let ast: GenerastNode[] = [{ type: 'Text', text: content }];
-      let jargonAttrs: Record<string, unknown> = {};
-
-      if (jargonScripts.length > 0 && content.length > 0) {
-        try {
-          const { world, deniedKeys, deniedPrefixes } = buildWorldFromLocks(e.locks, speakerChar);
-          const out = await executeJargon(jargonScripts, {
-            input: content,
-            entropy: e.entropy,
-            speaker_state_prefix: speakerChar?.manifestId,
-            scene_state_prefix: msgScene?.manifestId,
-            world,
-            denied_keys: deniedKeys,
-            denied_prefixes: deniedPrefixes,
-          });
-          ast = out.ast;
-          jargonAttrs = out.attributes;
-        } catch {
-          ast = [{ type: 'Text', text: content }];
-        }
-      }
-
-      const renderedHtml = await renderGenerastHtml(ast);
-      const attachments = Array.isArray(e.msgTbl.attachments)
-        ? e.msgTbl.attachments.map(String)
-        : [];
-      const staging =
-        typeof e.msgTbl.staging === 'string'
-          ? e.msgTbl.staging
-          : typeof jargonAttrs['staging.diceroll'] === 'string'
-            ? jargonAttrs['staging.diceroll']
-            : undefined;
-
-      resolved.push({
-        head: e.head,
-        seq: e.seq,
-        timestamp: e.timestamp,
-        entropy: e.entropy,
-        userId: e.userId,
-        speaker,
-        emotion: typeof e.msgTbl.emotion === 'string' ? e.msgTbl.emotion : undefined,
-        content,
-        renderedHtml,
-        staging,
-        se: typeof e.msgTbl.se === 'string' ? e.msgTbl.se : undefined,
-        cutin: typeof e.msgTbl.cutin === 'string' ? e.msgTbl.cutin : undefined,
-        replyTo: typeof e.msgTbl.reply_to === 'string' ? e.msgTbl.reply_to : undefined,
-        attachments,
-        deleted: false,
-        edited: e.edited,
-      });
-    }
-
-    return resolved;
+      },
+      resolveActiveJargonScripts,
+    };
   }
 
   async function loadAllReadableStates(): Promise<void> {
@@ -1518,7 +550,6 @@ export function createRoomStore(roomId: string, api: AlhalteApi) {
     const records = await api.listManifests(roomId);
     manifests = records.map(parseManifestRecord);
 
-    // Ensure activeSceneId remains valid
     if (!manifests.some((m) => m.manifestId === activeSceneId)) {
       const firstScene = manifests.find((m) => m.scheme === SCHEME_SCENE) ?? manifests[0];
       if (firstScene) activeSceneId = firstScene.manifestId;
@@ -1526,7 +557,6 @@ export function createRoomStore(roomId: string, api: AlhalteApi) {
 
     await loadAllReadableStates();
 
-    // Ensure activeTabAddr points to a readable tab
     const candidateTabs = [
       ...(activeScene?.localTabs ?? []),
       ...globalTabs,
@@ -1603,7 +633,6 @@ export function createRoomStore(roomId: string, api: AlhalteApi) {
       } else if (evt.incrn === existing.incrn && evt.seq <= existing.seq) {
         // Duplicate or already-applied delta
       } else {
-        // Incarnation mismatch or sequence gap -> full state/read
         void refreshState(addr);
       }
       return;
@@ -1727,7 +756,7 @@ export function createRoomStore(roomId: string, api: AlhalteApi) {
       rawItems: nextRaw,
       messages: existing.messages,
     };
-    const messages = await resolveChannelTimeline(addr, updatedEntry);
+    const messages = await resolveChannelTimeline(createTimelineContext(), addr, updatedEntry);
     updatedEntry.messages = messages;
 
     channelCache = {
@@ -1812,7 +841,6 @@ export function createRoomStore(roomId: string, api: AlhalteApi) {
       }
     }
 
-    // Take snapshots for referenced states
     if (declaredKeys.length > 0) {
       if (speakerChar) {
         const statusKeys: string[] = [];
@@ -1916,12 +944,10 @@ export function createRoomStore(roomId: string, api: AlhalteApi) {
         for (const [k, v] of Object.entries(execOut.deltas)) {
           if (k.startsWith(prefix)) {
             const rawStatusKey = k.slice(prefix.length);
-            if (rawStatusKey.endsWith('-current')) {
-              const label = rawStatusKey.slice(0, -'-current'.length);
-              statusMutateSet[`argenterie.status.${label}.value`] = v;
-            } else {
-              statusMutateSet[`argenterie.status.${rawStatusKey}.value`] = v;
-            }
+            const label = rawStatusKey.endsWith('-current')
+              ? rawStatusKey.slice(0, -'-current'.length)
+              : rawStatusKey;
+            statusMutateSet[`argenterie.status.${label}.value`] = v;
           }
         }
         if (Object.keys(statusMutateSet).length > 0) {
@@ -1999,9 +1025,9 @@ export function createRoomStore(roomId: string, api: AlhalteApi) {
         metaUsers[creatorUid] = PERM_ALL;
         rwUsers[creatorUid] = PERM_ALL;
       }
-      metaAuth = { default: PERM_NONE_VALUE, users: metaUsers };
-      stateAuth = { default: PERM_NONE_VALUE, users: { ...rwUsers } };
-      channelAuth = { default: PERM_NONE_VALUE, users: { ...rwUsers } };
+      metaAuth = { default: PERM_NONE, users: metaUsers };
+      stateAuth = { default: PERM_NONE, users: { ...rwUsers } };
+      channelAuth = { default: PERM_NONE, users: { ...rwUsers } };
     } else {
       metaAuth = {
         default: PERM_READ_WRITE,
@@ -2022,7 +1048,7 @@ export function createRoomStore(roomId: string, api: AlhalteApi) {
     const tabs = options.tabs && options.tabs.length > 0 ? options.tabs : ['シーン'];
     const parents = (options.parents ?? []).map(formatManifestId);
 
-    const manifestBody = serializeManifest({
+    const manifestBody = serializeManifestBody({
       meta: {
         scheme: SCHEME_SCENE,
         ...(hasName ? { name: trimmedName } : {}),
@@ -2052,18 +1078,10 @@ export function createRoomStore(roomId: string, api: AlhalteApi) {
       const src = scenes.find((s) => s.manifestId === formatManifestId(options.copyTabletopFrom!));
       if (src && stateCache[src.tabletopStateAddr]) {
         for (const [k, v] of Object.entries(stateCache[src.tabletopStateAddr].entries)) {
-          if (
-            k === 'name' ||
-            k === 'argenterie.scene.tabletop.name' ||
-            k.startsWith('argenterie.meta.users.') ||
-            k.startsWith('argenterie.meta.characters.')
-          ) {
+          if (k === 'name' || k.startsWith('argenterie.meta.users.')) {
             continue;
           }
-          if (
-            options.initialPieces !== undefined &&
-            (k.startsWith('pieces.') || k.startsWith('argenterie.field.piece.'))
-          ) {
+          if (options.initialPieces !== undefined && k.startsWith('pieces.')) {
             continue;
           }
           initialSet[k] = v;
@@ -2168,15 +1186,13 @@ export function createRoomStore(roomId: string, api: AlhalteApi) {
     return createdIds;
   }
 
-  async function createCharacter(input: CreateCharacterInput): Promise<string> {
+  function buildCharacterManifestBody(name: string, hideStatus: boolean): string {
     const uid = currentUserId;
     const ownerMap: Record<string, number> = uid ? { [uid]: PERM_ALL } : {};
-    const statusDefault = input.hideStatus ? PERM_NONE_VALUE : PERM_READ_WRITE;
-
-    const manifestBody = serializeManifest({
+    return serializeManifestBody({
       meta: {
         scheme: SCHEME_CHARACTER,
-        name: input.name,
+        name,
         auth: { default: PERM_READ, users: { ...ownerMap } },
       },
       states: [
@@ -2188,28 +1204,34 @@ export function createRoomStore(roomId: string, api: AlhalteApi) {
         {
           binding: BINDING_CHARACTER_STATUS,
           ptr: 2,
-          auth: { default: statusDefault, users: { ...ownerMap } },
+          auth: {
+            default: hideStatus ? PERM_NONE : PERM_READ_WRITE,
+            users: { ...ownerMap },
+          },
         },
         {
           binding: BINDING_CHARACTER_SECRET,
           ptr: 3,
-          auth: { default: PERM_NONE_VALUE, users: { ...ownerMap } },
+          auth: { default: PERM_NONE, users: { ...ownerMap } },
         },
       ],
     });
+  }
 
+  async function createCharacter(input: CreateCharacterInput): Promise<string> {
+    const manifestBody = buildCharacterManifestBody(input.name, Boolean(input.hideStatus));
     const { manifest_id } = await api.newManifest(roomId, manifestBody);
     const charId = formatManifestId(manifest_id);
 
-    const profileSet: Record<string, unknown> = {
-      'argenterie.character.name': input.name,
-      memo: input.memo ?? '',
-      refUrl: input.refUrl ?? '',
-    };
-    if (input.picture) profileSet.picture = input.picture;
-    if (input.icon) profileSet['argenterie.character.icon_url'] = input.icon;
-    if (input.chatPalette) profileSet['argenterie.chat-palette.lines'] = JSON.stringify(input.chatPalette);
-    if (input.emotions) profileSet['argenterie.profile.faces'] = JSON.stringify(input.emotions);
+    const profileSet = toCanonicalProfileEntries({
+      name: input.name,
+      picture: input.picture,
+      icon: input.icon,
+      memo: input.memo,
+      externalUrl: input.refUrl,
+      chatPalette: input.chatPalette,
+      faces: input.emotions,
+    });
     await api.mutateState(roomId, formatAddress64(charId, 1), profileSet);
 
     const statusSet: Record<string, unknown> = {};
@@ -2227,12 +1249,7 @@ export function createRoomStore(roomId: string, api: AlhalteApi) {
       await api.mutateState(roomId, formatAddress64(charId, 2), statusSet);
     }
 
-    const pepperBytes = new Uint8Array(16);
-    if (typeof crypto !== 'undefined' && crypto.getRandomValues) {
-      crypto.getRandomValues(pepperBytes);
-    }
-    const pepper = [...pepperBytes].map((b) => b.toString(16).padStart(2, '0')).join('');
-    await api.mutateState(roomId, formatAddress64(charId, 3), { pepper });
+    await api.mutateState(roomId, formatAddress64(charId, 3), { pepper: randomHex32() });
 
     if (activeScene?.tabletopStateAddr) {
       await api.mutateState(
@@ -2251,43 +1268,16 @@ export function createRoomStore(roomId: string, api: AlhalteApi) {
     ccfoliaJson: string | Record<string, unknown>,
   ): Promise<string> {
     const converted = await convertCcfoliaCharacter(ccfoliaJson);
-    const uid = currentUserId;
-    const ownerMap: Record<string, number> = uid ? { [uid]: PERM_ALL } : {};
-
-    const manifestBody = serializeManifest({
-      meta: {
-        scheme: SCHEME_CHARACTER,
-        name: converted.name,
-        auth: { default: PERM_READ, users: { ...ownerMap } },
-      },
-      states: [
-        {
-          binding: BINDING_CHARACTER_PROFILE,
-          ptr: 1,
-          auth: { default: PERM_READ_WRITE, users: { ...ownerMap } },
-        },
-        {
-          binding: BINDING_CHARACTER_STATUS,
-          ptr: 2,
-          auth: {
-            default: converted.hide_status ? PERM_NONE_VALUE : PERM_READ_WRITE,
-            users: { ...ownerMap },
-          },
-        },
-        {
-          binding: BINDING_CHARACTER_SECRET,
-          ptr: 3,
-          auth: { default: PERM_NONE_VALUE, users: { ...ownerMap } },
-        },
-      ],
-    });
-
+    const manifestBody = buildCharacterManifestBody(converted.name, converted.hide_status);
     const { manifest_id } = await api.newManifest(roomId, manifestBody);
     const charId = formatManifestId(manifest_id);
 
-    const profileFlat = await flattenToml(converted.profile_toml);
+    // Normalize orfevre's [argenterie.character]/[argenterie.profile]/[argenterie.chat-palette]
+    // tables once at import time into canonical flat profile keys.
+    const normalized = parseCcfoliaProfileToml(converted.profile_toml, converted.name);
+    const profileSet = toCanonicalProfileEntries(normalized);
     const statusFlat = await flattenToml(converted.status_toml);
-    await api.mutateState(roomId, formatAddress64(charId, 1), profileFlat);
+    await api.mutateState(roomId, formatAddress64(charId, 1), profileSet);
     await api.mutateState(roomId, formatAddress64(charId, 2), statusFlat);
 
     if (activeScene?.tabletopStateAddr) {
@@ -2316,22 +1306,15 @@ export function createRoomStore(roomId: string, api: AlhalteApi) {
 
     if (updates.initiative !== undefined) {
       if (updates.initiative === null) {
-        deleteKeys.push('argenterie.status.initiative', 'argenterie.profile.initiative', 'initiative');
+        deleteKeys.push('argenterie.status.initiative');
       } else {
         setMap['argenterie.status.initiative'] = updates.initiative;
       }
     }
-    const existingEntries = stateCache[statusAddr]?.entries ?? {};
     const applyStatusEntry = (label: string, val: number, max?: number) => {
       setMap[`argenterie.status.${label}.value`] = val;
-      if (`argenterie.status.${label}-current` in existingEntries) {
-        setMap[`argenterie.status.${label}-current`] = val;
-      }
       if (max !== undefined) {
         setMap[`argenterie.status.${label}.max`] = max;
-        if (`argenterie.status.${label}-max` in existingEntries) {
-          setMap[`argenterie.status.${label}-max`] = max;
-        }
       }
     };
     if (updates.statuses) {
@@ -2374,7 +1357,7 @@ export function createRoomStore(roomId: string, api: AlhalteApi) {
       if (normSelf) ownerUsers[normSelf] = PERM_ALL;
     }
 
-    const tombstoneBody = serializeManifest({
+    const tombstoneBody = serializeManifestBody({
       meta: {
         scheme: SCHEME_TOMBSTONE,
         auth: { default: PERM_READ, users: ownerUsers },
@@ -2405,26 +1388,14 @@ export function createRoomStore(roomId: string, api: AlhalteApi) {
       const curEntries = stateCache[scene.tabletopStateAddr]?.entries ?? {};
       const deleteKeys = new Set<string>();
       for (const piece of linkedPieces) {
-        const argPrefix = `argenterie.field.piece.${piece.id}`;
-        const legacyPrefix = `pieces.${piece.id}`;
+        const prefix = `pieces.${piece.id}`;
         for (const k of Object.keys(curEntries)) {
-          if (k.startsWith(`${argPrefix}.`) || k.startsWith(`${legacyPrefix}.`)) {
+          if (k.startsWith(`${prefix}.`)) {
             deleteKeys.add(k);
           }
         }
-        for (const suffix of [
-          'linked-to',
-          'linkedTo',
-          'linked_to',
-          'locked',
-          'size.x',
-          'size.y',
-          'pos.x',
-          'pos.y',
-          'pos.z',
-        ]) {
-          deleteKeys.add(`${argPrefix}.${suffix}`);
-          deleteKeys.add(`${legacyPrefix}.${suffix}`);
+        for (const dk of pieceDeleteKeys(piece.id)) {
+          deleteKeys.add(dk);
         }
       }
 
@@ -2444,7 +1415,7 @@ export function createRoomStore(roomId: string, api: AlhalteApi) {
   async function updateRoomAuth(updates: UpdateRoomAuthInput): Promise<void> {
     const root = rootManifest;
     if (!root) throw new Error('Root manifest 0 is not loaded');
-    const body = serializeManifest({
+    const body = serializeManifestBody({
       roomAuth: updates.rAuth ?? root.roomAuth ?? { default: PERM_READ_WRITE, users: {} },
       postmask: updates.postmask ?? root.postmask ?? { default: POSTMASK_PASSTHROUGH, users: {} },
       states: root.states.map((s) => ({ binding: s.binding, ptr: s.ptr, auth: s.auth })),
@@ -2458,7 +1429,7 @@ export function createRoomStore(roomId: string, api: AlhalteApi) {
     const root = rootManifest;
     if (!root) throw new Error('Root manifest 0 is not loaded');
     const uid = userId.toLowerCase();
-    const { rAuth, postmask } = rolePresetValues(preset);
+    const { rAuth, postmask } = rolePresetToAuth(preset);
     const curRAuth: AuthMap = {
       default: root.roomAuth?.default ?? PERM_READ_WRITE,
       users: { ...(root.roomAuth?.users ?? {}), [uid]: rAuth },
@@ -2493,7 +1464,7 @@ export function createRoomStore(roomId: string, api: AlhalteApi) {
       },
     };
 
-    const body = serializeManifest({
+    const body = serializeManifestBody({
       ...(targetId === ROOT_MANIFEST_ID
         ? {
             roomAuth: target.roomAuth,
@@ -2527,16 +1498,7 @@ export function createRoomStore(roomId: string, api: AlhalteApi) {
     const scene = scenes.find((s) => s.manifestId === formatManifestId(sceneManifestId));
     if (!scene) throw new Error(`Scene ${sceneManifestId} not found`);
     const id = panel.id ?? `panel_${Date.now().toString(36)}`;
-    await mutateState(scene.tabletopStateAddr, {
-      [`panels.${id}.mimetype`]: panel.mimetype,
-      [`panels.${id}.tin`]: panel.tin,
-      [`panels.${id}.locked`]: panel.locked,
-      [`panels.${id}.size.x`]: panel.size.x,
-      [`panels.${id}.size.y`]: panel.size.y,
-      [`panels.${id}.pos.x`]: panel.pos.x,
-      [`panels.${id}.pos.y`]: panel.pos.y,
-      [`panels.${id}.pos.z`]: panel.pos.z,
-    });
+    await mutateState(scene.tabletopStateAddr, buildPanelEntries(id, panel));
     return id;
   }
 
@@ -2551,16 +1513,11 @@ export function createRoomStore(roomId: string, api: AlhalteApi) {
     const scene = scenes.find((s) => s.manifestId === sceneId);
     if (!scene || !scene.tabletopStateAddr) return;
 
-    const curEntries = stateCache[scene.tabletopStateAddr]?.entries ?? {};
-    const argPrefix = `argenterie.field.${kind}.${itemId}`;
-    const hasArgPrefix = Object.keys(curEntries).some((k) => k.startsWith(`${argPrefix}.`));
-    const prefix = hasArgPrefix ? argPrefix : kind === 'panel' ? `panels.${itemId}` : `pieces.${itemId}`;
+    const prefix = kind === 'panel' ? `panels.${itemId}` : `pieces.${itemId}`;
     const setMap: Record<string, unknown> = {};
     if (patch.mimetype !== undefined) setMap[`${prefix}.mimetype`] = patch.mimetype;
     if (patch.tin !== undefined) setMap[`${prefix}.tin`] = patch.tin;
-    if (patch.linkedTo !== undefined) {
-      setMap[hasArgPrefix ? `${prefix}.linked-to` : `${prefix}.linkedTo`] = patch.linkedTo;
-    }
+    if (patch.linkedTo !== undefined) setMap[`${prefix}.linkedTo`] = patch.linkedTo;
     if (patch.locked !== undefined) setMap[`${prefix}.locked`] = patch.locked;
     if (patch.size) {
       setMap[`${prefix}.size.x`] = patch.size.x;
@@ -2572,7 +1529,6 @@ export function createRoomStore(roomId: string, api: AlhalteApi) {
       setMap[`${prefix}.pos.z`] = patch.pos.z;
     }
 
-    // Optimistic local state update for smooth 60fps dragging
     const curState = stateCache[scene.tabletopStateAddr];
     if (curState) {
       const nextEntries = { ...curState.entries };
@@ -2601,6 +1557,27 @@ export function createRoomStore(roomId: string, api: AlhalteApi) {
     if (immediate) {
       throttled.flush();
     }
+  }
+
+  async function deletePanelOrPiece(
+    sceneManifestId: string,
+    kind: 'panel' | 'piece',
+    itemId: string,
+  ): Promise<void> {
+    const sceneId = formatManifestId(sceneManifestId);
+    const scene = scenes.find((s) => s.manifestId === sceneId);
+    if (!scene || !scene.tabletopStateAddr) return;
+
+    const prefix = kind === 'panel' ? `panels.${itemId}` : `pieces.${itemId}`;
+    const throttleKey = `${scene.tabletopStateAddr}:${prefix}`;
+    panelThrottleMap.get(throttleKey)?.cancel();
+    panelThrottleMap.delete(throttleKey);
+
+    const curEntries = stateCache[scene.tabletopStateAddr]?.entries ?? {};
+    const baseKeys = kind === 'panel' ? panelDeleteKeys(itemId) : pieceDeleteKeys(itemId);
+    const extraKeys = Object.keys(curEntries).filter((k) => k.startsWith(`${prefix}.`));
+    const deleteKeys = [...new Set([...baseKeys, ...extraKeys])];
+    await mutateState(scene.tabletopStateAddr, {}, deleteKeys);
   }
 
   async function placeCharacterPiece(
@@ -2885,6 +1862,7 @@ export function createRoomStore(roomId: string, api: AlhalteApi) {
     createTab,
     addPanel,
     updatePanelOrPiece,
+    deletePanelOrPiece,
     placeCharacterPiece,
     setBgi,
     setBgm,
@@ -2892,7 +1870,5 @@ export function createRoomStore(roomId: string, api: AlhalteApi) {
     exportLog,
   };
 }
-
-const PERM_NONE_VALUE = 0b000;
 
 export type RoomStore = ReturnType<typeof createRoomStore>;

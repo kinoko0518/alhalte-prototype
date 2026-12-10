@@ -242,19 +242,8 @@
   }
 
   async function handleDeleteFieldItem(kind: 'panel' | 'piece', id: string) {
-    const scene = store.activeScene;
-    if (!scene) return;
-    const legacyPrefix = kind === 'panel' ? `panels.${id}` : `pieces.${id}`;
-    const argPrefix = `argenterie.field.${kind}.${id}`;
-    const suffixes =
-      kind === 'panel'
-        ? ['mimetype', 'tin', 'locked', 'size.x', 'size.y', 'pos.x', 'pos.y', 'pos.z']
-        : ['linked-to', 'linkedTo', 'linked_to', 'locked', 'size.x', 'size.y', 'pos.x', 'pos.y', 'pos.z'];
-    const deleteKeys = [
-      ...suffixes.map((s) => `${legacyPrefix}.${s}`),
-      ...suffixes.map((s) => `${argPrefix}.${s}`),
-    ];
-    await store.mutateState(scene.tabletopStateAddr, {}, deleteKeys);
+    if (!store.activeSceneId) return;
+    await store.deletePanelOrPiece(store.activeSceneId, kind, id);
   }
 
   async function handleUpdateCharacterStatus(char: CharacterView, key: string, nextVal: number) {
@@ -282,8 +271,6 @@
       attachments: payload.attachments,
     });
     pendingAttachments = [];
-    pendingSe = undefined;
-    pendingCutin = undefined;
     replyToHead = undefined;
   }
 

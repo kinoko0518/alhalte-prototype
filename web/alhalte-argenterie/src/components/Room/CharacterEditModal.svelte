@@ -30,7 +30,9 @@
     PERM_READ,
     PERM_READ_WRITE,
     SCHEME_CHARACTER,
+    parseCcfoliaProfileToml,
     serializeManifest,
+    toCanonicalProfileEntries,
     type RoomStore,
   } from "../../lib/roomStore.svelte";
   import type {
@@ -200,67 +202,24 @@
       name = converted.name;
       hideStatus = converted.hide_status;
 
-      const profileDoc = parseToml(converted.profile_toml) as Record<
-        string,
-        unknown
-      >;
       const statusDoc = parseToml(converted.status_toml) as Record<
         string,
         unknown
       >;
 
-      const argProfileRoot =
-        profileDoc.argenterie && typeof profileDoc.argenterie === "object"
-          ? (profileDoc.argenterie as Record<string, unknown>)
-          : {};
-      const charTbl =
-        argProfileRoot.character && typeof argProfileRoot.character === "object"
-          ? (argProfileRoot.character as Record<string, unknown>)
-          : {};
-      const profTbl =
-        argProfileRoot.profile && typeof argProfileRoot.profile === "object"
-          ? (argProfileRoot.profile as Record<string, unknown>)
-          : {};
-      const paletteTbl =
-        argProfileRoot["chat-palette"] &&
-        typeof argProfileRoot["chat-palette"] === "object"
-          ? (argProfileRoot["chat-palette"] as Record<string, unknown>)
-          : {};
-
-      const importedIcon =
-        typeof charTbl.icon_url === "string" && charTbl.icon_url
-          ? charTbl.icon_url
-          : typeof profTbl.icon_url === "string"
-            ? profTbl.icon_url
-            : "";
-      if (importedIcon) icon = importedIcon;
-
-      memo = typeof profTbl.memo === "string" ? profTbl.memo : "";
-      refUrl =
-        typeof profTbl.external_url === "string" && profTbl.external_url
-          ? profTbl.external_url
-          : typeof charTbl.external_url === "string"
-            ? charTbl.external_url
-            : "";
-
-      if (Array.isArray(paletteTbl.lines)) {
-        chatPaletteText = paletteTbl.lines.map(String).join("\n");
-      } else if (typeof paletteTbl.commands === "string") {
-        chatPaletteText = paletteTbl.commands;
-      }
-
-      if (Array.isArray(profTbl.faces)) {
-        emotionRows = profTbl.faces
-          .filter((f): f is Record<string, unknown> =>
-            Boolean(f && typeof f === "object"),
-          )
-          .map((f) => ({
-            id: rowSeq++,
-            label: String(f.label ?? ""),
-            icon: String(f.icon_url ?? f.icon ?? ""),
-          }))
-          .filter((e) => e.label.length > 0);
-      }
+      const normalizedProfile = parseCcfoliaProfileToml(
+        converted.profile_toml,
+        converted.name,
+      );
+      if (normalizedProfile.icon) icon = normalizedProfile.icon;
+      memo = normalizedProfile.memo;
+      refUrl = normalizedProfile.externalUrl;
+      chatPaletteText = normalizedProfile.chatPalette.join("\n");
+      emotionRows = normalizedProfile.faces.map((f) => ({
+        id: rowSeq++,
+        label: f.label,
+        icon: f.icon ?? f.picture ?? "",
+      }));
 
       const argStatusRoot =
         statusDoc.argenterie && typeof statusDoc.argenterie === "object"
@@ -459,33 +418,24 @@
   ): Promise<void> {
     if (!store) return;
 
-    const profileSet: Record<string, unknown> = {
-      "argenterie.character.name": input.name,
+    const profileSet = toCanonicalProfileEntries({
+      name: input.name,
+      picture: input.picture,
+      icon: input.icon,
       memo: input.memo ?? "",
-      refUrl: input.refUrl ?? "",
-      "argenterie.chat-palette.lines": JSON.stringify(input.chatPalette ?? []),
-      "argenterie.profile.faces": JSON.stringify(
-        (input.emotions ?? []).map((e) => ({
-          label: e.label,
-          ...(e.icon ? { icon_url: e.icon, icon: e.icon } : {}),
-        })),
-      ),
-    };
+      externalUrl: input.refUrl ?? "",
+      chatPalette: input.chatPalette ?? [],
+      faces: (input.emotions ?? []).map((e) => ({
+        label: e.label,
+        ...(e.icon ? { icon: e.icon } : {}),
+      })),
+    });
     const profileDeletes: string[] = [];
-    if (input.picture) {
-      profileSet.picture = input.picture;
-    } else {
-      profileDeletes.push("picture", "argenterie.character.picture");
+    if (!input.picture) {
+      profileDeletes.push("picture");
     }
-    if (input.icon) {
-      profileSet["argenterie.character.icon_url"] = input.icon;
-      profileSet.icon = input.icon;
-    } else {
-      profileDeletes.push(
-        "icon",
-        "argenterie.character.icon_url",
-        "argenterie.profile.icon_url",
-      );
+    if (!input.icon) {
+      profileDeletes.push("icon");
     }
     await store.mutateState(ch.profileStateAddr, profileSet, profileDeletes);
 
@@ -495,7 +445,7 @@
     if (input.initiative !== undefined && input.initiative !== null) {
       statusSet["argenterie.status.initiative"] = input.initiative;
     } else {
-      statusDeletes.push("argenterie.status.initiative", "initiative");
+      statusDeletes.push("argenterie.status.initiative");
     }
 
     const newStatusLabels = new Set((input.statuses ?? []).map((s) => s.label));

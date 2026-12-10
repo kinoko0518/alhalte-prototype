@@ -709,13 +709,13 @@ default = 0b0000
             entries: {
               name: '導入シーン',
               [`argenterie.meta.users.${plUid}`]: 'true',
-              'argenterie.field.piece.abcd1234.linked-to': '00000002',
-              'argenterie.field.piece.abcd1234.locked': 'false',
-              'argenterie.field.piece.abcd1234.size.x': '256',
-              'argenterie.field.piece.abcd1234.size.y': '256',
-              'argenterie.field.piece.abcd1234.pos.x': '120',
-              'argenterie.field.piece.abcd1234.pos.y': '120',
-              'argenterie.field.piece.abcd1234.pos.z': '1',
+              'pieces.abcd1234.linkedTo': '00000002',
+              'pieces.abcd1234.locked': 'false',
+              'pieces.abcd1234.size.x': '256',
+              'pieces.abcd1234.size.y': '256',
+              'pieces.abcd1234.pos.x': '120',
+              'pieces.abcd1234.pos.y': '120',
+              'pieces.abcd1234.pos.z': '1',
             },
           };
         }
@@ -723,7 +723,7 @@ default = 0b0000
           return {
             incrn: '00000000000000cc',
             seq: 1,
-            entries: { 'argenterie.character.name': 'Alice' },
+            entries: { name: 'Alice' },
           };
         }
         if (addrHex === '0000000200000002') {
@@ -974,31 +974,31 @@ default = 0b0000
         [`argenterie.meta.users.${gmUid}`]: 'true',
         [`argenterie.meta.users.${pl1Uid}`]: 'true',
         [`argenterie.meta.users.${pl2Uid}`]: 'true',
-        'argenterie.field.panel.bg1.mimetype': 'image/png',
-        'argenterie.field.panel.bg1.tin': 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
-        'argenterie.field.panel.bg1.locked': 'true',
-        'argenterie.field.panel.bg1.size.x': '800',
-        'argenterie.field.panel.bg1.size.y': '600',
-        'argenterie.field.panel.bg1.pos.x': '0',
-        'argenterie.field.panel.bg1.pos.y': '0',
-        'argenterie.field.panel.bg1.pos.z': '0',
-        'argenterie.field.piece.11111111.linked-to': '00000002',
-        'argenterie.field.piece.11111111.locked': 'false',
-        'argenterie.field.piece.11111111.size.x': '256',
-        'argenterie.field.piece.11111111.size.y': '256',
-        'argenterie.field.piece.11111111.pos.x': '100',
-        'argenterie.field.piece.11111111.pos.y': '200',
-        'argenterie.field.piece.11111111.pos.z': '1',
-        'argenterie.field.piece.22222222.linked-to': '00000003',
-        'argenterie.field.piece.22222222.locked': 'false',
-        'argenterie.field.piece.22222222.size.x': '256',
-        'argenterie.field.piece.22222222.size.y': '256',
-        'argenterie.field.piece.22222222.pos.x': '300',
-        'argenterie.field.piece.22222222.pos.y': '400',
-        'argenterie.field.piece.22222222.pos.z': '1',
+        'panels.bg1.mimetype': 'image/png',
+        'panels.bg1.tin': 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
+        'panels.bg1.locked': 'true',
+        'panels.bg1.size.x': '800',
+        'panels.bg1.size.y': '600',
+        'panels.bg1.pos.x': '0',
+        'panels.bg1.pos.y': '0',
+        'panels.bg1.pos.z': '0',
+        'pieces.11111111.linkedTo': '00000002',
+        'pieces.11111111.locked': 'false',
+        'pieces.11111111.size.x': '256',
+        'pieces.11111111.size.y': '256',
+        'pieces.11111111.pos.x': '100',
+        'pieces.11111111.pos.y': '200',
+        'pieces.11111111.pos.z': '1',
+        'pieces.22222222.linkedTo': '00000003',
+        'pieces.22222222.locked': 'false',
+        'pieces.22222222.size.x': '256',
+        'pieces.22222222.size.y': '256',
+        'pieces.22222222.pos.x': '300',
+        'pieces.22222222.pos.y': '400',
+        'pieces.22222222.pos.z': '1',
       },
-      '0000000200000001': { 'argenterie.character.name': '探索者A' },
-      '0000000300000001': { 'argenterie.character.name': '探索者B' },
+      '0000000200000001': { name: '探索者A' },
+      '0000000300000001': { name: '探索者B' },
     };
 
     const newManifestCalls: Array<{ id: string; body: string }> = [];
@@ -1057,16 +1057,16 @@ default = 0b0000
     const charPieceMutate = mutateCalls.find(
       (c) =>
         c.addr === '0000000100000001' &&
-        Object.keys(c.set).some((k) => /^argenterie\.field\.piece\.[0-9a-f]{8}\.linked-to$/.test(k)),
+        Object.keys(c.set).some((k) => /^pieces\.[0-9a-f]{8}\.linkedTo$/.test(k)),
     );
     expect(charPieceMutate).toBeDefined();
     expect(
       Object.keys(charPieceMutate!.set).some((k) => k.startsWith('argenterie.meta.characters.')),
     ).toBe(false);
     const placedPrefix = Object.keys(charPieceMutate!.set)
-      .find((k) => k.endsWith('.linked-to'))!
-      .replace(/\.linked-to$/, '');
-    expect(charPieceMutate!.set[`${placedPrefix}.linked-to`]).toBe(createdCharId);
+      .find((k) => k.endsWith('.linkedTo'))!
+      .replace(/\.linkedTo$/, '');
+    expect(charPieceMutate!.set[`${placedPrefix}.linkedTo`]).toBe(createdCharId);
     expect(charPieceMutate!.set[`${placedPrefix}.locked`]).toBe(false);
     expect(charPieceMutate!.set[`${placedPrefix}.size.x`]).toBe(256);
     expect(charPieceMutate!.set[`${placedPrefix}.size.y`]).toBe(256);
@@ -1313,16 +1313,16 @@ default = 0b0000
       '0000000000000001': { name: '削除テスト卓', 'jargon.presets': '[]' },
       '0000000100000001': {
         name: '導入',
-        'argenterie.field.piece.abcd1234.linked-to': '00000002',
-        'argenterie.field.piece.abcd1234.locked': 'false',
-        'argenterie.field.piece.abcd1234.size.x': '256',
-        'argenterie.field.piece.abcd1234.size.y': '256',
-        'argenterie.field.piece.abcd1234.pos.x': '100',
-        'argenterie.field.piece.abcd1234.pos.y': '100',
-        'argenterie.field.piece.abcd1234.pos.z': '1',
+        'pieces.abcd1234.linkedTo': '00000002',
+        'pieces.abcd1234.locked': 'false',
+        'pieces.abcd1234.size.x': '256',
+        'pieces.abcd1234.size.y': '256',
+        'pieces.abcd1234.pos.x': '100',
+        'pieces.abcd1234.pos.y': '100',
+        'pieces.abcd1234.pos.z': '1',
       },
       '0000000200000001': {
-        'argenterie.character.name': '削除対象',
+        name: '削除対象',
         picture: picTin,
       },
       '0000000200000002': {},
@@ -1447,10 +1447,7 @@ default = 0b0000
     const pieceDeleteCall = mutateCalls.find((c) => c.addr === '0000000100000001');
     expect(pieceDeleteCall).toBeDefined();
     expect(pieceDeleteCall!.del).toEqual(
-      expect.arrayContaining([
-        'argenterie.field.piece.abcd1234.linked-to',
-        'pieces.abcd1234.linkedTo',
-      ]),
+      expect.arrayContaining(['pieces.abcd1234.linkedTo']),
     );
     expect(store.scenes[1].pieces).toHaveLength(0);
     expect(store.characters).toHaveLength(0);
