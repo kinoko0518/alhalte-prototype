@@ -269,12 +269,16 @@
 
   // Chat-palette autocomplete: active when cursor is on the first line
   const paletteLines = $derived.by<string[]>(() => {
-    const raw = selectedCharacter?.chatPalette ?? '';
-    if (!raw.trim()) return [];
+    const raw = selectedCharacter?.chatPalette;
+    const lines = Array.isArray(raw)
+      ? raw
+      : typeof raw === 'string'
+        ? raw.split(/\r?\n/)
+        : [];
     const seen = new Set<string>();
     const out: string[] = [];
-    for (const line of raw.split(/\r?\n/)) {
-      const trimmed = line.trim();
+    for (const line of lines) {
+      const trimmed = String(line).trim();
       if (trimmed && !seen.has(trimmed)) {
         seen.add(trimmed);
         out.push(trimmed);
