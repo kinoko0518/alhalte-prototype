@@ -89,22 +89,14 @@ Import from `'noph-ui'`:
 
 ### B. Navigation & Tabs (`Tabs`, `Tab`, `Tooltip`)
 Import `Tabs`, `Tab`, `Tooltip` from `'noph-ui'`:
-- Control Panel navigation must use `<Tabs variant="primary" bind:value={activeTab}>` with `<Tab value={...} icon={...} aria-label={...} aria-describedby="tooltip-id">`.
-- Attach `<Tooltip id="tooltip-id">ラベル名</Tooltip>` to each tab so hovering/focusing displays an M3 Tooltip explaining the icon tab!
-- Tab icons (5 tabs after merging Scene Management into Scene Tab):
-  1. `log` (`ログタブ`): `<Icon>forum</Icon>` (or `chat`)
-  2. `scene` (`シーンタブ`): `<Icon>account_tree</Icon>`
-  3. `scene-settings` (`シーン設定タブ`): `<Icon>tune</Icon>` (or `DisplaySettings` / `movie_edit`)
-  4. `character` (`キャラクター管理タブ`): `<Icon>group</Icon>` (or `badge`)
-  5. `extension` (`拡張機能管理タブ`): `<Icon>extension</Icon>`
+- Log Panel tab navigation (local tabs + divider + global tabs) uses `<Tabs variant="secondary" bind:value={activeTab}>` or M3 pill/tab buttons with `<Tooltip>` where icon-only.
 
-### C. Control Panel Container (`Sheet`: Side Sheet & Bottom Sheet)
-Import `Sheet` from `'noph-ui'`:
-- Props: `bind:open`, `modal?: boolean`, `placement?: 'end' | 'bottom' | 'start' | 'top'`, `handle?: boolean`, `bind:expanded`, `detached?: boolean`, `headline?: string`, `action?: Snippet`.
-- In **Landscape mode** (`orientation: landscape` / desktop):
-  - Control Panel is a **Side Sheet** (`placement="end"`, `modal={false}`) that can be collapsed/expanded smoothly using a toggle `IconButton` (`right_panel_close` / `right_panel_open` or `chevron_right` / `chevron_left`) available across **all** tabs (not just LogTab!).
-- In **Portrait mode** (`orientation: portrait` / mobile):
-  - Control Panel is a **Bottom Sheet** (`placement="bottom"`, `handle={true}`) that supports collapsing/expanding.
+### C. Log Panel & Menus (`Sheet`, `Menu`, `MenuItem`, `Dialog`)
+Import `Sheet`, `Menu`, `MenuItem`, `Dialog` from `'noph-ui'`:
+- In **Landscape mode**:
+  - Field Panel is on the left, Log Panel is a collapsible side panel on the right; Floating Islands (Character Island top-left, Scene Island top-right, Tabletop Island bottom-right) open anchored `<Menu>` popovers positioned via `src/utils/menuPosition.ts`.
+- In **Portrait mode**:
+  - Field Panel fills the viewport; Log Panel slides in as a right-side drawer (`Sheet placement="end"`, swipe-right / back-gesture dismissible); Floating Island controls open `<Sheet placement="bottom">` Bottom Sheets instead of anchored Menus.
 
 ### D. Switches & Sliders (`Switch`, `Slider`)
 - **`Switch`**:

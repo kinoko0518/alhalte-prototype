@@ -1,523 +1,958 @@
 <script lang="ts">
-  /**
-   * Home screen with Material 3 Expressive Top App Bar, theme selector,
-   * hero banner, visited room cards, ExtendedFAB, and room creation overlay.
-   *
-   * References:
-   * - ARCHITECTURE.md: `## alhalte-argenterie -> ### ホーム画面`
-   * - GitHub Issue #32: Rich Material 3 Expressive HomeScreen & theme selection
-   * - GitHub Issue #294: completeGoogleSignIn の命名が Google 固有でなく認証モード抽象化に反する
-   */
-  import { hexToBytes } from '@alhalte/pantry';
-  import { AppBar, Button, Card, ExtendedFab, IconButton, TextField } from 'noph-ui';
+  import { onMount } from 'svelte';
+  import {
+    Button,
+    Card,
+    Dialog,
+    Divider,
+    IconButton,
+    LinearProgress,
+    SegmentedButton,
+    TextField,
+  } from 'noph-ui';
   import { Icon } from 'noph-ui/icons';
-  import logoWhite from '../../../assets/logo-white.png';
   import logoBlack from '../../../assets/logo-black.png';
-  import type { VisitedRoom } from '../../types/index.js';
-  import type { RecentRoom } from '../../utils/recentRooms.js';
+  import logoWhite from '../../../assets/logo-white.png';
+  import { AlhalteApi, AlhalteApiError } from '../../lib/api';
   import {
-    getRecentRooms,
-    recordRoomVisit,
-    removeRecentRoom,
-    saveRecentRoom,
-  } from '../../utils/recentRooms.js';
+    buildDefaultRoomZip,
+    inspectRoomZipAccounts,
+    remapRoomZipAccounts,
+  } from '../../lib/orfevre';
   import {
-    createRoom,
-    generateRoomUrl,
-    getVisitedRooms,
-    removeVisitedRoom,
-    RoomApiError,
-    saveVisitedRoom,
-  } from '../../utils/home.js';
-  import { beginSignIn, isSignedIn } from '../../utils/account.js';
-  import AccountMenu from '../Control/AccountMenu.svelte';
+    BINDING_LOBBY_LOG_PREFIX,
+    BINDING_LOBBY_ROOMDATA,
+    BINDING_SCENE_LOG_PREFIX,
+    BINDING_SCENE_TABLETOP,
+    PERM_ALL,
+    PERM_READ,
+    PERM_READ_WRITE,
+    POSTMASK_PASSTHROUGH,
+    ROOT_MANIFEST_ID,
+    formatAddress64,
+    parseManifestRecord,
+    serializeManifest,
+  } from '../../lib/roomStore.svelte';
+  import type { RequirementResponse, RoomSummary, SessionInfo } from '../../lib/types';
 
-  let {
-    baseUrl = typeof window !== 'undefined' ? window.location.origin : 'https://example.com',
-    fetchFn,
-    onEnterRoom,
-    onSelectRoom,
-  }: {
-    baseUrl?: string;
-    /** Injectable fetch implementation for tests / embedders. */
-    fetchFn?: typeof fetch;
-    onEnterRoom?: (room: RecentRoom | VisitedRoom) => void;
-    onSelectRoom?: (room: RecentRoom | VisitedRoom) => void;
-  } = $props();
+  interface Props {
+    api?: AlhalteApi;
+    onNavigateRoom?: (roomId: string) => void;
+  }
 
-  let recentRooms = $state<RecentRoom[]>(getRecentRooms());
-  let visitedRooms = $derived(recentRooms);
-  let isCreateDialogOpen = $state(false);
+  let { api = new AlhalteApi(), onNavigateRoom }: Props = $props();
+
+  let initializing = $state(true);
+  let busy = $state(false);
+  let currentUser = $state<SessionInfo | null>(null);
+  let allowRegister = $state(true);
+  let requirement = $state<RequirementResponse | null>(null);
+  let authMode = $state<'login' | 'register'>('login');
+
+  // Auth form fields
+  let username = $state('');
+  let password = $state('');
+  let dispname = $state('');
+  let iconBase64 = $state<string | undefined>(undefined);
+  let iconPreviewUrl = $state<string | null>(null);
+  let iconFileInput = $state<HTMLInputElement | undefined>(undefined);
+  let authError = $state<string | null>(null);
+
+  // Logged-in room management fields
+  let ownedRooms = $state<RoomSummary[]>([]);
+  let roomsLoading = $state(false);
   let newRoomName = $state('');
-  let generatedUrlData = $state<{ roomId: string; roomKeyHex: string; roomUrl: string } | null>(null);
-  let copyNotice = $state('');
-  /** True while `POST /api/rooms` is in flight; blocks double submits. */
-  let isCreating = $state(false);
-  /** Non-retryable / guidance error shown inside the create dialog. */
-  let createError = $state('');
-  /** True when the user must sign in before a room can be created. */
-  let createNeedsSignIn = $state(false);
-  /** True while the sign-in redirect is being started from the dialog. */
-  let isStartingSignIn = $state(false);
+  let joinRoomInput = $state('');
+  let roomError = $state<string | null>(null);
 
-  function loadRooms() {
-    recentRooms = getRecentRooms();
+  const USERNAME_REGEX = /^[a-z0-9_]{3,32}$/;
+
+  const usernameIssues = $derived.by(() => {
+    const trimmed = username.trim();
+    if (!trimmed) return [];
+    if (!USERNAME_REGEX.test(trimmed)) {
+      return [{ message: '半角小文字英数字とアンダースコア（3〜32文字）で入力してください' }];
+    }
+    return [];
+  });
+
+  function navigateToRoom(roomId: string): void {
+    const cleanId = extractRoomId(roomId);
+    if (!cleanId) return;
+    if (onNavigateRoom) {
+      onNavigateRoom(cleanId);
+    } else if (typeof window !== 'undefined') {
+      window.location.assign(`/banquette/${encodeURIComponent(cleanId)}`);
+    }
   }
 
-  function openCreateDialog() {
-    newRoomName = '';
-    copyNotice = '';
-    createError = '';
-    createNeedsSignIn = !isSignedIn();
-    generatedUrlData = generateRoomUrl(baseUrl);
-    isCreateDialogOpen = true;
+  function extractRoomId(raw: string): string {
+    const trimmed = raw.trim();
+    if (!trimmed) return '';
+    const match = /\/banquette\/([a-fA-F0-9]+)/.exec(trimmed);
+    if (match) return match[1].toLowerCase();
+    return trimmed.toLowerCase();
   }
 
-  function closeCreateDialog() {
-    if (isCreating) return;
-    isCreateDialogOpen = false;
-  }
+  async function encodeIconToWebpBase64(
+    file: File,
+  ): Promise<{ base64: string; dataUrl: string }> {
+    const size = 512;
+    const canvas = document.createElement('canvas');
+    canvas.width = size;
+    canvas.height = size;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) {
+      throw new Error('Canvas 2D context is not available');
+    }
 
-  async function handleCopyLink() {
-    if (!generatedUrlData) return;
+    const objectUrl = URL.createObjectURL(file);
     try {
-      if (typeof navigator !== 'undefined' && navigator.clipboard) {
-        await navigator.clipboard.writeText(generatedUrlData.roomUrl);
-        copyNotice = 'コピーしました';
+      const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+        const el = new Image();
+        el.onload = () => resolve(el);
+        el.onerror = () => reject(new Error('画像の読み込みに失敗しました'));
+        el.src = objectUrl;
+      });
+
+      const srcW = img.naturalWidth || img.width || size;
+      const srcH = img.naturalHeight || img.height || size;
+      const side = Math.min(srcW, srcH);
+      const sx = (srcW - side) / 2;
+      const sy = (srcH - side) / 2;
+
+      ctx.clearRect(0, 0, size, size);
+      ctx.drawImage(img, sx, sy, side, side, 0, 0, size, size);
+
+      const dataUrl = canvas.toDataURL('image/webp', 0.8);
+      const commaIdx = dataUrl.indexOf(',');
+      const base64 = commaIdx >= 0 ? dataUrl.slice(commaIdx + 1) : dataUrl;
+      return { base64, dataUrl };
+    } finally {
+      URL.revokeObjectURL(objectUrl);
+    }
+  }
+
+  async function handleIconFileChange(event: Event): Promise<void> {
+    const input = event.currentTarget as HTMLInputElement;
+    const file = input.files?.[0];
+    if (!file) return;
+    authError = null;
+    try {
+      const { base64, dataUrl } = await encodeIconToWebpBase64(file);
+      iconBase64 = base64;
+      iconPreviewUrl = dataUrl;
+    } catch (err) {
+      authError = err instanceof Error ? err.message : 'アイコン画像の変換に失敗しました';
+    } finally {
+      input.value = '';
+    }
+  }
+
+  function clearIcon(): void {
+    iconBase64 = undefined;
+    iconPreviewUrl = null;
+  }
+
+  async function refreshOwnedRooms(): Promise<void> {
+    roomsLoading = true;
+    roomError = null;
+    try {
+      ownedRooms = await api.listRooms();
+    } catch (err) {
+      roomError = err instanceof Error ? err.message : '部屋一覧の取得に失敗しました';
+    } finally {
+      roomsLoading = false;
+    }
+  }
+
+  async function loadInitialSession(): Promise<void> {
+    initializing = true;
+    authError = null;
+    try {
+      const [curResult, reqResult] = await Promise.allSettled([
+        api.current(),
+        api.getRequirement(),
+      ]);
+
+      if (reqResult.status === 'fulfilled') {
+        requirement = reqResult.value;
+        allowRegister = true;
       } else {
-        copyNotice = 'URL: ' + generatedUrlData.roomUrl;
+        const reason = reqResult.reason;
+        if (reason instanceof AlhalteApiError && reason.status === 403) {
+          allowRegister = false;
+          authMode = 'login';
+        }
       }
-    } catch {
-      copyNotice = 'コピーに失敗しました';
+
+      if (curResult.status === 'fulfilled') {
+        currentUser = curResult.value;
+        await refreshOwnedRooms();
+      } else {
+        currentUser = null;
+      }
+    } finally {
+      initializing = false;
     }
   }
 
-  function pushRoomToHistory(room: RecentRoom | VisitedRoom) {
-    if (typeof window === 'undefined' || !window.history?.pushState) return;
-    try {
-      const urlStr = room.url || (room as any).roomUrl;
-      if (!urlStr) return;
-      const parsed = new URL(urlStr, window.location.origin);
-      const targetUrl =
-        parsed.origin === window.location.origin
-          ? parsed.href
-          : `${parsed.pathname}${parsed.search}${parsed.hash}`;
-      window.history.pushState({ roomId: room.roomId || room.id }, '', targetUrl);
-    } catch {
-      // Ignore history errors in restricted environments
+  onMount(() => {
+    void loadInitialSession();
+  });
+
+  async function handleAuthSubmit(event: SubmitEvent): Promise<void> {
+    event.preventDefault();
+    authError = null;
+
+    const cleanUser = username.trim();
+    if (!USERNAME_REGEX.test(cleanUser)) {
+      authError = 'ユーザ名は半角小文字英数字とアンダースコア（3〜32文字）で入力してください';
+      return;
     }
-  }
-
-  /** Starts (or restarts) sign-in from the create dialog. */
-  async function handleCreateSignIn() {
-    if (isStartingSignIn) return;
-    isStartingSignIn = true;
-    createError = '';
-    try {
-      await beginSignIn({ baseUrl });
-    } catch {
-      createError = 'サインインを開始できませんでした。右上のアカウントメニューから再試行してください。';
-      isStartingSignIn = false;
+    if (!password) {
+      authError = 'パスワードを入力してください';
+      return;
     }
-  }
-
-  /**
-   * Registers the room on the server, then enters it.
-   *
-   * The invitation URL is only built after the server confirms the room; a
-   * failure leaves the user on the Home screen and never saves or enters a
-   * local-only room (Issue #156).
-   */
-  async function handleJoinRoom() {
-    if (!generatedUrlData || isCreating) return;
-
-    if (!isSignedIn()) {
-      createNeedsSignIn = true;
-      createError = '';
+    if (authMode === 'register' && !dispname.trim()) {
+      authError = '表示名を入力してください';
       return;
     }
 
-    const name = newRoomName.trim() || '名称未設定';
-    isCreating = true;
-    createError = '';
-    createNeedsSignIn = false;
-
+    busy = true;
     try {
-      const created = await createRoom(name, {
-        baseUrl,
-        ...(fetchFn ? { fetchFn } : {}),
-        roomId: generatedUrlData.roomId,
-      });
-      const roomKeyBytes = hexToBytes(generatedUrlData.roomKeyHex);
-      const invitation = generateRoomUrl(baseUrl, created.room_id, roomKeyBytes);
-      const now = Date.now();
-      const room: RecentRoom = {
-        roomId: created.room_id,
-        roomName: created.name || name,
-        url: invitation.roomUrl,
-        roomUrl: invitation.roomUrl,
-        visitedAt: now,
-        // Kept for backwards-compatible local storage only; the server role is
-        // the authority and `App` re-fetches it on entry.
-        isAdmin: created.role === 'admin',
-        id: created.room_id,
-        name: created.name || name,
-        lastVisited: now,
-      };
-      saveRecentRoom(room);
-      saveVisitedRoom(room as any);
-      loadRooms();
-      isCreateDialogOpen = false;
-      pushRoomToHistory(room);
-      onSelectRoom?.(room);
-      onEnterRoom?.(room);
-    } catch (error) {
-      if (error instanceof RoomApiError) {
-        if (error.kind === 'unauthorized') {
-          // Issue #221: the sign-in guidance below already tells the user what
-          // to do, so a second 401 message would be duplicate. Keep `createError`
-          // empty and let only `create-room-signin-guidance` render.
-          createNeedsSignIn = true;
-          createError = '';
-        } else if (error.kind === 'forbidden') {
-          createError = '部屋を作成する権限がありません。';
-        } else if (error.kind === 'network') {
-          createError = 'サーバーと通信できませんでした。時間をおいて再試行してください。';
+      if (authMode === 'register') {
+        if (!allowRegister) {
+          authError = '新規アカウント作成は現在無効です';
+          return;
+        }
+        await api.register({
+          username: cleanUser,
+          password,
+          dispname: dispname.trim(),
+          ...(iconBase64 ? { icon: iconBase64 } : {}),
+        });
+      }
+
+      const session = await api.auth(cleanUser, password);
+      currentUser = session;
+      password = '';
+      await refreshOwnedRooms();
+    } catch (err) {
+      if (err instanceof AlhalteApiError) {
+        if (err.status === 401) {
+          authError = 'ユーザ名またはパスワードが正しくありません';
+        } else if (err.status === 403) {
+          authError = 'この操作は許可されていません';
+        } else if (err.status === 409) {
+          authError = 'このユーザ名は既に使用されています';
         } else {
-          createError = `部屋を作成できませんでした（HTTP ${error.status ?? 'error'}）。`;
+          authError = err.body || err.message;
         }
       } else {
-        createError = '部屋を作成できませんでした。時間をおいて再試行してください。';
+        authError = err instanceof Error ? err.message : '認証に失敗しました';
       }
     } finally {
-      isCreating = false;
+      busy = false;
     }
   }
 
-  function handleSelectRoom(room: RecentRoom | VisitedRoom) {
-    const updated = recordRoomVisit(room as RecentRoom);
-    saveVisitedRoom(room as any);
-    loadRooms();
-    pushRoomToHistory(updated);
-    onSelectRoom?.(updated);
-    onEnterRoom?.(updated);
+  async function handleLogout(): Promise<void> {
+    busy = true;
+    roomError = null;
+    try {
+      await api.logout();
+      currentUser = null;
+      ownedRooms = [];
+    } catch (err) {
+      roomError = err instanceof Error ? err.message : 'ログアウトに失敗しました';
+    } finally {
+      busy = false;
+    }
   }
 
-  function handleRemoveRoom(roomId: string) {
-    removeRecentRoom(roomId);
-    removeVisitedRoom(roomId);
-    loadRooms();
+  async function initializeLobbyManifestIfNeeded(
+    roomId: string,
+    title: string,
+    ownerId: string,
+  ): Promise<void> {
+    const records = await api.listManifests(roomId);
+    const rootRecord = records.find(
+      (r) => r.manifest_id.toLowerCase().padStart(8, '0') === ROOT_MANIFEST_ID,
+    );
+    if (!rootRecord) return;
+
+    const parsed = parseManifestRecord(rootRecord);
+    const hasLobbyRoomData = parsed.states.some((s) => s.binding === BINDING_LOBBY_ROOMDATA);
+    const hasTabletop = parsed.states.some((s) => s.binding === BINDING_SCENE_TABLETOP);
+    const hasMainLog = parsed.channels.some((c) => c.binding.startsWith(BINDING_SCENE_LOG_PREFIX));
+    const hasLobbyLogs = parsed.channels.some((c) => c.binding.startsWith(BINDING_LOBBY_LOG_PREFIX));
+
+    const uid = ownerId.toLowerCase();
+    let roomDataPtr =
+      parsed.states.find((s) => s.binding === BINDING_LOBBY_ROOMDATA)?.ptr ?? 0;
+    let tabletopPtr =
+      parsed.states.find((s) => s.binding === BINDING_SCENE_TABLETOP)?.ptr ?? 0;
+
+    if (!hasLobbyRoomData || !hasTabletop || !hasMainLog || !hasLobbyLogs) {
+      const nextStates = parsed.states.map((s) => ({
+        binding: s.binding,
+        ptr: s.ptr,
+        auth: s.auth,
+      }));
+      const nextChannels = parsed.channels.map((c) => ({
+        binding: c.binding,
+        ptr: c.ptr,
+        auth: c.auth,
+      }));
+      let nextStatePtr = nextStates.reduce((max, s) => Math.max(max, s.ptr), 0) + 1;
+      let nextChanPtr = nextChannels.reduce((max, c) => Math.max(max, c.ptr), 0) + 1;
+
+      if (!hasLobbyRoomData) {
+        roomDataPtr = nextStatePtr++;
+        nextStates.push({
+          binding: BINDING_LOBBY_ROOMDATA,
+          ptr: roomDataPtr,
+          auth: { default: PERM_READ, users: uid ? { [uid]: PERM_ALL } : {} },
+        });
+      }
+      if (!hasTabletop) {
+        tabletopPtr = nextStatePtr++;
+        nextStates.push({
+          binding: BINDING_SCENE_TABLETOP,
+          ptr: tabletopPtr,
+          auth: { default: PERM_READ_WRITE, users: uid ? { [uid]: PERM_ALL } : {} },
+        });
+      }
+      if (!hasMainLog) {
+        nextChannels.push({
+          binding: `${BINDING_SCENE_LOG_PREFIX}シーン`,
+          ptr: nextChanPtr++,
+          auth: { default: PERM_READ_WRITE, users: uid ? { [uid]: PERM_ALL } : {} },
+        });
+      }
+      if (!hasLobbyLogs) {
+        nextChannels.push(
+          {
+            binding: `${BINDING_LOBBY_LOG_PREFIX}雑談`,
+            ptr: nextChanPtr++,
+            auth: { default: PERM_READ_WRITE, users: uid ? { [uid]: PERM_ALL } : {} },
+          },
+          {
+            binding: `${BINDING_LOBBY_LOG_PREFIX}情報`,
+            ptr: nextChanPtr++,
+            auth: { default: PERM_READ_WRITE, users: uid ? { [uid]: PERM_ALL } : {} },
+          },
+        );
+      }
+
+      const body = serializeManifest({
+        roomAuth: parsed.roomAuth ?? {
+          default: PERM_READ_WRITE,
+          users: uid ? { [uid]: PERM_ALL } : {},
+        },
+        postmask: parsed.postmask ?? {
+          default: POSTMASK_PASSTHROUGH,
+          users: uid ? { [uid]: 0b11111111 } : {},
+        },
+        states: nextStates,
+        channels: nextChannels,
+      });
+      await api.setManifest(roomId, ROOT_MANIFEST_ID, body);
+    }
+
+    if (roomDataPtr > 0) {
+      await api.mutateState(roomId, formatAddress64(ROOT_MANIFEST_ID, roomDataPtr), {
+        name: title,
+        'jargon.presets': JSON.stringify(['coc6', 'cccl', 'aozora']),
+        'jargon.custom_tins': JSON.stringify([]),
+      });
+    }
+    if (tabletopPtr > 0) {
+      await api.mutateState(roomId, formatAddress64(ROOT_MANIFEST_ID, tabletopPtr), {});
+    }
+  }
+
+  // Room ZIP Import / Cross-Instance Migration state
+  let importZipInput = $state<HTMLInputElement | undefined>(undefined);
+  let importDialogOpen = $state(false);
+  let pendingZipBytes = $state<Uint8Array | null>(null);
+  let pendingZipName = $state('');
+  let zipAccountEntries = $state<
+    Array<{
+      oldId: string;
+      oldName: string;
+      targetId: string;
+      targetLabel: string;
+      lookupInput: string;
+      lookupError: string | null;
+      mode: 'self' | 'lookup' | 'keep' | 'remove';
+    }>
+  >([]);
+  let importError = $state<string | null>(null);
+
+  async function handleCreateRoom(event: SubmitEvent): Promise<void> {
+    event.preventDefault();
+    if (!currentUser) return;
+    busy = true;
+    roomError = null;
+    const title = newRoomName.trim() || '新しい部屋';
+    try {
+      let roomId: string;
+      try {
+        const zipBytes = await buildDefaultRoomZip(currentUser.user_id, title);
+        const res = await api.importRoom(zipBytes);
+        roomId = res.room_id;
+      } catch (wasmOrImportErr) {
+        if (wasmOrImportErr instanceof AlhalteApiError) {
+          throw wasmOrImportErr;
+        }
+        const res = await api.newRoom(title);
+        roomId = res.room_id;
+        try {
+          await initializeLobbyManifestIfNeeded(roomId, title, currentUser.user_id);
+        } catch {
+          // Non-fatal in minimal mock
+        }
+      }
+      navigateToRoom(roomId);
+    } catch (err) {
+      if (err instanceof AlhalteApiError && err.status === 403) {
+        roomError = '部屋の作成が許可されていません（room-policy = private）';
+      } else {
+        roomError = err instanceof Error ? err.message : '部屋の作成に失敗しました';
+      }
+    } finally {
+      busy = false;
+    }
+  }
+
+  async function handleZipFileSelected(event: Event): Promise<void> {
+    const input = event.currentTarget as HTMLInputElement;
+    const file = input.files?.[0];
+    input.value = '';
+    if (!file || !currentUser) return;
+
+    roomError = null;
+    importError = null;
+    try {
+      const buf = await file.arrayBuffer();
+      const bytes = new Uint8Array(buf);
+      const accounts = await inspectRoomZipAccounts(bytes);
+      const entries = Object.entries(accounts);
+      pendingZipBytes = bytes;
+      pendingZipName = file.name;
+      const selfId = currentUser.user_id.toLowerCase();
+      zipAccountEntries = entries.map(([oldId, oldName], idx) => {
+        const isSelf = oldId.toLowerCase() === selfId;
+        const autoSelf = isSelf || idx === 0;
+        return {
+          oldId,
+          oldName: oldName || oldId.slice(0, 8),
+          targetId: autoSelf ? selfId : oldId,
+          targetLabel: autoSelf ? `${currentUser.dispname} (@${currentUser.username})` : '',
+          lookupInput: '',
+          lookupError: null,
+          mode: autoSelf ? 'self' : 'keep',
+        };
+      });
+      if (zipAccountEntries.length === 0) {
+        await executeZipImport();
+      } else {
+        importDialogOpen = true;
+      }
+    } catch (err) {
+      roomError = err instanceof Error ? err.message : '部屋 ZIP の読み込みに失敗しました';
+    }
+  }
+
+  async function lookupMigrationUser(index: number): Promise<void> {
+    const row = zipAccountEntries[index];
+    if (!row) return;
+    const uname = row.lookupInput.trim().replace(/^@/, '');
+    if (!uname) return;
+    row.lookupError = null;
+    try {
+      const found = await api.lookupUser(uname);
+      row.mode = 'lookup';
+      row.targetId = found.user_id.toLowerCase();
+      row.targetLabel = `${found.dispname} (@${found.username})`;
+    } catch {
+      row.lookupError = `@${uname} が見つかりませんでした`;
+    }
+  }
+
+  async function executeZipImport(): Promise<void> {
+    if (!pendingZipBytes || !currentUser) return;
+    busy = true;
+    importError = null;
+    try {
+      const mapping: Record<string, string> = {};
+      for (const row of zipAccountEntries) {
+        if (row.mode === 'self') {
+          mapping[row.oldId] = currentUser.user_id.toLowerCase();
+        } else if (row.mode === 'lookup' && row.targetId) {
+          mapping[row.oldId] = row.targetId;
+        } else if (row.mode === 'remove') {
+          mapping[row.oldId] = '';
+        }
+      }
+      const remapped = await remapRoomZipAccounts(
+        pendingZipBytes,
+        mapping,
+        currentUser.user_id.toLowerCase(),
+      );
+      const { room_id } = await api.importRoom(remapped);
+      importDialogOpen = false;
+      pendingZipBytes = null;
+      navigateToRoom(room_id);
+    } catch (err) {
+      importError = err instanceof Error ? err.message : '部屋のインポートに失敗しました';
+    } finally {
+      busy = false;
+    }
+  }
+
+  function handleJoinById(event: SubmitEvent): void {
+    event.preventDefault();
+    const id = extractRoomId(joinRoomInput);
+    if (!id) {
+      roomError = '部屋 ID を入力してください';
+      return;
+    }
+    roomError = null;
+    navigateToRoom(id);
   }
 </script>
 
-{#snippet appBarLeading()}
-  <div class="brand-emblem" aria-hidden="true">
-    <Icon>casino</Icon>
-  </div>
-{/snippet}
-
-{#snippet appBarTrailing()}
-  <div class="home-account-controls" data-testid="home-account-controls">
-    <AccountMenu />
-  </div>
-{/snippet}
-
-{#snippet fabAddIcon()}
-  <Icon>add</Icon>
-{/snippet}
-
-<div class="home-container" data-testid="home-screen">
-  <AppBar
-    variant="small"
-    headline="Alhalte"
-    subtitle="Self-Hosted TRPG Virtual Tabletop"
-    leading={appBarLeading}
-    trailing={appBarTrailing}
-  />
-
-  <div class="home-content-wrapper">
-    <!-- Expressive Hero Banner -->
-    <section class="hero-banner" data-testid="home-hero-banner">
-      <div class="hero-text-col">
-        <div class="hero-brand">
-          <img class="hero-logo logo-light" src={logoBlack} alt="Alhalte" />
-          <img class="hero-logo logo-dark" src={logoWhite} alt="Alhalte" />
-          <div class="hero-underline" aria-hidden="true"></div>
-        </div>
+<main class="home-root">
+  <div class="home-shell">
+    <header class="home-header">
+      <div class="logo-wrap">
+        <img class="logo logo-light" src={logoBlack} alt="Alhalte Argenterie" />
+        <img class="logo logo-dark" src={logoWhite} alt="Alhalte Argenterie" />
       </div>
-    </section>
+      <p class="subtitle">シーンを第一級概念として扱うセルフホスト型 VTT</p>
+    </header>
 
-    <div class="section-header-row">
-      <h2 class="section-heading">訪れたことのある部屋</h2>
-    </div>
-
-    <main class="rooms-grid" data-testid="visited-rooms-list">
-      {#if recentRooms.length === 0}
-        <div class="no-rooms-card" data-testid="no-rooms-message">
-          <div class="empty-icon-circle">
-            <Icon>meeting_room</Icon>
-          </div>
-          <p class="empty-title">訪れた部屋の履歴はありません</p>
-          <p class="empty-subtext">
-            招待リンクから部屋にアクセスするか、右下の「部屋の新規作成」ボタンから新しいセッションを開始してください。
-          </p>
+    {#if initializing}
+      <Card variant="elevated" class="home-card">
+        <div class="loading-box">
+          <LinearProgress indeterminate />
+          <span class="muted">セッションを確認中...</span>
         </div>
-      {:else}
-        {#each recentRooms as room (room.roomId || room.id)}
-          <div
-            class="room-card-wrapper"
-            data-testid="room-card-{room.roomId || room.id}"
-            role="button"
-            tabindex="0"
-            onclick={() => handleSelectRoom(room)}
-            onkeydown={(e) => {
-              if (e.key === 'Enter' || e.key === ' ') {
-                e.preventDefault();
-                handleSelectRoom(room);
-              }
-            }}
-          >
-            <Card variant="elevated">
-              <div class="room-card-body">
-                <div class="room-card-top">
-                  <div class="room-avatar" aria-hidden="true">
-                    {#if room.thumbnailUrl}
-                      <img src={room.thumbnailUrl} alt="" class="room-avatar-img" />
-                    {:else}
-                      <Icon>fort</Icon>
-                    {/if}
-                  </div>
-                  <div class="room-title-group">
-                    <h3 class="room-card-name">{room.roomName || room.name}</h3>
-                    <div class="room-meta-chips">
-                      <span class="room-id-chip">ID: {(room.roomId || room.id || '').slice(0, 8)}</span>
-                      {#if room.ownerAccountId}
-                        <span class="room-owner-chip">Owner: {room.ownerAccountId}</span>
-                      {/if}
+      </Card>
+    {:else if !currentUser}
+      <Card variant="elevated" class="home-card">
+        <div class="card-stack">
+          <SegmentedButton
+            name="home-auth-mode"
+            bind:group={authMode}
+            options={[
+              { value: 'login', label: 'ログイン' },
+              {
+                value: 'register',
+                label: 'アカウント作成',
+                disabled: !allowRegister,
+              },
+            ]}
+          />
+
+          {#if !allowRegister}
+            <p class="policy-note">
+              このサーバーでは新規アカウント登録が無効化されています（account-policy = private）。
+            </p>
+          {/if}
+
+          <form class="auth-form" onsubmit={handleAuthSubmit}>
+            <TextField
+              label="ユーザ名"
+              prefixText="@"
+              variant="outlined"
+              bind:value={username}
+              issues={usernameIssues}
+              supportingText={requirement?.login.username ?? '小文字英数字と _（3〜32文字）'}
+              autocomplete="username"
+              required
+              disabled={busy}
+            />
+
+            <TextField
+              label="パスワード"
+              type="password"
+              variant="outlined"
+              bind:value={password}
+              autocomplete={authMode === 'register' ? 'new-password' : 'current-password'}
+              required
+              disabled={busy}
+            />
+
+            {#if authMode === 'register'}
+              <TextField
+                label="表示名"
+                variant="outlined"
+                bind:value={dispname}
+                required
+                disabled={busy}
+              />
+
+              <div class="icon-upload-row">
+                <div class="icon-preview-box">
+                  {#if iconPreviewUrl}
+                    <img class="avatar-preview" src={iconPreviewUrl} alt="アイコンプレビュー" />
+                  {:else}
+                    <div class="avatar-placeholder">
+                      <Icon>account_circle</Icon>
                     </div>
-                  </div>
-                  <IconButton
-                    variant="text"
-                    size="xs"
-                    aria-label="履歴から削除"
-                    onclick={(e) => {
-                      e.stopPropagation();
-                      handleRemoveRoom(room.roomId || room.id || '');
-                    }}
-                    data-testid="remove-room-{room.roomId || room.id}"
-                  >
-                    <Icon>delete</Icon>
-                  </IconButton>
+                  {/if}
                 </div>
-
-                <div class="room-meta-row">
-                  <Icon>schedule</Icon>
-                  <p class="room-card-date">
-                    最終アクセス: {new Date(room.visitedAt || room.lastVisited || Date.now()).toLocaleString()}
-                  </p>
-                </div>
-
-                <div class="room-card-actions">
+                <div class="icon-upload-actions">
+                  <input
+                    bind:this={iconFileInput}
+                    type="file"
+                    accept="image/*"
+                    class="hidden-file-input"
+                    onchange={handleIconFileChange}
+                  />
                   <Button
-                    variant="filled"
-                    size="s"
-                    data-testid="enter-room-{room.roomId || room.id}"
-                    onclick={(e) => {
-                      e.stopPropagation();
-                      handleSelectRoom(room);
-                    }}
+                    type="button"
+                    variant="tonal"
+                    disabled={busy}
+                    onclick={() => iconFileInput?.click()}
                   >
-                    入室する
+                    {#snippet start()}<Icon>upload</Icon>{/snippet}
+                    アイコンを選択（任意）
                   </Button>
+                  {#if iconPreviewUrl}
+                    <IconButton
+                      type="button"
+                      variant="text"
+                      aria-label="アイコンをクリア"
+                      onclick={clearIcon}
+                    >
+                      <Icon>close</Icon>
+                    </IconButton>
+                  {/if}
+                  <span class="helper-caption">512×512 WebP (品質 0.8) に変換されます</span>
                 </div>
               </div>
-            </Card>
-          </div>
-        {/each}
-      {/if}
-    </main>
-  </div>
+            {/if}
 
-  <div class="fab-container">
-    <ExtendedFab
-      variant="primary"
-      size="s"
-      icon={fabAddIcon}
-      label="部屋の新規作成"
-      onclick={openCreateDialog}
-      data-testid="create-room-button"
-    />
-  </div>
+            {#if authError}
+              <div class="error-banner" role="alert">
+                <Icon>error</Icon>
+                <span>{authError}</span>
+              </div>
+            {/if}
 
-  {#if isCreateDialogOpen}
-    <div
-      class="dialog-overlay"
-      data-testid="create-room-overlay"
-      onclick={(e) => {
-        if (e.target === e.currentTarget) closeCreateDialog();
-      }}
-    >
-      <div class="dialog-content">
-        <h2 class="dialog-header-centered" data-testid="dialog-title">部屋の作成</h2>
-
-        <TextField
-          id="room-name-input"
-          variant="outlined"
-          label="ルーム名"
-          placeholder="ルーム名"
-          bind:value={newRoomName}
-          data-testid="room-name-input"
-          class="dialog-text-field"
-        />
-
-        <div class="url-copy-row">
-          <TextField
-            variant="outlined"
-            label="部屋URL"
-            readonly
-            value={generatedUrlData?.roomUrl ?? ''}
-            data-testid="room-url-input"
-            class="url-text-field"
-          />
-          <Button variant="tonal" onclick={handleCopyLink} data-testid="copy-link-button">
-            リンクをコピー
-          </Button>
+            <div class="form-submit-row">
+              <Button type="submit" variant="filled" disabled={busy}>
+                {#snippet start()}
+                  <Icon>{authMode === 'register' ? 'person_add' : 'login'}</Icon>
+                {/snippet}
+                {authMode === 'register' ? 'アカウントを作成してログイン' : 'ログイン'}
+              </Button>
+            </div>
+          </form>
         </div>
-
-        <!-- Issue #221: the loss warning must always sit directly below the room
-             URL row and stay visible regardless of sign-in / error state. -->
-        <p class="dialog-warning-centered" data-testid="dialog-warning">
-          このリンクを紛失した場合、部屋へのアクセスは永久に失われます！
-        </p>
-
-        {#if copyNotice}
-          <div class="copy-notice" data-testid="copy-notice">{copyNotice}</div>
-        {/if}
-
-        {#if createNeedsSignIn}
-          <div class="create-signin-guidance" data-testid="create-room-signin-guidance">
-            <p class="create-signin-text">
-              部屋を作成するにはサインインが必要です。
-            </p>
-            <Button
-              variant="tonal"
-              onclick={handleCreateSignIn}
-              disabled={isStartingSignIn}
-              data-testid="create-room-signin-button"
-            >
-              サインイン
+      </Card>
+    {:else}
+      <div class="logged-in-grid">
+        <!-- User Profile Bar -->
+        <Card variant="filled" class="home-card">
+          <div class="user-bar">
+            <div class="user-identity">
+              {#if currentUser.icon}
+                <img
+                  class="avatar-preview"
+                  src={api.downloadUrl(currentUser.icon)}
+                  alt={currentUser.dispname}
+                />
+              {:else}
+                <div class="avatar-fallback">
+                  {(currentUser.dispname || currentUser.username).slice(0, 1).toUpperCase()}
+                </div>
+              {/if}
+              <div class="user-meta">
+                <span class="user-dispname">{currentUser.dispname}</span>
+                <span class="user-handle">@{currentUser.username}</span>
+              </div>
+            </div>
+            <Button type="button" variant="outlined" disabled={busy} onclick={handleLogout}>
+              {#snippet start()}<Icon>logout</Icon>{/snippet}
+              ログアウト
             </Button>
           </div>
-        {/if}
+        </Card>
 
-        {#if createError}
-          <div class="create-error" role="alert" data-testid="create-room-error">
-            {createError}
+        <!-- Create Room & Direct Join -->
+        <Card variant="elevated" class="home-card">
+          <div class="card-stack">
+            <h2 class="section-title">部屋を作成・参加</h2>
+
+            <form class="inline-form" onsubmit={handleCreateRoom}>
+              <div class="grow-field">
+                <TextField
+                  label="新しい部屋の名前（任意）"
+                  variant="outlined"
+                  bind:value={newRoomName}
+                  placeholder="例: 狂気山脈 卓1"
+                  disabled={busy}
+                />
+              </div>
+              <Button type="submit" variant="filled" disabled={busy}>
+                {#snippet start()}<Icon>add</Icon>{/snippet}
+                新しい部屋を作成
+              </Button>
+              <input
+                bind:this={importZipInput}
+                type="file"
+                accept=".zip,application/zip"
+                class="hidden-file-input"
+                onchange={handleZipFileSelected}
+              />
+              <Button
+                type="button"
+                variant="tonal"
+                disabled={busy}
+                onclick={() => importZipInput?.click()}
+              >
+                {#snippet start()}<Icon>folder_zip</Icon>{/snippet}
+                部屋 ZIP から作成・移管
+              </Button>
+            </form>
+
+            <Divider />
+
+            <form class="inline-form" onsubmit={handleJoinById}>
+              <div class="grow-field">
+                <TextField
+                  label="部屋 ID で参加"
+                  variant="outlined"
+                  bind:value={joinRoomInput}
+                  placeholder="部屋 ID（32桁の16進数）または URL"
+                  disabled={busy}
+                />
+              </div>
+              <Button type="submit" variant="tonal" disabled={busy || !joinRoomInput.trim()}>
+                {#snippet start()}<Icon>meeting_room</Icon>{/snippet}
+                参加
+              </Button>
+            </form>
+
+            {#if roomError}
+              <div class="error-banner" role="alert">
+                <Icon>error</Icon>
+                <span>{roomError}</span>
+              </div>
+            {/if}
           </div>
-        {/if}
+        </Card>
 
-        <div class="dialog-actions">
-          <Button variant="text" onclick={closeCreateDialog} disabled={isCreating}>
-            キャンセル
-          </Button>
-          <Button
-            variant="filled"
-            onclick={handleJoinRoom}
-            disabled={isCreating || createNeedsSignIn}
-            aria-busy={isCreating}
-            data-testid="join-created-room-button"
-          >
-            {isCreating ? '作成中…' : '入室する'}
-          </Button>
-        </div>
+        <!-- Owned Rooms -->
+        <Card variant="outlined" class="home-card">
+          <div class="card-stack">
+            <div class="section-header-row">
+              <h2 class="section-title">所有している部屋</h2>
+              <IconButton
+                type="button"
+                variant="text"
+                aria-label="部屋一覧を更新"
+                disabled={roomsLoading}
+                onclick={refreshOwnedRooms}
+              >
+                <Icon>refresh</Icon>
+              </IconButton>
+            </div>
+
+            {#if roomsLoading}
+              <LinearProgress indeterminate />
+            {:else if ownedRooms.length === 0}
+              <p class="muted">まだ作成した部屋がありません。</p>
+            {:else}
+              <div class="room-cards-grid">
+                {#each ownedRooms as room (room.room_id)}
+                  <Card
+                    variant="outlined"
+                    class="room-item-card"
+                    headline={room.room_meta || '名称未設定の部屋'}
+                    supportingText={room.room_id}
+                    onclick={() => navigateToRoom(room.room_id)}
+                  >
+                    <div class="room-card-footer">
+                      <span class="room-open-hint">部屋を開く</span>
+                      <Icon>arrow_forward</Icon>
+                    </div>
+                  </Card>
+                {/each}
+              </div>
+            {/if}
+          </div>
+        </Card>
       </div>
+    {/if}
+  </div>
+
+  <Dialog bind:open={importDialogOpen} headline="部屋 ZIP のインポート・アカウント移管">
+    <div class="import-dialog-body">
+      <p class="muted">
+        <strong>{pendingZipName}</strong> に含まれるアカウント ID の割り当てを確認してください（作成者の管理者権限は自動で担保されます）。
+      </p>
+
+      {#each zipAccountEntries as row, idx (row.oldId)}
+        <div class="import-account-row">
+          <div class="import-account-source">
+            <span class="user-dispname">{row.oldName}</span>
+            <span class="user-handle">{row.oldId}</span>
+          </div>
+
+          <div class="import-account-actions">
+            <Button
+              type="button"
+              size="s"
+              variant={row.mode === 'self' ? 'tonal' : 'outlined'}
+              onclick={() => {
+                if (!currentUser) return;
+                row.mode = 'self';
+                row.targetId = currentUser.user_id.toLowerCase();
+                row.targetLabel = `${currentUser.dispname} (@${currentUser.username})`;
+                row.lookupError = null;
+              }}
+            >
+              自分に割り当て
+            </Button>
+            <Button
+              type="button"
+              size="s"
+              variant={row.mode === 'keep' ? 'tonal' : 'outlined'}
+              onclick={() => {
+                row.mode = 'keep';
+                row.targetId = row.oldId;
+                row.targetLabel = '';
+                row.lookupError = null;
+              }}
+            >
+              そのまま
+            </Button>
+            <Button
+              type="button"
+              size="s"
+              variant={row.mode === 'remove' ? 'tonal' : 'outlined'}
+              onclick={() => {
+                row.mode = 'remove';
+                row.targetId = '';
+                row.targetLabel = '';
+                row.lookupError = null;
+              }}
+            >
+              権限から除外
+            </Button>
+          </div>
+
+          <div class="import-lookup-row">
+            <TextField
+              label="別ユーザーに差し替え"
+              prefixText="@"
+              variant="outlined"
+              bind:value={row.lookupInput}
+              placeholder="username"
+              disabled={busy}
+            />
+            <Button
+              type="button"
+              size="s"
+              variant="tonal"
+              disabled={busy || !row.lookupInput.trim()}
+              onclick={() => void lookupMigrationUser(idx)}
+            >
+              検索
+            </Button>
+          </div>
+
+          {#if row.mode === 'lookup' && row.targetLabel}
+            <span class="helper-caption">割り当て先: {row.targetLabel}</span>
+          {:else if row.mode === 'self' && row.targetLabel}
+            <span class="helper-caption">割り当て先: {row.targetLabel}</span>
+          {/if}
+          {#if row.lookupError}
+            <span class="import-row-error">{row.lookupError}</span>
+          {/if}
+        </div>
+      {/each}
+
+      {#if importError}
+        <div class="error-banner" role="alert">
+          <Icon>error</Icon>
+          <span>{importError}</span>
+        </div>
+      {/if}
     </div>
-  {/if}
-</div>
+    {#snippet actions()}
+      <Button
+        type="button"
+        variant="outlined"
+        disabled={busy}
+        onclick={() => {
+          importDialogOpen = false;
+          pendingZipBytes = null;
+        }}
+      >
+        キャンセル
+      </Button>
+      <Button
+        type="button"
+        variant="filled"
+        disabled={busy}
+        onclick={() => void executeZipImport()}
+      >
+        インポートして作成
+      </Button>
+    {/snippet}
+  </Dialog>
+</main>
 
 <style>
-  .home-container {
-    position: relative;
-    min-height: 100vh;
-    display: flex;
-    flex-direction: column;
-    box-sizing: border-box;
-    background-color: var(--np-color-background);
+  .home-root {
+    min-height: 100dvh;
+    background: var(--np-color-background);
     color: var(--np-color-on-background);
-    font-family: Roboto, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
-    overflow-y: auto;
-  }
-  .brand-emblem {
     display: flex;
-    align-items: center;
     justify-content: center;
-    width: 40px;
-    height: 40px;
-    margin-inline-start: 8px;
-    border-radius: var(--np-shape-corner-medium);
-    background: var(--np-color-primary-container);
-    color: var(--np-color-on-primary-container);
-  }
-  .home-account-controls {
-    display: flex;
-    align-items: center;
-    justify-content: flex-end;
-    padding: 8px 16px 0;
-  }
-  .home-content-wrapper {
-    width: 100%;
-    max-width: 1120px;
-    margin: 0 auto;
-    padding: 20px 24px 112px;
+    padding: 2rem 1rem 4rem;
     box-sizing: border-box;
+  }
+
+  .home-shell {
+    width: 100%;
+    max-width: 44rem;
     display: flex;
     flex-direction: column;
-    gap: 24px;
+    gap: 1.5rem;
   }
-  .hero-banner {
+
+  .home-header {
     display: flex;
-    flex-wrap: wrap;
+    flex-direction: column;
     align-items: center;
+    gap: 0.5rem;
+    padding-top: 1rem;
+  }
+
+  .logo-wrap {
+    display: flex;
     justify-content: center;
-    gap: 20px;
-    padding: 16px 8px 8px;
   }
-  .hero-text-col {
-    flex: 1 1 480px;
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    gap: 10px;
-  }
-  .hero-brand {
-    display: flex;
-    flex-direction: column;
-    gap: 10px;
-    width: fit-content;
-    max-width: 100%;
-  }
-  /* Gradient underline spanning the logo width (replaces the old banner background). */
-  .hero-underline {
-    height: 7pt;
-    border-radius: var(--np-shape-corner-full);
-    background: linear-gradient(
-      90deg,
-      var(--np-color-primary) 0%,
-      var(--np-color-secondary) 55%,
-      var(--np-color-tertiary) 100%
-    );
-  }
-  .hero-logo {
-    max-width: 100%;
-    max-height: 144px;
-    width: auto;
+
+  .logo {
+    max-width: min(22rem, 80vw);
+    height: auto;
     object-fit: contain;
   }
-  /* Light mode (default): black logo. */
+
   .logo-dark {
     display: none;
   }
-  /* Dark mode: follow the OS unless the user forced a theme via data-theme. */
+
   @media (prefers-color-scheme: dark) {
     :global(:root:not([data-theme='light'])) .logo-light {
       display: none;
@@ -526,295 +961,247 @@
       display: block;
     }
   }
+
   :global(:root[data-theme='dark']) .logo-light {
     display: none;
   }
   :global(:root[data-theme='dark']) .logo-dark {
     display: block;
   }
-  .hero-badge {
-    display: inline-flex;
-    align-items: center;
-    gap: 6px;
-    width: fit-content;
-    padding: 4px 12px;
-    border-radius: var(--np-shape-corner-full);
-    background: var(--np-color-surface-container-lowest);
-    color: var(--np-color-primary);
-    font-size: 0.78rem;
-    font-weight: 600;
+  :global(:root[data-theme='light']) .logo-light {
+    display: block;
   }
-  .home-title {
+  :global(:root[data-theme='light']) .logo-dark {
+    display: none;
+  }
+
+  .subtitle {
     margin: 0;
-    font-size: 1.85rem;
-    font-weight: 800;
-    letter-spacing: -0.01em;
-    color: var(--np-color-on-primary-container);
-  }
-  .home-subtitle {
-    margin: 0;
-    font-size: 0.95rem;
-    line-height: 1.5;
-    color: var(--np-color-on-secondary-container);
-  }
-  .hero-stats-row {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 10px;
-    margin-top: 4px;
-  }
-  .stat-pill {
-    display: inline-flex;
-    align-items: center;
-    gap: 6px;
-    padding: 6px 12px;
-    border-radius: var(--np-shape-corner-medium);
-    background: color-mix(in srgb, var(--np-color-surface-container-lowest) 75%, transparent);
-    color: var(--np-color-on-surface);
-    font-size: 0.84rem;
-  }
-  .hero-action-col {
-    display: flex;
-    align-items: center;
-  }
-  .section-header-row {
-    display: flex;
-    align-items: baseline;
-    justify-content: space-between;
-    flex-wrap: wrap;
-    gap: 8px;
-  }
-  .section-heading {
-    margin: 0;
-    font-size: 1.3rem;
-    font-weight: 700;
-    color: var(--np-color-on-surface);
-  }
-  .section-caption {
-    font-size: 0.85rem;
+    font-size: 0.9375rem;
     color: var(--np-color-on-surface-variant);
-  }
-  .rooms-grid {
-    display: grid;
-    grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));
-    gap: 16px;
-  }
-  .no-rooms-card {
-    grid-column: 1 / -1;
-    padding: 48px 24px;
-    border-radius: var(--np-shape-corner-extra-large);
-    background: var(--np-color-surface-container-low);
-    border: 1px dashed var(--np-color-outline-variant);
-    display: flex;
-    flex-direction: column;
-    align-items: center;
     text-align: center;
-    gap: 10px;
-    color: var(--np-color-on-surface-variant);
   }
-  .empty-icon-circle {
-    width: 56px;
-    height: 56px;
-    border-radius: var(--np-shape-corner-full);
-    background: var(--np-color-secondary-container);
-    color: var(--np-color-on-secondary-container);
-    display: flex;
-    align-items: center;
-    justify-content: center;
-  }
-  .empty-title {
-    margin: 0;
-    font-size: 1.1rem;
-    font-weight: 600;
-    color: var(--np-color-on-surface);
-  }
-  .empty-subtext {
-    margin: 0;
-    max-width: 460px;
-    font-size: 0.88rem;
-    line-height: 1.5;
-  }
-  .room-card-wrapper {
-    cursor: pointer;
-    transition: transform var(--np-motion-expressive-fast-spatial, 200ms ease);
-    outline: none;
-    border-radius: var(--np-shape-corner-large, 16px);
-  }
-  .room-card-wrapper:hover {
-    transform: translateY(-2px);
-  }
-  .room-card-wrapper:focus-visible {
-    box-shadow: 0 0 0 3px var(--np-color-primary);
-  }
-  .room-card-body {
-    padding: 18px;
-    display: flex;
-    flex-direction: column;
-    gap: 12px;
-  }
-  .room-card-top {
-    display: flex;
-    align-items: center;
-    gap: 12px;
-  }
-  .room-avatar {
-    width: 44px;
-    height: 44px;
-    border-radius: var(--np-shape-corner-medium);
-    background: var(--np-color-primary-container);
-    color: var(--np-color-on-primary-container);
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    flex-shrink: 0;
-    overflow: hidden;
-  }
-  .room-avatar-img {
-    width: 100%;
-    height: 100%;
-    object-fit: cover;
-  }
-  .room-meta-chips {
-    display: flex;
-    align-items: center;
-    gap: 6px;
-    flex-wrap: wrap;
-  }
-  .room-owner-chip {
-    font-size: 0.72rem;
-    padding: 1px 6px;
-    border-radius: var(--np-shape-corner-full);
-    background: var(--np-color-surface-container-high);
-    color: var(--np-color-on-surface-variant);
-    font-family: monospace;
-  }
-  .room-title-group {
-    flex: 1;
-    min-width: 0;
-    display: flex;
-    flex-direction: column;
-    gap: 2px;
-  }
-  .room-card-name {
-    margin: 0;
-    font-size: 1.15rem;
-    font-weight: 700;
-    color: var(--np-color-on-surface);
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-  .room-id-chip {
-    font-size: 0.75rem;
-    color: var(--np-color-on-surface-variant);
-    font-family: monospace;
-  }
-  .room-meta-row {
-    display: flex;
-    align-items: center;
-    gap: 6px;
-    color: var(--np-color-on-surface-variant);
-    font-size: 0.84rem;
-  }
-  .room-card-date {
-    margin: 0;
-  }
-  .room-card-actions {
-    margin-top: 4px;
-    display: flex;
-    justify-content: flex-end;
-  }
-  .fab-container {
-    position: fixed;
-    right: 32px;
-    bottom: 32px;
-    z-index: 100;
-  }
-  .dialog-overlay {
-    position: fixed;
-    inset: 0;
-    background: var(--np-color-scrim, rgba(0, 0, 0, 0.32));
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    z-index: 1000;
-  }
-  .dialog-content {
-    background: var(--np-color-surface-container-high);
-    color: var(--np-color-on-surface);
-    padding: 28px;
-    border-radius: var(--np-shape-corner-extra-large);
-    width: 90%;
-    max-width: 520px;
-    box-shadow: var(--np-elevation-3);
-    display: flex;
-    flex-direction: column;
-    gap: 16px;
-  }
-  .dialog-header-centered {
-    margin: 0;
-    text-align: center;
-    font-size: 1.5rem;
-    font-weight: 700;
-    color: var(--np-color-on-surface);
-  }
-  .dialog-content :global(.dialog-text-field) {
+
+  :global(.home-card) {
     width: 100%;
   }
-  .url-copy-row {
+
+  .loading-box,
+  .card-stack {
     display: flex;
-    flex-direction: row;
-    gap: 8px;
-    align-items: center;
-    width: 100%;
+    flex-direction: column;
+    gap: 1rem;
+    padding: 1.25rem;
   }
-  .url-copy-row :global(.url-text-field) {
-    flex: 1;
-  }
-  .copy-notice {
-    font-size: 0.82rem;
-    color: var(--np-color-primary);
-    text-align: right;
-    font-weight: 600;
-  }
-  .create-signin-guidance {
+
+  .auth-form {
     display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 12px;
-    padding: 10px 14px;
+    flex-direction: column;
+    gap: 1rem;
+  }
+
+  .policy-note {
+    margin: 0;
+    padding: 0.75rem 1rem;
     border-radius: var(--np-shape-corner-medium);
     background: var(--np-color-surface-container-highest);
-    color: var(--np-color-on-surface);
+    color: var(--np-color-on-surface-variant);
+    font-size: 0.875rem;
   }
-  .create-signin-text {
+
+  .icon-upload-row {
+    display: flex;
+    align-items: center;
+    gap: 1rem;
+    flex-wrap: wrap;
+  }
+
+  .icon-preview-box {
+    flex: none;
+  }
+
+  .avatar-preview,
+  .avatar-placeholder,
+  .avatar-fallback {
+    width: 3rem;
+    height: 3rem;
+    border-radius: var(--np-shape-corner-full);
+    object-fit: cover;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    background: var(--np-color-primary-container);
+    color: var(--np-color-on-primary-container);
+    font-weight: 600;
+    font-size: 1.125rem;
+  }
+
+  .icon-upload-actions {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    flex-wrap: wrap;
+  }
+
+  .hidden-file-input {
+    display: none;
+  }
+
+  .helper-caption,
+  .muted {
     margin: 0;
-    font-size: 0.86rem;
-    line-height: 1.4;
+    font-size: 0.8125rem;
+    color: var(--np-color-on-surface-variant);
   }
-  .create-error {
-    padding: 10px 14px;
+
+  .error-banner {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    padding: 0.75rem 1rem;
     border-radius: var(--np-shape-corner-medium);
     background: var(--np-color-error-container);
     color: var(--np-color-on-error-container);
-    font-size: 0.86rem;
-    font-weight: 600;
-    line-height: 1.4;
+    font-size: 0.875rem;
   }
-  .dialog-warning-centered {
-    margin: 8px 0;
-    padding: 10px 14px;
+
+  .import-dialog-body {
+    display: flex;
+    flex-direction: column;
+    gap: 0.75rem;
+    min-width: min(84vw, 32rem);
+    max-height: 60vh;
+    overflow-y: auto;
+  }
+
+  .import-account-row {
+    display: flex;
+    flex-direction: column;
+    gap: 0.5rem;
+    padding: 0.75rem;
     border-radius: var(--np-shape-corner-medium);
-    background: var(--np-color-tertiary-container);
-    color: var(--np-color-on-tertiary-container);
-    text-align: center;
-    font-weight: 600;
-    font-size: 0.92rem;
+    background: var(--np-color-surface-container-low);
+    border: 1px solid var(--np-color-outline-variant);
   }
-  .dialog-actions {
+
+  .import-account-source {
+    display: flex;
+    flex-direction: column;
+    gap: 0.125rem;
+  }
+
+  .import-account-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.375rem;
+  }
+
+  .import-lookup-row {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+  }
+
+  .import-row-error {
+    font-size: 0.75rem;
+    color: var(--np-color-error);
+  }
+
+  .form-submit-row {
     display: flex;
     justify-content: flex-end;
-    gap: 8px;
-    margin-top: 8px;
+  }
+
+  .logged-in-grid {
+    display: flex;
+    flex-direction: column;
+    gap: 1rem;
+  }
+
+  .user-bar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 1rem;
+    padding: 1rem 1.25rem;
+    flex-wrap: wrap;
+  }
+
+  .user-identity {
+    display: flex;
+    align-items: center;
+    gap: 0.75rem;
+  }
+
+  .user-meta {
+    display: flex;
+    flex-direction: column;
+  }
+
+  .user-dispname {
+    font-size: 1rem;
+    font-weight: 600;
+    color: var(--np-color-on-surface);
+  }
+
+  .user-handle {
+    font-size: 0.8125rem;
+    color: var(--np-color-on-surface-variant);
+  }
+
+  .section-header-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+  }
+
+  .section-title {
+    margin: 0;
+    font-size: 1.0625rem;
+    font-weight: 600;
+    color: var(--np-color-on-surface);
+  }
+
+  .inline-form {
+    display: flex;
+    align-items: flex-start;
+    gap: 0.75rem;
+    flex-wrap: wrap;
+  }
+
+  .grow-field {
+    flex: 1 1 14rem;
+    display: flex;
+    flex-direction: column;
+  }
+
+  .room-cards-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(15rem, 1fr));
+    gap: 0.75rem;
+  }
+
+  :global(.room-item-card) {
+    cursor: pointer;
+    transition: transform var(--np-motion-expressive-fast-spatial, 180ms ease);
+  }
+
+  :global(.room-item-card:hover) {
+    transform: translateY(-1px);
+  }
+
+  .room-card-footer {
+    display: flex;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 0.25rem;
+    margin-top: 0.5rem;
+    color: var(--np-color-primary);
+    font-size: 0.875rem;
+    font-weight: 500;
+  }
+
+  .room-open-hint {
+    line-height: 1;
   }
 </style>

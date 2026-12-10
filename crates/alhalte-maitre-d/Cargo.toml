@@ -1,43 +1,39 @@
 [package]
 name = "alhalte-maitre-d"
 version = "0.1.0"
-edition = "2024"
-description = "Authentication, SQLite account/session management, and WebSocket room demuxer for Alhalte"
-repository = "https://github.com/kinoko0518/Alhalte"
+edition.workspace = true
+repository.workspace = true
+rust-version.workspace = true
 
 [dependencies]
-tin = { path = "../tin-rs" }
 alhalte-banquette = { path = "../alhalte-banquette" }
-axum = { version = "0.8", default-features = false, features = ["tokio", "http1", "http2", "json", "query", "form", "ws"] }
-tokio = { version = "1.43", features = ["full"] }
-tokio-util = { version = "0.7", features = ["codec"] }
+alhalte-cellar = { path = "../alhalte-cellar" }
+alhalte-core = { path = "../alhalte-core" }
+argon2 = "0.5"
+axum = { version = "0.8", features = ["macros"] }
+base64 = "0.22"
+bytes = "1"
+futures-util = "0.3"
+getrandom = "0.3"
+hex = "0.4"
+http = "1"
+jiff = "0.2"
 rusqlite = { version = "0.32", features = ["bundled"] }
 serde = { version = "1.0", features = ["derive"] }
-serde_json = "1.0"
-postcard = { version = "1.0", features = ["alloc"] }
+serde_json = "1"
 thiserror = "2.0"
-clap = { version = "4.5", features = ["derive", "env"] }
+tokio = { version = "1", features = ["rt", "sync", "time", "macros", "signal"] }
+tokio-stream = "0.1"
+toml = "0.8"
+tower = "0.5"
+tower-http = { version = "0.6", features = ["fs", "cors", "trace"] }
 tracing = "0.1"
-tracing-subscriber = { version = "0.3", features = ["env-filter"] }
-async-trait = "0.1"
-xxhash-rust = { version = "0.8", features = ["xxh64", "const_xxh64"] }
-bytes = "1.10"
-hex = "0.4"
-futures-util = { version = "0.3", features = ["sink"] }
-chrono = { version = "0.4", features = ["serde"] }
-blake3 = "1.5"
-zeroize = "1.8"
-reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
-rand = "0.8"
-tower = { version = "0.5", features = ["util"] }
-tower-http = { version = "0.6", features = ["trace", "cors", "fs"] }
-http = "1.2"
-argon2 = "0.5"
 
 [dev-dependencies]
-alhalte-cellar = { path = "../alhalte-cellar" }
-alhalte-restaurant = { path = "../alhalte-restaurant" }
 tempfile = "3"
-tokio-tungstenite = "0.26"
-http-body-util = "0.1"
-rusqlite = { version = "0.32", features = ["bundled"] }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "time"] }
+tower = { version = "0.5", features = ["util"] }
+zip = { version = "2", default-features = false }
+
+[lints]
+workspace = true

@@ -1,14 +1,31 @@
 [package]
 name = "alhalte-bistrot"
 version = "0.1.0"
-edition = "2024"
-description = "Restaurant.toml to systemd unit generator for Alhalte"
-repository = "https://github.com/kinoko0518/Alhalte"
+edition.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+
+[[bin]]
+name = "alht"
+path = "src/main.rs"
 
 [dependencies]
-alhalte-restaurant = { path = "../alhalte-restaurant" }
-clap = { version = "4.5", features = ["derive", "env"] }
+alhalte-banquette = { path = "../alhalte-banquette" }
+alhalte-cellar = { path = "../alhalte-cellar" }
+alhalte-core = { path = "../alhalte-core" }
+alhalte-maitre-d = { path = "../alhalte-maitre-d" }
+axum = "0.8"
+clap = { version = "4", features = ["derive"] }
+thiserror = "2.0"
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "signal", "net"] }
+tower-http = { version = "0.6", features = ["fs", "trace"] }
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 
 [dev-dependencies]
-age = { version = "0.11", features = ["armor"] }
 tempfile = "3"
+toml = "0.8"
+tower = { version = "0.5", features = ["util"] }
+
+[lints]
+workspace = true

@@ -1,6 +1,13 @@
 [workspace]
 resolver = "3"
-members = ["crates/*", "extensions/*"]
+members = [
+    "crates/alhalte-core",
+    "crates/alhalte-cellar",
+    "crates/alhalte-banquette",
+    "crates/alhalte-maitre-d",
+    "crates/alhalte-bistrot",
+    "crates/orfevre",
+]
 
 [workspace.package]
 edition = "2024"

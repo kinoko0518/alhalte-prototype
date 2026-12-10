@@ -1,0 +1,262 @@
+import type { AlhalteApi } from './api';
+import type { GenerastNode } from './types';
+
+/** A Jargon Luau script passed to `jargon_declare` / `jargon_execute`. */
+export interface JargonScript {
+  name: string;
+  code: string;
+}
+
+/** Supported official Jargon preset identifiers. */
+export type OfficialJargonId = 'coc6' | 'coc7' | 'emoklore' | 'cccl' | 'aozora';
+
+/** Metadata for an official Jargon script bundled under `/jargon/official/`. */
+export interface OfficialJargonPreset {
+  id: OfficialJargonId;
+  name: string;
+  label: string;
+  description: string;
+  url: string;
+}
+
+/** Official Jargon preset registry matching `jargon/official/*.luau`. */
+export const OFFICIAL_JARGON_PRESETS: Record<OfficialJargonId, OfficialJargonPreset> = {
+  coc6: {
+    id: 'coc6',
+    name: 'coc6',
+    label: 'クトゥルフ神話TRPG 第6版',
+    description: 'CoC6 判定 (CCB/CC/1D100<=目標値, SCCB シークレットダイス)',
+    url: '/jargon/official/coc6.luau',
+  },
+  coc7: {
+    id: 'coc7',
+    name: 'coc7',
+    label: '新クトゥルフ神話TRPG 第7版',
+    description: 'CoC7 判定 (CC/CCB ボーナス・ペナルティダイス対応)',
+    url: '/jargon/official/coc7.luau',
+  },
+  emoklore: {
+    id: 'emoklore',
+    name: 'emoklore',
+    label: 'エモクロアTRPG',
+    description: 'エモクロア判定 (nDM<=目標値)',
+    url: '/jargon/official/emoklore.luau',
+  },
+  cccl: {
+    id: 'cccl',
+    name: 'cccl',
+    label: '汎用ダイス・ステータス操作',
+    description: '汎用ダイスロール (2D6 等) および :HP-3 形式のステータス増減',
+    url: '/jargon/official/cccl.luau',
+  },
+  aozora: {
+    id: 'aozora',
+    name: 'aozora',
+    label: '青空文庫記法',
+    description: 'ルビ (｜漢字《かんじ》 / 漢字《かんじ》) と傍点 (《《強調》》)',
+    url: '/jargon/official/aozora.luau',
+  },
+};
+
+export interface JargonDeclareOptions {
+  speaker_state_prefix?: string;
+  scene_state_prefix?: string;
+}
+
+/** Input payload for `executeJargon` matching `jargon/vm/src/jargon_vm.cpp`. */
+export interface JargonExecuteInput {
+  input?: string;
+  ast?: GenerastNode[];
+  entropy?: string;
+  speaker_state_prefix?: string;
+  scene_state_prefix?: string;
+  world?: Record<string, unknown>;
+  denied_keys?: string[];
+  denied_prefixes?: string[];
+  step_limit?: number;
+}
+
+/** Output payload returned by `executeJargon`. */
+export interface JargonExecuteOutput {
+  ok: boolean;
+  ast: GenerastNode[];
+  deltas: Record<string, unknown>;
+  attributes: Record<string, unknown>;
+  error?: string;
+}
+
+interface EmscriptenJargonModule {
+  _malloc: (size: number) => number;
+  _free: (ptr: number) => void;
+  _jargon_declare: (reqPtr: number) => number;
+  _jargon_execute: (reqPtr: number) => number;
+  lengthBytesUTF8: (str: string) => number;
+  stringToUTF8: (str: string, outPtr: number, maxBytesToWrite: number) => void;
+  UTF8ToString: (ptr: number) => string;
+}
+
+let jargonModulePromise: Promise<EmscriptenJargonModule> | null = null;
+const officialCache = new Map<OfficialJargonId, JargonScript>();
+const cellarCache = new Map<string, JargonScript>();
+
+async function getJargonModule(): Promise<EmscriptenJargonModule> {
+  if (!jargonModulePromise) {
+    jargonModulePromise = (async () => {
+      // @ts-expect-error Emscripten generated ES6 module without .d.ts
+      const factoryMod = (await import('../wasm/jargon/jargon.js')) as unknown as {
+        default: (arg?: Record<string, unknown>) => Promise<EmscriptenJargonModule>;
+      };
+      const isNode =
+        typeof process !== 'undefined' && Boolean(process.versions && process.versions.node);
+      if (isNode) {
+        const fsName = 'node:fs';
+        const pathName = 'node:path';
+        const fs = (await import(/* @vite-ignore */ fsName)) as {
+          existsSync: (p: string) => boolean;
+        };
+        const path = (await import(/* @vite-ignore */ pathName)) as {
+          resolve: (...parts: string[]) => string;
+        };
+        const candidates = [
+          path.resolve(process.cwd(), 'src/wasm/jargon/jargon.wasm'),
+          path.resolve(process.cwd(), 'web/alhalte-argenterie/src/wasm/jargon/jargon.wasm'),
+        ];
+        const wasmPath = candidates.find((p) => fs.existsSync(p));
+        if (wasmPath) {
+          return factoryMod.default({ locateFile: () => wasmPath });
+        }
+      }
+      return factoryMod.default();
+    })();
+  }
+  return jargonModulePromise;
+}
+
+function callWasmFn<T>(
+  mod: EmscriptenJargonModule,
+  fn: (ptr: number) => number,
+  reqObj: unknown,
+): T {
+  const json = JSON.stringify(reqObj);
+  const len = mod.lengthBytesUTF8(json) + 1;
+  const ptr = mod._malloc(len);
+  try {
+    mod.stringToUTF8(json, ptr, len);
+    const outPtr = fn(ptr);
+    const outStr = mod.UTF8ToString(outPtr);
+    return JSON.parse(outStr) as T;
+  } finally {
+    mod._free(ptr);
+  }
+}
+
+function normalizeScripts(scripts: (string | JargonScript)[]): JargonScript[] {
+  return scripts.map((s, idx) =>
+    typeof s === 'string' ? { name: `script_${idx}`, code: s } : s,
+  );
+}
+
+/**
+ * Runs Jargon pre-send declaration (`_jargon_declare`) to discover all state keys
+ * (`me.status.*`, `me.secret.pepper`, `here.*`, etc.) that must be snapshotted.
+ */
+export async function declareJargon(
+  scripts: (string | JargonScript)[],
+  content: string,
+  options: JargonDeclareOptions = {},
+): Promise<string[]> {
+  if (scripts.length === 0) return [];
+  const mod = await getJargonModule();
+  const res = callWasmFn<{ ok: boolean; keys?: string[]; error?: string }>(
+    mod,
+    mod._jargon_declare,
+    {
+      scripts: normalizeScripts(scripts),
+      input: content,
+      ...options,
+    },
+  );
+  if (!res.ok) {
+    throw new Error(res.error ?? 'jargon_declare failed');
+  }
+  return Array.isArray(res.keys) ? res.keys : [];
+}
+
+/**
+ * Executes a deterministic Jargon script pipeline (`_jargon_execute`) against
+ * `(content/ast, lock world, entropy)` and returns `(ast, deltas, attributes)`.
+ */
+export async function executeJargon(
+  scripts: (string | JargonScript)[],
+  input: JargonExecuteInput,
+): Promise<JargonExecuteOutput> {
+  if (scripts.length === 0) {
+    const ast: GenerastNode[] = input.ast ?? [{ type: 'Text', text: input.input ?? '' }];
+    return {
+      ok: true,
+      ast,
+      deltas: {},
+      attributes: {},
+    };
+  }
+  const mod = await getJargonModule();
+  const res = callWasmFn<Partial<JargonExecuteOutput>>(mod, mod._jargon_execute, {
+    scripts: normalizeScripts(scripts),
+    ...input,
+  });
+  if (!res.ok) {
+    throw new Error(res.error ?? 'jargon_execute failed');
+  }
+  return {
+    ok: true,
+    ast: Array.isArray(res.ast) ? res.ast : [],
+    deltas: res.deltas && typeof res.deltas === 'object' ? res.deltas : {},
+    attributes: res.attributes && typeof res.attributes === 'object' ? res.attributes : {},
+  };
+}
+
+/** Loads an official Jargon preset from `/jargon/official/<id>.luau` with caching. */
+export async function loadOfficialJargon(
+  preset: OfficialJargonId,
+  fetchImpl: typeof fetch = globalThis.fetch,
+): Promise<JargonScript> {
+  const cached = officialCache.get(preset);
+  if (cached) return cached;
+
+  const info = OFFICIAL_JARGON_PRESETS[preset];
+  if (!info) {
+    throw new Error(`Unknown official Jargon preset: ${preset}`);
+  }
+  const res = await fetchImpl(info.url, { credentials: 'include' });
+  if (!res.ok) {
+    throw new Error(`Failed to fetch official Jargon '${preset}' (${res.status})`);
+  }
+  const code = await res.text();
+  const script: JargonScript = { name: info.name, code };
+  officialCache.set(preset, script);
+  return script;
+}
+
+/** Loads a custom Jargon script stored as a `cellar` tin with caching. */
+export async function loadCellarJargon(
+  tinId: string,
+  api: AlhalteApi,
+  name?: string,
+): Promise<JargonScript> {
+  const cached = cellarCache.get(tinId);
+  if (cached) return cached;
+
+  const bytes = await api.download(tinId);
+  const code = new TextDecoder().decode(bytes);
+  const script: JargonScript = { name: name ?? `tin_${tinId.slice(0, 8)}`, code };
+  cellarCache.set(tinId, script);
+  return script;
+}
+
+/** Loads multiple official Jargon presets in pipeline order. */
+export async function loadJargonPresets(
+  presets: OfficialJargonId[],
+  fetchImpl: typeof fetch = globalThis.fetch,
+): Promise<JargonScript[]> {
+  return Promise.all(presets.map((p) => loadOfficialJargon(p, fetchImpl)));
+}
