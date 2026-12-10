@@ -1,7 +1,6 @@
 <script lang="ts">
-  import { onMount } from 'svelte';
+  import { onMount } from "svelte";
   import {
-    AppBar,
     Button,
     Card,
     Dialog,
@@ -10,15 +9,14 @@
     IconButton,
     LinearProgress,
     MenuItem,
-    SegmentedButton,
     Snackbar,
     TextField,
-  } from 'noph-ui';
-  import { Icon } from 'noph-ui/icons';
-  import logoBlack from '../../../assets/logo-black.png';
-  import logoWhite from '../../../assets/logo-white.png';
-  import { AlhalteApi, AlhalteApiError } from '../../lib/api';
-  import { buildDefaultRoomZip } from '../../lib/orfevre';
+  } from "noph-ui";
+  import { Icon } from "noph-ui/icons";
+  import logoBlack from "../../../assets/logo-black.png";
+  import logoWhite from "../../../assets/logo-white.png";
+  import { AlhalteApi, AlhalteApiError } from "../../lib/api";
+  import { buildDefaultRoomZip } from "../../lib/orfevre";
   import {
     BINDING_LOBBY_LOG_PREFIX,
     BINDING_LOBBY_ROOMDATA,
@@ -32,11 +30,17 @@
     formatAddress64,
     parseManifestRecord,
     serializeManifest,
-  } from '../../lib/roomStore.svelte';
-  import type { RequirementResponse, RoomSummary, SessionInfo } from '../../lib/types';
-  import { usePortrait } from '../../utils/viewport.svelte';
-  import AdaptiveMenu from '../ui/AdaptiveMenu.svelte';
-  import HomeZipImportDialog from './HomeZipImportDialog.svelte';
+  } from "../../lib/roomStore.svelte";
+  import type {
+    RequirementResponse,
+    RoomSummary,
+    SessionInfo,
+  } from "../../lib/types";
+  import { usePortrait } from "../../utils/viewport.svelte";
+  import AdaptiveMenu from "../ui/AdaptiveMenu.svelte";
+  import AccountSettingsDialog from "./AccountSettingsDialog.svelte";
+  import AuthScreen from "./AuthScreen.svelte";
+  import HomeZipImportDialog from "./HomeZipImportDialog.svelte";
 
   interface Props {
     api?: AlhalteApi;
@@ -52,67 +56,48 @@
   let currentUser = $state<SessionInfo | null>(null);
   let allowRegister = $state(true);
   let requirement = $state<RequirementResponse | null>(null);
-  let authMode = $state<'login' | 'register'>('login');
-
-  // Auth form fields
-  let username = $state('');
-  let password = $state('');
-  let dispname = $state('');
-  let iconBase64 = $state<string | undefined>(undefined);
-  let iconPreviewUrl = $state<string | null>(null);
-  let iconFileInput = $state<HTMLInputElement | undefined>(undefined);
-  let authError = $state<string | null>(null);
 
   // Logged-in room management fields
   let ownedRooms = $state<RoomSummary[]>([]);
   let roomsLoading = $state(false);
   let roomError = $state<string | null>(null);
 
-  // AppBar account menu state
+  // Topbar account menu & settings dialog state
   let accountAnchorEl = $state<HTMLElement | undefined>(undefined);
   let accountMenuOpen = $state(false);
   let wasAccountMenuOpenOnDown = false;
+  let accountSettingsOpen = $state(false);
 
   // Create room dialog state
   let createDialogOpen = $state(false);
-  let newRoomName = $state('');
+  let newRoomName = $state("");
   let createError = $state<string | null>(null);
   let importZipInput = $state<HTMLInputElement | undefined>(undefined);
-  let zipImportDialog = $state<ReturnType<typeof HomeZipImportDialog> | undefined>(undefined);
-
-  // Join by ID / URL dialog state
-  let joinDialogOpen = $state(false);
-  let joinRoomInput = $state('');
-  let joinError = $state<string | null>(null);
+  let zipImportDialog = $state<
+    ReturnType<typeof HomeZipImportDialog> | undefined
+  >(undefined);
 
   // Safe room deletion dialog state
   let deleteDialogOpen = $state(false);
   let deleteTargetRoom = $state<RoomSummary | null>(null);
-  let deleteConfirmInput = $state('');
+  let deleteConfirmInput = $state("");
   let deletingRoom = $state(false);
   let deleteError = $state<string | null>(null);
 
   // Toast snackbar state
   let toastOpen = $state(false);
-  let toastMessage = $state('');
-
-  const USERNAME_REGEX = /^[a-z0-9_]{3,32}$/;
-
-  const usernameIssues = $derived.by(() => {
-    const trimmed = username.trim();
-    if (!trimmed) return [];
-    if (!USERNAME_REGEX.test(trimmed)) {
-      return [{ message: '半角小文字英数字とアンダースコア（3〜32文字）で入力してください' }];
-    }
-    return [];
-  });
+  let toastMessage = $state("");
 
   const deleteRoomLabel = $derived(
-    deleteTargetRoom ? deleteTargetRoom.room_meta.trim() || deleteTargetRoom.room_id.slice(0, 8) : '',
+    deleteTargetRoom
+      ? deleteTargetRoom.room_meta.trim() || deleteTargetRoom.room_id
+      : "",
   );
 
   const expectedDeleteConfirm = $derived(
-    currentUser && deleteTargetRoom ? `${currentUser.username}/${deleteRoomLabel}` : '',
+    currentUser && deleteTargetRoom
+      ? `${currentUser.username}/${deleteRoomLabel}`
+      : "",
   );
 
   function showToast(message: string): void {
@@ -121,15 +106,15 @@
   }
 
   function roomDisplayName(room: RoomSummary): string {
-    return room.room_meta.trim() || '名称未設定の部屋';
+    return room.room_meta.trim() || "名称未設定の部屋";
   }
 
   function extractRoomId(raw: string): string {
     const trimmed = raw.trim();
-    if (!trimmed) return '';
-    const match = /\/banquette\/([a-fA-F0-9]+)/.exec(trimmed);
-    if (match) return match[1].toLowerCase();
-    return trimmed.toLowerCase();
+    if (!trimmed) return "";
+    const match = /\/banquette\/([A-Za-z0-9_-]{9})/.exec(trimmed);
+    if (match) return match[1];
+    return trimmed;
   }
 
   function navigateToRoom(roomId: string): void {
@@ -137,69 +122,9 @@
     if (!cleanId) return;
     if (onNavigateRoom) {
       onNavigateRoom(cleanId);
-    } else if (typeof window !== 'undefined') {
+    } else if (typeof window !== "undefined") {
       window.location.assign(`/banquette/${encodeURIComponent(cleanId)}`);
     }
-  }
-
-  async function encodeIconToWebpBase64(
-    file: File,
-  ): Promise<{ base64: string; dataUrl: string }> {
-    const size = 512;
-    const canvas = document.createElement('canvas');
-    canvas.width = size;
-    canvas.height = size;
-    const ctx = canvas.getContext('2d');
-    if (!ctx) {
-      throw new Error('Canvas 2D context is not available');
-    }
-
-    const objectUrl = URL.createObjectURL(file);
-    try {
-      const img = await new Promise<HTMLImageElement>((resolve, reject) => {
-        const el = new Image();
-        el.onload = () => resolve(el);
-        el.onerror = () => reject(new Error('画像の読み込みに失敗しました'));
-        el.src = objectUrl;
-      });
-
-      const srcW = img.naturalWidth || img.width || size;
-      const srcH = img.naturalHeight || img.height || size;
-      const side = Math.min(srcW, srcH);
-      const sx = (srcW - side) / 2;
-      const sy = (srcH - side) / 2;
-
-      ctx.clearRect(0, 0, size, size);
-      ctx.drawImage(img, sx, sy, side, side, 0, 0, size, size);
-
-      const dataUrl = canvas.toDataURL('image/webp', 0.8);
-      const commaIdx = dataUrl.indexOf(',');
-      const base64 = commaIdx >= 0 ? dataUrl.slice(commaIdx + 1) : dataUrl;
-      return { base64, dataUrl };
-    } finally {
-      URL.revokeObjectURL(objectUrl);
-    }
-  }
-
-  async function handleIconFileChange(event: Event): Promise<void> {
-    const input = event.currentTarget as HTMLInputElement;
-    const file = input.files?.[0];
-    if (!file) return;
-    authError = null;
-    try {
-      const { base64, dataUrl } = await encodeIconToWebpBase64(file);
-      iconBase64 = base64;
-      iconPreviewUrl = dataUrl;
-    } catch (err) {
-      authError = err instanceof Error ? err.message : 'アイコン画像の変換に失敗しました';
-    } finally {
-      input.value = '';
-    }
-  }
-
-  function clearIcon(): void {
-    iconBase64 = undefined;
-    iconPreviewUrl = null;
   }
 
   async function refreshOwnedRooms(): Promise<void> {
@@ -208,7 +133,8 @@
     try {
       ownedRooms = await api.listRooms();
     } catch (err) {
-      roomError = err instanceof Error ? err.message : '部屋一覧の取得に失敗しました';
+      roomError =
+        err instanceof Error ? err.message : "部屋一覧の取得に失敗しました";
     } finally {
       roomsLoading = false;
     }
@@ -216,25 +142,23 @@
 
   async function loadInitialSession(): Promise<void> {
     initializing = true;
-    authError = null;
     try {
       const [curResult, reqResult] = await Promise.allSettled([
         api.current(),
         api.getRequirement(),
       ]);
 
-      if (reqResult.status === 'fulfilled') {
+      if (reqResult.status === "fulfilled") {
         requirement = reqResult.value;
         allowRegister = true;
       } else {
         const reason = reqResult.reason;
         if (reason instanceof AlhalteApiError && reason.status === 403) {
           allowRegister = false;
-          authMode = 'login';
         }
       }
 
-      if (curResult.status === 'fulfilled') {
+      if (curResult.status === "fulfilled") {
         currentUser = curResult.value;
         await refreshOwnedRooms();
       } else {
@@ -249,60 +173,9 @@
     void loadInitialSession();
   });
 
-  async function handleAuthSubmit(event: SubmitEvent): Promise<void> {
-    event.preventDefault();
-    authError = null;
-
-    const cleanUser = username.trim();
-    if (!USERNAME_REGEX.test(cleanUser)) {
-      authError = 'ユーザ名は半角小文字英数字とアンダースコア（3〜32文字）で入力してください';
-      return;
-    }
-    if (!password) {
-      authError = 'パスワードを入力してください';
-      return;
-    }
-    if (authMode === 'register' && !dispname.trim()) {
-      authError = '表示名を入力してください';
-      return;
-    }
-
-    busy = true;
-    try {
-      if (authMode === 'register') {
-        if (!allowRegister) {
-          authError = '新規アカウント作成は現在無効です';
-          return;
-        }
-        await api.register({
-          username: cleanUser,
-          password,
-          dispname: dispname.trim(),
-          ...(iconBase64 ? { icon: iconBase64 } : {}),
-        });
-      }
-
-      const session = await api.auth(cleanUser, password);
-      currentUser = session;
-      password = '';
-      await refreshOwnedRooms();
-    } catch (err) {
-      if (err instanceof AlhalteApiError) {
-        if (err.status === 401) {
-          authError = 'ユーザ名またはパスワードが正しくありません';
-        } else if (err.status === 403) {
-          authError = 'この操作は許可されていません';
-        } else if (err.status === 409) {
-          authError = 'このユーザ名は既に使用されています';
-        } else {
-          authError = err.body || err.message;
-        }
-      } else {
-        authError = err instanceof Error ? err.message : '認証に失敗しました';
-      }
-    } finally {
-      busy = false;
-    }
+  async function handleAuthenticated(session: SessionInfo): Promise<void> {
+    currentUser = session;
+    await refreshOwnedRooms();
   }
 
   function handleAccountPointerDown(): void {
@@ -328,7 +201,8 @@
       currentUser = null;
       ownedRooms = [];
     } catch (err) {
-      roomError = err instanceof Error ? err.message : 'ログアウトに失敗しました';
+      roomError =
+        err instanceof Error ? err.message : "ログアウトに失敗しました";
     } finally {
       busy = false;
     }
@@ -341,15 +215,23 @@
   ): Promise<void> {
     const records = await api.listManifests(roomId);
     const rootRecord = records.find(
-      (r) => r.manifest_id.toLowerCase().padStart(8, '0') === ROOT_MANIFEST_ID,
+      (r) => r.manifest_id.toLowerCase().padStart(8, "0") === ROOT_MANIFEST_ID,
     );
     if (!rootRecord) return;
 
     const parsed = parseManifestRecord(rootRecord);
-    const hasLobbyRoomData = parsed.states.some((s) => s.binding === BINDING_LOBBY_ROOMDATA);
-    const hasTabletop = parsed.states.some((s) => s.binding === BINDING_SCENE_TABLETOP);
-    const hasMainLog = parsed.channels.some((c) => c.binding.startsWith(BINDING_SCENE_LOG_PREFIX));
-    const hasLobbyLogs = parsed.channels.some((c) => c.binding.startsWith(BINDING_LOBBY_LOG_PREFIX));
+    const hasLobbyRoomData = parsed.states.some(
+      (s) => s.binding === BINDING_LOBBY_ROOMDATA,
+    );
+    const hasTabletop = parsed.states.some(
+      (s) => s.binding === BINDING_SCENE_TABLETOP,
+    );
+    const hasMainLog = parsed.channels.some((c) =>
+      c.binding.startsWith(BINDING_SCENE_LOG_PREFIX),
+    );
+    const hasLobbyLogs = parsed.channels.some((c) =>
+      c.binding.startsWith(BINDING_LOBBY_LOG_PREFIX),
+    );
 
     const uid = ownerId.toLowerCase();
     let roomDataPtr =
@@ -368,8 +250,10 @@
         ptr: c.ptr,
         auth: c.auth,
       }));
-      let nextStatePtr = nextStates.reduce((max, s) => Math.max(max, s.ptr), 0) + 1;
-      let nextChanPtr = nextChannels.reduce((max, c) => Math.max(max, c.ptr), 0) + 1;
+      let nextStatePtr =
+        nextStates.reduce((max, s) => Math.max(max, s.ptr), 0) + 1;
+      let nextChanPtr =
+        nextChannels.reduce((max, c) => Math.max(max, c.ptr), 0) + 1;
 
       if (!hasLobbyRoomData) {
         roomDataPtr = nextStatePtr++;
@@ -384,14 +268,20 @@
         nextStates.push({
           binding: BINDING_SCENE_TABLETOP,
           ptr: tabletopPtr,
-          auth: { default: PERM_READ_WRITE, users: uid ? { [uid]: PERM_ALL } : {} },
+          auth: {
+            default: PERM_READ_WRITE,
+            users: uid ? { [uid]: PERM_ALL } : {},
+          },
         });
       }
       if (!hasMainLog) {
         nextChannels.push({
           binding: `${BINDING_SCENE_LOG_PREFIX}シーン`,
           ptr: nextChanPtr++,
-          auth: { default: PERM_READ_WRITE, users: uid ? { [uid]: PERM_ALL } : {} },
+          auth: {
+            default: PERM_READ_WRITE,
+            users: uid ? { [uid]: PERM_ALL } : {},
+          },
         });
       }
       if (!hasLobbyLogs) {
@@ -399,12 +289,18 @@
           {
             binding: `${BINDING_LOBBY_LOG_PREFIX}雑談`,
             ptr: nextChanPtr++,
-            auth: { default: PERM_READ_WRITE, users: uid ? { [uid]: PERM_ALL } : {} },
+            auth: {
+              default: PERM_READ_WRITE,
+              users: uid ? { [uid]: PERM_ALL } : {},
+            },
           },
           {
             binding: `${BINDING_LOBBY_LOG_PREFIX}情報`,
             ptr: nextChanPtr++,
-            auth: { default: PERM_READ_WRITE, users: uid ? { [uid]: PERM_ALL } : {} },
+            auth: {
+              default: PERM_READ_WRITE,
+              users: uid ? { [uid]: PERM_ALL } : {},
+            },
           },
         );
       }
@@ -425,19 +321,27 @@
     }
 
     if (roomDataPtr > 0) {
-      await api.mutateState(roomId, formatAddress64(ROOT_MANIFEST_ID, roomDataPtr), {
-        name: title,
-        'jargon.presets': JSON.stringify(['coc6', 'cccl', 'aozora']),
-        'jargon.custom_tins': JSON.stringify([]),
-      });
+      await api.mutateState(
+        roomId,
+        formatAddress64(ROOT_MANIFEST_ID, roomDataPtr),
+        {
+          name: title,
+          "jargon.presets": JSON.stringify(["coc6", "cccl", "aozora"]),
+          "jargon.custom_tins": JSON.stringify([]),
+        },
+      );
     }
     if (tabletopPtr > 0) {
-      await api.mutateState(roomId, formatAddress64(ROOT_MANIFEST_ID, tabletopPtr), {});
+      await api.mutateState(
+        roomId,
+        formatAddress64(ROOT_MANIFEST_ID, tabletopPtr),
+        {},
+      );
     }
   }
 
   function openCreateDialog(): void {
-    newRoomName = '';
+    newRoomName = "";
     createError = null;
     createDialogOpen = true;
   }
@@ -447,7 +351,7 @@
     if (!currentUser || busy) return;
     busy = true;
     createError = null;
-    const title = newRoomName.trim() || '新しい部屋';
+    const title = newRoomName.trim() || "新しい部屋";
     try {
       let roomId: string;
       try {
@@ -461,7 +365,11 @@
         const res = await api.newRoom(title);
         roomId = res.room_id;
         try {
-          await initializeLobbyManifestIfNeeded(roomId, title, currentUser.user_id);
+          await initializeLobbyManifestIfNeeded(
+            roomId,
+            title,
+            currentUser.user_id,
+          );
         } catch {
           // Non-fatal in minimal mock
         }
@@ -470,9 +378,10 @@
       navigateToRoom(roomId);
     } catch (err) {
       if (err instanceof AlhalteApiError && err.status === 403) {
-        createError = '部屋の作成が許可されていません（room-policy = private）';
+        createError = "部屋の作成が許可されていません";
       } else {
-        createError = err instanceof Error ? err.message : '部屋の作成に失敗しました';
+        createError =
+          err instanceof Error ? err.message : "部屋の作成に失敗しました";
       }
     } finally {
       busy = false;
@@ -482,34 +391,16 @@
   async function handleZipFileSelected(event: Event): Promise<void> {
     const input = event.currentTarget as HTMLInputElement;
     const file = input.files?.[0];
-    input.value = '';
+    input.value = "";
     if (!file || !currentUser) return;
     createDialogOpen = false;
     roomError = null;
     await zipImportDialog?.startFromFile(file);
   }
 
-  function openJoinDialog(): void {
-    joinRoomInput = '';
-    joinError = null;
-    joinDialogOpen = true;
-  }
-
-  function handleJoinById(event?: SubmitEvent): void {
-    event?.preventDefault();
-    const id = extractRoomId(joinRoomInput);
-    if (!id) {
-      joinError = '部屋 ID または URL を入力してください';
-      return;
-    }
-    joinError = null;
-    joinDialogOpen = false;
-    navigateToRoom(id);
-  }
-
   function openDeleteDialog(room: RoomSummary): void {
     deleteTargetRoom = room;
-    deleteConfirmInput = '';
+    deleteConfirmInput = "";
     deleteError = null;
     deleteDialogOpen = true;
   }
@@ -532,13 +423,14 @@
       ownedRooms = ownedRooms.filter((r) => r.room_id !== target.room_id);
       deleteDialogOpen = false;
       deleteTargetRoom = null;
-      deleteConfirmInput = '';
+      deleteConfirmInput = "";
       showToast(`「${label}」を削除しました`);
     } catch (err) {
       if (err instanceof AlhalteApiError) {
         deleteError = err.body || err.message;
       } else {
-        deleteError = err instanceof Error ? err.message : '部屋の削除に失敗しました';
+        deleteError =
+          err instanceof Error ? err.message : "部屋の削除に失敗しました";
       }
     } finally {
       deletingRoom = false;
@@ -546,15 +438,21 @@
   }
 </script>
 
-{#snippet appBarLeading()}
-  <div class="brand-emblem" aria-hidden="true">
-    <Icon>castle</Icon>
-  </div>
+{#snippet fabAddIcon()}
+  <Icon>add</Icon>
 {/snippet}
 
-{#snippet appBarTrailing()}
-  {#if currentUser}
-    <div class="home-account-controls">
+{#if initializing || !currentUser}
+  <AuthScreen
+    {api}
+    {initializing}
+    {allowRegister}
+    {requirement}
+    onAuthenticated={handleAuthenticated}
+  />
+{:else}
+  <div class="home-container" data-testid="home-screen">
+    <header class="home-topbar">
       <IconButton
         bind:element={accountAnchorEl}
         type="button"
@@ -565,168 +463,19 @@
       >
         {#if currentUser.icon}
           <img
-            class="appbar-avatar-img"
+            class="topbar-avatar-img"
             src={api.downloadUrl(currentUser.icon)}
             alt={currentUser.dispname}
           />
         {:else}
-          <span class="appbar-avatar-fallback" aria-hidden="true">
-            {(currentUser.dispname || currentUser.username).slice(0, 1).toUpperCase()}
+          <span class="topbar-avatar-fallback" aria-hidden="true">
+            {(currentUser.dispname || currentUser.username)
+              .slice(0, 1)
+              .toUpperCase()}
           </span>
         {/if}
       </IconButton>
-    </div>
-  {/if}
-{/snippet}
-
-{#snippet fabAddIcon()}
-  <Icon>add</Icon>
-{/snippet}
-
-{#if initializing || !currentUser}
-  <main class="auth-root">
-    <div class="auth-shell">
-      <header class="auth-header">
-        <div class="logo-wrap">
-          <img class="logo logo-light" src={logoBlack} alt="Alhalte Argenterie" />
-          <img class="logo logo-dark" src={logoWhite} alt="Alhalte Argenterie" />
-        </div>
-        <p class="subtitle">シーンを第一級概念として扱うセルフホスト型 VTT</p>
-      </header>
-
-      {#if initializing}
-        <Card variant="elevated" class="home-card">
-          <div class="loading-box">
-            <LinearProgress indeterminate />
-            <span class="muted">セッションを確認中...</span>
-          </div>
-        </Card>
-      {:else}
-        <Card variant="elevated" class="home-card">
-          <div class="card-stack">
-            <SegmentedButton
-              name="home-auth-mode"
-              bind:group={authMode}
-              options={[
-                { value: 'login', label: 'ログイン' },
-                {
-                  value: 'register',
-                  label: 'アカウント作成',
-                  disabled: !allowRegister,
-                },
-              ]}
-            />
-
-            {#if !allowRegister}
-              <p class="policy-note">
-                このサーバーでは新規アカウント登録が無効化されています（account-policy = private）。
-              </p>
-            {/if}
-
-            <form class="auth-form" onsubmit={handleAuthSubmit}>
-              <TextField
-                label="ユーザ名"
-                prefixText="@"
-                variant="outlined"
-                bind:value={username}
-                issues={usernameIssues}
-                supportingText={requirement?.login.username ?? '小文字英数字と _（3〜32文字）'}
-                autocomplete="username"
-                required
-                disabled={busy}
-              />
-
-              <TextField
-                label="パスワード"
-                type="password"
-                variant="outlined"
-                bind:value={password}
-                autocomplete={authMode === 'register' ? 'new-password' : 'current-password'}
-                required
-                disabled={busy}
-              />
-
-              {#if authMode === 'register'}
-                <TextField
-                  label="表示名"
-                  variant="outlined"
-                  bind:value={dispname}
-                  required
-                  disabled={busy}
-                />
-
-                <div class="icon-upload-row">
-                  <div class="icon-preview-box">
-                    {#if iconPreviewUrl}
-                      <img class="avatar-preview" src={iconPreviewUrl} alt="アイコンプレビュー" />
-                    {:else}
-                      <div class="avatar-placeholder">
-                        <Icon>account_circle</Icon>
-                      </div>
-                    {/if}
-                  </div>
-                  <div class="icon-upload-actions">
-                    <input
-                      bind:this={iconFileInput}
-                      type="file"
-                      accept="image/*"
-                      class="hidden-file-input"
-                      onchange={handleIconFileChange}
-                    />
-                    <Button
-                      type="button"
-                      variant="tonal"
-                      disabled={busy}
-                      onclick={() => iconFileInput?.click()}
-                    >
-                      {#snippet start()}<Icon>upload</Icon>{/snippet}
-                      アイコンを選択（任意）
-                    </Button>
-                    {#if iconPreviewUrl}
-                      <IconButton
-                        type="button"
-                        variant="text"
-                        aria-label="アイコンをクリア"
-                        onclick={clearIcon}
-                      >
-                        <Icon>close</Icon>
-                      </IconButton>
-                    {/if}
-                    <span class="helper-caption">512×512 WebP (品質 0.8) に変換されます</span>
-                  </div>
-                </div>
-              {/if}
-
-              {#if authError}
-                <div class="error-banner" role="alert">
-                  <Icon>error</Icon>
-                  <span>{authError}</span>
-                </div>
-              {/if}
-
-              <div class="form-submit-row">
-                <Button type="submit" variant="filled" disabled={busy}>
-                  {#snippet start()}
-                    <Icon>{authMode === 'register' ? 'person_add' : 'login'}</Icon>
-                  {/snippet}
-                  {authMode === 'register' ? 'アカウントを作成してログイン' : 'ログイン'}
-                </Button>
-              </div>
-            </form>
-          </div>
-        </Card>
-      {/if}
-    </div>
-  </main>
-{:else}
-  <div class="home-container" data-testid="home-screen">
-    <AppBar
-      variant="small"
-      headline="Alhalte"
-      subtitle="Self-Hosted TRPG Virtual Tabletop"
-      leading={appBarLeading}
-      trailing={appBarTrailing}
-    />
+    </header>
 
     <div class="home-content-wrapper">
       <!-- Expressive Hero Banner -->
@@ -740,21 +489,6 @@
 
       <div class="section-header-row">
         <h2 class="section-heading">所有している部屋</h2>
-        <div class="section-actions">
-          <Button type="button" variant="tonal" size="s" onclick={openJoinDialog}>
-            {#snippet start()}<Icon>meeting_room</Icon>{/snippet}
-            部屋 ID で参加
-          </Button>
-          <IconButton
-            type="button"
-            variant="text"
-            aria-label="部屋一覧を更新"
-            disabled={roomsLoading}
-            onclick={refreshOwnedRooms}
-          >
-            <Icon>refresh</Icon>
-          </IconButton>
-        </div>
       </div>
 
       {#if roomError}
@@ -775,9 +509,6 @@
               <Icon>meeting_room</Icon>
             </div>
             <p class="empty-title">まだ作成した部屋がありません</p>
-            <p class="empty-subtext">
-              右下の「部屋の新規作成」ボタンから新しい部屋を作成するか、「部屋 ID で参加」から招待された部屋に入室してください。
-            </p>
           </div>
         {:else}
           {#each ownedRooms as room (room.room_id)}
@@ -788,7 +519,7 @@
               tabindex="0"
               onclick={() => navigateToRoom(room.room_id)}
               onkeydown={(e) => {
-                if (e.key === 'Enter' || e.key === ' ') {
+                if (e.key === "Enter" || e.key === " ") {
                   e.preventDefault();
                   navigateToRoom(room.room_id);
                 }
@@ -803,8 +534,12 @@
                     <div class="room-title-group">
                       <h3 class="room-card-name">{roomDisplayName(room)}</h3>
                       <div class="room-meta-chips">
-                        <span class="room-id-chip">ID: {room.room_id.slice(0, 8)}</span>
-                        <span class="room-owner-chip">@{currentUser.username}</span>
+                        <span class="room-id-chip">
+                          ID: {room.room_id}
+                        </span>
+                        <span class="room-owner-chip">
+                          @{currentUser.username}
+                        </span>
                       </div>
                     </div>
                     <IconButton
@@ -860,13 +595,24 @@
       portrait={portrait.current}
       headline="アカウント"
       placement="bottom-end"
-      options={{ offset: 6, estimatedWidth: 220, estimatedHeight: 160 }}
+      options={{ offset: 6, estimatedWidth: 220, estimatedHeight: 200 }}
     >
       <div class="account-menu-header">
         <span class="account-menu-dispname">{currentUser.dispname}</span>
         <span class="account-menu-username">@{currentUser.username}</span>
       </div>
       <Divider />
+      <MenuItem
+        onclick={() => {
+          accountMenuOpen = false;
+          accountSettingsOpen = true;
+        }}
+      >
+        {#snippet start()}
+          <Icon>manage_accounts</Icon>
+        {/snippet}
+        アカウント設定
+      </MenuItem>
       <MenuItem onclick={handleLogout}>
         {#snippet start()}
           <Icon>logout</Icon>
@@ -875,13 +621,24 @@
       </MenuItem>
     </AdaptiveMenu>
 
+    <!-- Account Settings Dialog -->
+    <AccountSettingsDialog
+      bind:open={accountSettingsOpen}
+      {api}
+      user={currentUser}
+      onUpdated={(updated) => {
+        currentUser = updated;
+        showToast("アカウント設定を保存しました");
+      }}
+    />
+
     <!-- Create Room Dialog -->
     <Dialog bind:open={createDialogOpen} headline="部屋の作成">
       <form class="dialog-form" onsubmit={handleCreateRoom}>
         <TextField
           variant="outlined"
-          label="ルーム名"
-          placeholder="例: 狂気山脈 卓1"
+          label="部屋名"
+          placeholder="新しい部屋"
           bind:value={newRoomName}
           disabled={busy}
           class="dialog-text-field"
@@ -890,7 +647,9 @@
         <Divider />
 
         <div class="zip-import-row">
-          <span class="zip-import-label">バックアップやテンプレート ZIP から作成・移管</span>
+          <span class="zip-import-label">
+            バックアップやテンプレート ZIP から作成・移管
+          </span>
           <input
             bind:this={importZipInput}
             type="file"
@@ -938,44 +697,6 @@
       {/snippet}
     </Dialog>
 
-    <!-- Join by ID / URL Dialog -->
-    <Dialog bind:open={joinDialogOpen} headline="部屋 ID で参加">
-      <form class="dialog-form" onsubmit={handleJoinById}>
-        <TextField
-          variant="outlined"
-          label="部屋 ID または URL"
-          placeholder="32桁の16進数 または /banquette/..."
-          bind:value={joinRoomInput}
-          class="dialog-text-field"
-        />
-        {#if joinError}
-          <div class="error-banner" role="alert">
-            <Icon>error</Icon>
-            <span>{joinError}</span>
-          </div>
-        {/if}
-      </form>
-      {#snippet actions()}
-        <Button
-          type="button"
-          variant="outlined"
-          onclick={() => {
-            joinDialogOpen = false;
-          }}
-        >
-          キャンセル
-        </Button>
-        <Button
-          type="button"
-          variant="filled"
-          disabled={!joinRoomInput.trim()}
-          onclick={() => handleJoinById()}
-        >
-          参加
-        </Button>
-      {/snippet}
-    </Dialog>
-
     <!-- Safe Room Deletion Dialog -->
     <Dialog
       bind:open={deleteDialogOpen}
@@ -983,7 +704,7 @@
       onclose={() => {
         if (!deletingRoom) {
           deleteTargetRoom = null;
-          deleteConfirmInput = '';
+          deleteConfirmInput = "";
           deleteError = null;
         }
       }}
@@ -991,9 +712,7 @@
       <div class="dialog-form">
         <div class="error-banner" role="alert">
           <Icon>warning</Icon>
-          <span>
-            この操作は取り消せません。部屋のログ・シーン・状態データがすべて完全に削除されます。
-          </span>
+          <span> この操作は取り消せません！ </span>
         </div>
 
         <p class="delete-confirm-prompt">
@@ -1033,7 +752,9 @@
           type="button"
           variant="filled"
           class="destructive-confirm-btn"
-          disabled={deletingRoom || !expectedDeleteConfirm || deleteConfirmInput !== expectedDeleteConfirm}
+          disabled={deletingRoom ||
+            !expectedDeleteConfirm ||
+            deleteConfirmInput !== expectedDeleteConfirm}
           onclick={() => void handleConfirmDelete()}
         >
           削除する
@@ -1064,146 +785,25 @@
   }
 
   @media (prefers-color-scheme: dark) {
-    :global(:root:not([data-theme='light'])) .logo-light {
+    :global(:root:not([data-theme="light"])) .logo-light {
       display: none;
     }
-    :global(:root:not([data-theme='light'])) .logo-dark {
+    :global(:root:not([data-theme="light"])) .logo-dark {
       display: block;
     }
   }
 
-  :global(:root[data-theme='dark']) .logo-light {
+  :global(:root[data-theme="dark"]) .logo-light {
     display: none;
   }
-  :global(:root[data-theme='dark']) .logo-dark {
+  :global(:root[data-theme="dark"]) .logo-dark {
     display: block;
   }
-  :global(:root[data-theme='light']) .logo-light {
+  :global(:root[data-theme="light"]) .logo-light {
     display: block;
   }
-  :global(:root[data-theme='light']) .logo-dark {
+  :global(:root[data-theme="light"]) .logo-dark {
     display: none;
-  }
-
-  /* Unauthenticated Login / Register view */
-  .auth-root {
-    min-height: 100dvh;
-    background: var(--np-color-background);
-    color: var(--np-color-on-background);
-    display: flex;
-    justify-content: center;
-    padding: 2rem 1rem 4rem;
-    box-sizing: border-box;
-  }
-
-  .auth-shell {
-    width: 100%;
-    max-width: 44rem;
-    display: flex;
-    flex-direction: column;
-    gap: 1.5rem;
-  }
-
-  .auth-header {
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    gap: 0.5rem;
-    padding-top: 1rem;
-  }
-
-  .logo-wrap {
-    display: flex;
-    justify-content: center;
-  }
-
-  .logo {
-    max-width: min(22rem, 80vw);
-    height: auto;
-    object-fit: contain;
-  }
-
-  .subtitle {
-    margin: 0;
-    font-size: 0.9375rem;
-    color: var(--np-color-on-surface-variant);
-    text-align: center;
-  }
-
-  :global(.home-card) {
-    width: 100%;
-  }
-
-  .loading-box,
-  .card-stack {
-    display: flex;
-    flex-direction: column;
-    gap: 1rem;
-    padding: 1.25rem;
-  }
-
-  .auth-form {
-    display: flex;
-    flex-direction: column;
-    gap: 1rem;
-  }
-
-  .policy-note {
-    margin: 0;
-    padding: 0.75rem 1rem;
-    border-radius: var(--np-shape-corner-medium);
-    background: var(--np-color-surface-container-highest);
-    color: var(--np-color-on-surface-variant);
-    font-size: 0.875rem;
-  }
-
-  .icon-upload-row {
-    display: flex;
-    align-items: center;
-    gap: 1rem;
-    flex-wrap: wrap;
-  }
-
-  .icon-preview-box {
-    flex: none;
-  }
-
-  .avatar-preview,
-  .avatar-placeholder {
-    width: 3rem;
-    height: 3rem;
-    border-radius: var(--np-shape-corner-full);
-    object-fit: cover;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    background: var(--np-color-primary-container);
-    color: var(--np-color-on-primary-container);
-    font-weight: 600;
-    font-size: 1.125rem;
-  }
-
-  .icon-upload-actions {
-    display: flex;
-    align-items: center;
-    gap: 0.5rem;
-    flex-wrap: wrap;
-  }
-
-  .hidden-file-input {
-    display: none;
-  }
-
-  .helper-caption,
-  .muted {
-    margin: 0;
-    font-size: 0.8125rem;
-    color: var(--np-color-on-surface-variant);
-  }
-
-  .form-submit-row {
-    display: flex;
-    justify-content: flex-end;
   }
 
   /* Logged-in M3 Expressive Home screen */
@@ -1218,26 +818,15 @@
     overflow-y: auto;
   }
 
-  .brand-emblem {
+  .home-topbar {
     display: flex;
     align-items: center;
-    justify-content: center;
-    width: 40px;
-    height: 40px;
-    margin-inline-start: 8px;
-    border-radius: var(--np-shape-corner-medium);
-    background: var(--np-color-primary-container);
-    color: var(--np-color-on-primary-container);
+    justify-content: flex-end;
+    padding: 12px 20px 0;
   }
 
-  .home-account-controls {
-    display: flex;
-    align-items: center;
-    padding-inline-end: 8px;
-  }
-
-  .appbar-avatar-img,
-  .appbar-avatar-fallback {
+  .topbar-avatar-img,
+  .topbar-avatar-fallback {
     width: 32px;
     height: 32px;
     border-radius: var(--np-shape-corner-full);
@@ -1273,7 +862,7 @@
     width: 100%;
     max-width: 1120px;
     margin: 0 auto;
-    padding: 20px 24px 112px;
+    padding: 8px 24px 112px;
     box-sizing: border-box;
     display: flex;
     flex-direction: column;
@@ -1330,12 +919,6 @@
     color: var(--np-color-on-surface);
   }
 
-  .section-actions {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-  }
-
   .rooms-grid {
     display: grid;
     grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));
@@ -1376,13 +959,6 @@
     font-size: 1.1rem;
     font-weight: 600;
     color: var(--np-color-on-surface);
-  }
-
-  .empty-subtext {
-    margin: 0;
-    max-width: 460px;
-    font-size: 0.88rem;
-    line-height: 1.5;
   }
 
   .room-card-wrapper {
@@ -1476,6 +1052,10 @@
     right: 32px;
     bottom: 32px;
     z-index: 100;
+  }
+
+  .hidden-file-input {
+    display: none;
   }
 
   .error-banner {

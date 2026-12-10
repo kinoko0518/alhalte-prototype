@@ -6,6 +6,7 @@
   import { parseTinMeta, resolveCharacterIconUrl, resolveInitial } from '../../lib/resolvers';
   import { createRoomStore, getScenePieceCharacterIds } from '../../lib/roomStore.svelte';
   import type { BackgroundImage, CharacterView, FieldPanelItem, FieldPieceItem } from '../../lib/types';
+  import AccountSettingsDialog from '../Home/AccountSettingsDialog.svelte';
   import AssetPickerModal from './AssetPickerModal.svelte';
   import CharacterEditModal from './CharacterEditModal.svelte';
   import CharacterIsland from './CharacterIsland.svelte';
@@ -41,6 +42,7 @@
   let audioEl = $state<HTMLAudioElement | undefined>(undefined);
 
   // Modals & Popovers
+  let accountSettingsOpen = $state(false);
   let roomSettingsOpen = $state(false);
   let sceneSplitOpen = $state(false);
   let logMetroOpen = $state(false);
@@ -433,6 +435,9 @@
           }}
           onSelectBackground={handleSelectBackground}
           onStopBgm={handleStopBgm}
+          onOpenAccountSettings={() => {
+            accountSettingsOpen = true;
+          }}
           onSignIn={() => onNavigateHome?.()}
           onSignOut={handleSignOut}
         />
@@ -506,6 +511,18 @@
       roomSettingsOpen = false;
     }}
   />
+
+  {#if store.currentUser}
+    <AccountSettingsDialog
+      bind:open={accountSettingsOpen}
+      {api}
+      user={store.currentUser}
+      onUpdated={async () => {
+        await store.initialize();
+        showToast('アカウント設定を保存しました');
+      }}
+    />
+  {/if}
 
   <SceneSplitModal
     bind:open={sceneSplitOpen}

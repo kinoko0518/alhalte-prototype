@@ -332,6 +332,83 @@ describe('AlhalteApi (api.ts)', () => {
     expect(calls[2].init.credentials).toBe('include');
     expect((calls[2].init.headers as Record<string, string>)['X-Alhalte-CSRF']).toBe('1');
   });
+
+  // spec: PUT /maitre-d/account (updateAccount dispname & icon)
+  it('sends PUT /maitre-d/account with application/toml and parses SessionInfo', async () => {
+    const calls: Array<{ url: string; init: RequestInit }> = [];
+    const newIconTin = 'a'.repeat(64);
+    let callIndex = 0;
+
+    const mockFetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      calls.push({ url, init: init ?? {} });
+      callIndex += 1;
+
+      if (url.endsWith('/maitre-d/account')) {
+        if (callIndex === 1) {
+          return new Response(
+            stringifyToml({
+              user_id: '11111111111111111111111111111111',
+              username: 'alice',
+              dispname: 'Alice Updated',
+              icon: newIconTin,
+              expired_at: 1900001000,
+            }),
+            { status: 200, headers: { 'Content-Type': 'application/toml' } },
+          );
+        }
+        return new Response(
+          stringifyToml({
+            user_id: '11111111111111111111111111111111',
+            username: 'alice',
+            dispname: 'Alice NoIcon',
+            expired_at: 1900002000,
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/toml' } },
+        );
+      }
+      return new Response('', { status: 404 });
+    });
+
+    const api = new AlhalteApi({ baseUrl: 'https://vtt.example', fetchImpl: mockFetch as typeof fetch });
+
+    const updatedWithIcon = await api.updateAccount({
+      dispname: 'Alice Updated',
+      icon: 'UklGRg==',
+    });
+    expect(updatedWithIcon).toEqual({
+      user_id: '11111111111111111111111111111111',
+      username: 'alice',
+      dispname: 'Alice Updated',
+      icon: newIconTin,
+      expired_at: 1900001000,
+    });
+    expect(calls[0].url).toBe('https://vtt.example/maitre-d/account');
+    expect(calls[0].init.method).toBe('PUT');
+    expect(calls[0].init.credentials).toBe('include');
+    const firstHeaders = calls[0].init.headers as Record<string, string>;
+    expect(firstHeaders['Content-Type']).toBe('application/toml; charset=utf-8');
+    expect(firstHeaders['X-Alhalte-CSRF']).toBe('1');
+    expect(parseToml(String(calls[0].init.body))).toEqual({
+      dispname: 'Alice Updated',
+      icon: 'UklGRg==',
+    });
+
+    const clearedIcon = await api.updateAccount({
+      dispname: 'Alice NoIcon',
+      icon: '',
+    });
+    expect(clearedIcon).toEqual({
+      user_id: '11111111111111111111111111111111',
+      username: 'alice',
+      dispname: 'Alice NoIcon',
+      expired_at: 1900002000,
+    });
+    expect(parseToml(String(calls[1].init.body))).toEqual({
+      dispname: 'Alice NoIcon',
+      icon: '',
+    });
+  });
 });
 
 describe('Material You theme extraction (materialYou.ts)', () => {

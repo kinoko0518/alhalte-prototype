@@ -4,7 +4,6 @@
     Card,
     Dialog,
     Divider,
-    IconButton,
     LinearProgress,
     MenuItem,
     SegmentedButton,
@@ -408,16 +407,6 @@
           {#snippet start()}<Icon>cloud_upload</Icon>{/snippet}
           ファイルをアップロード
         </Button>
-
-        <IconButton
-          type="button"
-          variant="tonal"
-          aria-label="アセット一覧を再読み込み"
-          disabled={loading}
-          onclick={() => loadTins()}
-        >
-          <Icon>refresh</Icon>
-        </IconButton>
       </div>
 
       <SegmentedButton

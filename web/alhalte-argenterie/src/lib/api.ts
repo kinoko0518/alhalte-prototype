@@ -283,6 +283,22 @@ export class AlhalteApi {
     await this.request('POST', '/maitre-d/logout');
   }
 
+  /** `PUT {base}/maitre-d/account` */
+  async updateAccount(input: { dispname?: string; icon?: string }): Promise<SessionInfo> {
+    const body: Record<string, unknown> = {};
+    if (input.dispname !== undefined) {
+      body.dispname = input.dispname;
+    }
+    if (input.icon !== undefined) {
+      body.icon = input.icon;
+    }
+    const parsed = await this.sendToml('PUT', '/maitre-d/account', body);
+    return {
+      ...parseUserProfile(parsed),
+      expired_at: toNumber(parsed.expired_at),
+    };
+  }
+
   /** `POST {base}/maitre-d/new-room` */
   async newRoom(roomMeta?: string): Promise<{ room_id: string }> {
     const parsed = await this.sendToml('POST', '/maitre-d/new-room', {

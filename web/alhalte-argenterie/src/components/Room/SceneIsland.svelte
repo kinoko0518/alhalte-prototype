@@ -39,6 +39,7 @@
     onOpenAssetPicker?: (kind: 'audio' | 'image') => void;
     onSelectBackground?: (bgi: BackgroundImage | null) => void | Promise<void>;
     onStopBgm?: () => void | Promise<void>;
+    onOpenAccountSettings?: () => void;
     onSignIn?: () => void;
     onSignOut?: () => void | Promise<void>;
   }
@@ -57,6 +58,7 @@
     onOpenAssetPicker,
     onSelectBackground: _onSelectBackground,
     onStopBgm,
+    onOpenAccountSettings,
     onSignIn,
     onSignOut,
   }: Props = $props();
@@ -338,6 +340,17 @@
         <span class="account-username">@{store.currentUser.username}</span>
       </div>
       <Divider />
+      <MenuItem
+        onclick={() => {
+          popoverOpen = false;
+          onOpenAccountSettings?.();
+        }}
+      >
+        {#snippet start()}
+          <Icon>manage_accounts</Icon>
+        {/snippet}
+        アカウント設定
+      </MenuItem>
       <MenuItem onclick={handleSignOut}>
         {#snippet start()}
           <Icon>logout</Icon>

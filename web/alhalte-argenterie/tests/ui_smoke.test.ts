@@ -39,13 +39,14 @@ describe('Argenterie App routing & UI smoke tests', () => {
     target.remove();
   });
 
-  it('mounts RoomView on route /banquette/{32hex}', () => {
+  // spec: 9-char Base64URL RoomId routing (/banquette/{9char})
+  it('mounts RoomView on route /banquette/AbCdEf12_', () => {
     const target = document.createElement('div');
     document.body.appendChild(target);
     const instance = mount(App, {
       target,
       props: {
-        initialPath: '/banquette/0123456789abcdef0123456789abcdef',
+        initialPath: '/banquette/AbCdEf12_',
         api: createMockApi(),
       },
     });

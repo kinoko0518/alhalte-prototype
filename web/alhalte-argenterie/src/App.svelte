@@ -12,8 +12,8 @@
   let { initialPath, api = new AlhalteApi() }: Props = $props();
 
   function parseRoomFromPath(pathname: string): string | null {
-    const m = /^\/banquette\/([0-9a-fA-F]{32})\/?$/.exec(pathname);
-    return m ? m[1].toLowerCase() : null;
+    const m = /^\/banquette\/([A-Za-z0-9_-]{9})\/?$/.exec(pathname);
+    return m ? m[1] : null;
   }
 
   let navOverride = $state<string | null>(null);
