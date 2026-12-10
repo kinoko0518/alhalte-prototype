@@ -10,8 +10,6 @@
     speaker?: string;
     replyTo?: string;
     attachments: string[];
-    se?: string;
-    cutin?: string;
   }
 
   /** Payload passed to `onCreateTab` when creating a local or global log tab. */
@@ -40,8 +38,6 @@
     downloadUrl?: (tin: string) => string;
     replyToHead?: string | undefined;
     pendingAttachments?: string[];
-    pendingSe?: string | undefined;
-    pendingCutin?: string | undefined;
     attachmentNames?: Record<string, string>;
     onClose?: () => void;
     onSelectTab?: (addrHex: string) => void;
@@ -53,8 +49,6 @@
     onAttachFile?: () => void | string | string[] | Promise<void | string | string[]>;
     onOpenSceneSplit?: () => void;
     onOpenMetro?: (anchorEl?: HTMLElement) => void;
-    onAddSe?: () => void | string | Promise<void | string>;
-    onAddCutin?: () => void | string | Promise<void | string>;
   }
 </script>
 
@@ -107,8 +101,6 @@
     downloadUrl = (tin: string) => `/cellar/${encodeURIComponent(tin)}/download`,
     replyToHead = $bindable<string | undefined>(undefined),
     pendingAttachments = $bindable<string[]>([]),
-    pendingSe = $bindable<string | undefined>(undefined),
-    pendingCutin = $bindable<string | undefined>(undefined),
     attachmentNames = {},
     onClose,
     onSelectTab,
@@ -120,8 +112,6 @@
     onAttachFile,
     onOpenSceneSplit,
     onOpenMetro,
-    onAddSe,
-    onAddCutin,
   }: LogPanelProps = $props();
 
   // ===========================================================================
@@ -781,6 +771,8 @@
   let composerText = $state('');
   let composerFocused = $state(false);
   let composerFrameEl = $state<HTMLDivElement | undefined>(undefined);
+  let composerInputAreaEl = $state<HTMLDivElement | undefined>(undefined);
+  let composerPlusAreaEl = $state<HTMLDivElement | undefined>(undefined);
   let composerInputEl = $state<HTMLTextAreaElement | undefined>(undefined);
   let sendingMessage = $state(false);
 
@@ -807,8 +799,6 @@
       composerText.length > 0 ||
       Boolean(replyToHead) ||
       pendingAttachments.length > 0 ||
-      Boolean(pendingSe) ||
-      Boolean(pendingCutin) ||
       editingSpeakerName ||
       charMenuOpen ||
       plusMenuOpen,
@@ -817,11 +807,81 @@
   const canSend = $derived(
     !sendingMessage &&
       canWriteActiveTab &&
-      (composerText.trim().length > 0 ||
-        pendingAttachments.length > 0 ||
-        Boolean(pendingSe) ||
-        Boolean(pendingCutin)),
+      (composerText.trim().length > 0 || pendingAttachments.length > 0),
   );
+
+  // M3 Expressive FLIP animation between compact (1-row pill) and expanded (2-row) composer
+  let prevComposerExpanded: boolean | null = null;
+  let composerFlipSnapshot: {
+    frameHeight: number;
+    rects: Array<[HTMLElement, DOMRect]>;
+  } | null = null;
+  let activeComposerAnims: Animation[] = [];
+
+  $effect.pre(() => {
+    const expanded = isComposerExpanded;
+    if (prevComposerExpanded !== null && prevComposerExpanded !== expanded && composerFrameEl) {
+      const targets = [composerInputAreaEl, composerPlusAreaEl, charPillEl].filter(
+        (el): el is HTMLDivElement => Boolean(el),
+      );
+      composerFlipSnapshot = {
+        frameHeight: composerFrameEl.getBoundingClientRect().height,
+        rects: targets.map((el) => [el, el.getBoundingClientRect()]),
+      };
+    }
+    prevComposerExpanded = expanded;
+  });
+
+  $effect(() => {
+    const _expanded = isComposerExpanded;
+    const snap = composerFlipSnapshot;
+    composerFlipSnapshot = null;
+    if (!snap || !composerFrameEl || typeof window === 'undefined') return;
+    if (window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) return;
+    if (typeof composerFrameEl.animate !== 'function') return;
+
+    for (const anim of activeComposerAnims) {
+      anim.cancel();
+    }
+    activeComposerAnims = [];
+
+    // M3 Expressive default-spatial spring curve (matches --np-motion-expressive-default-spatial)
+    const spatialTiming: KeyframeAnimationOptions = {
+      duration: 420,
+      easing: 'cubic-bezier(0.38, 1.21, 0.22, 1)',
+    };
+
+    const nextFrameHeight = composerFrameEl.getBoundingClientRect().height;
+    if (Math.abs(snap.frameHeight - nextFrameHeight) > 1) {
+      activeComposerAnims.push(
+        composerFrameEl.animate(
+          [
+            { height: `${snap.frameHeight}px`, overflow: 'hidden' },
+            { height: `${nextFrameHeight}px`, overflow: 'hidden' },
+          ],
+          spatialTiming,
+        ),
+      );
+    }
+
+    for (const [el, prevRect] of snap.rects) {
+      if (typeof el.animate !== 'function') continue;
+      const nextRect = el.getBoundingClientRect();
+      const dx = prevRect.left - nextRect.left;
+      const dy = prevRect.top - nextRect.top;
+      if (Math.abs(dx) > 0.5 || Math.abs(dy) > 0.5) {
+        activeComposerAnims.push(
+          el.animate(
+            [
+              { transform: `translate(${dx}px, ${dy}px)` },
+              { transform: 'translate(0, 0)' },
+            ],
+            spatialTiming,
+          ),
+        );
+      }
+    }
+  });
 
   $effect(() => {
     const _text = composerText;
@@ -959,28 +1019,10 @@
     onOpenSceneSplit?.();
   }
 
-  async function handleAddSe(): Promise<void> {
-    plusMenuOpen = false;
-    const res = await onAddSe?.();
-    if (typeof res === 'string' && res.length > 0) {
-      pendingSe = res;
-    }
-  }
-
-  async function handleAddCutin(): Promise<void> {
-    plusMenuOpen = false;
-    const res = await onAddCutin?.();
-    if (typeof res === 'string' && res.length > 0) {
-      pendingCutin = res;
-    }
-  }
-
   async function handleSend(): Promise<void> {
     if (!canSend) return;
     const text = composerText;
     const attachments = [...pendingAttachments];
-    const se = pendingSe;
-    const cutin = pendingCutin;
     const replyTo = replyToHead;
     const override = speakerOverride || undefined;
 
@@ -994,14 +1036,10 @@
         speaker: override,
         replyTo,
         attachments,
-        se,
-        cutin,
       });
       composerText = '';
       replyToHead = undefined;
       pendingAttachments = [];
-      pendingSe = undefined;
-      pendingCutin = undefined;
       if (typeof document !== 'undefined' && document.activeElement !== composerInputEl) {
         composerFocused = false;
       }
@@ -1229,21 +1267,6 @@
                   </div>
                 {/if}
 
-                {#if msg.se || msg.cutin}
-                  <div class="message-media-badges">
-                    {#if msg.se}
-                      <AssistChip label={`SE: ${msg.se}`} variant="outlined">
-                        {#snippet icon()}<Icon>music_note</Icon>{/snippet}
-                      </AssistChip>
-                    {/if}
-                    {#if msg.cutin}
-                      <AssistChip label={`カットイン: ${msg.cutin}`} variant="outlined">
-                        {#snippet icon()}<Icon>movie</Icon>{/snippet}
-                      </AssistChip>
-                    {/if}
-                  </div>
-                {/if}
-
                 {#if msg.attachments.length > 0}
                   <div class="message-attachments">
                     {#each msg.attachments as rawAtt (rawAtt)}
@@ -1326,7 +1349,7 @@
         </div>
       {/if}
 
-      {#if parsedPendingAttachments.length > 0 || pendingSe || pendingCutin}
+      {#if parsedPendingAttachments.length > 0}
         <div class="composer-pending-chips">
           {#each parsedPendingAttachments as att (att.raw)}
             <InputChip
@@ -1337,36 +1360,18 @@
               {#snippet icon()}<Icon>attach_file</Icon>{/snippet}
             </InputChip>
           {/each}
-          {#if pendingSe}
-            <InputChip
-              label={`SE: ${pendingSe}`}
-              removeAriaLabel="効果音を削除"
-              onremove={() => (pendingSe = undefined)}
-            >
-              {#snippet icon()}<Icon>music_note</Icon>{/snippet}
-            </InputChip>
-          {/if}
-          {#if pendingCutin}
-            <InputChip
-              label={`カットイン: ${pendingCutin}`}
-              removeAriaLabel="カットインを削除"
-              onremove={() => (pendingCutin = undefined)}
-            >
-              {#snippet icon()}<Icon>movie</Icon>{/snippet}
-            </InputChip>
-          {/if}
         </div>
       {/if}
 
       <div
-        class="composer-frame"
+        class={['composer-frame', isComposerExpanded && 'composer-frame-expanded']}
         bind:this={composerFrameEl}
         onfocusin={() => (composerFocused = true)}
         onfocusout={handleComposerFocusOut}
       >
         <div class={['composer-grid', isComposerExpanded && 'composer-expanded']}>
           <!-- Text input (kept mounted across compact <-> expanded to preserve focus & IME) -->
-          <div class="composer-input-area">
+          <div class="composer-input-area" bind:this={composerInputAreaEl}>
             <textarea
               bind:this={composerInputEl}
               bind:value={composerText}
@@ -1385,7 +1390,7 @@
           </div>
 
           <!-- Plus action button -->
-          <div class="composer-plus-area">
+          <div class="composer-plus-area" bind:this={composerPlusAreaEl}>
             <IconButton
               bind:element={plusBtnEl}
               width="default"
@@ -1427,28 +1432,30 @@
             </IconButton>
 
             {#if isComposerExpanded}
-              {#if editingSpeakerName}
-                <div class="char-pill-name-edit">
-                  <TextField
-                    variant="outlined"
-                    bind:value={speakerDraft}
-                    bind:inputElement={speakerInputEl}
-                    aria-label="一時発言者名"
-                    placeholder={baseSpeakerName}
-                    onblur={commitSpeakerName}
-                    onkeydown={handleSpeakerKeydown}
-                  />
-                </div>
-              {:else}
-                <Button
-                  variant="text"
-                  size="xs"
-                  onclick={startEditingSpeakerName}
-                  class="char-pill-name-btn"
-                >
-                  {effectiveSpeakerName}
-                </Button>
-              {/if}
+              <div class="char-pill-name-wrap">
+                {#if editingSpeakerName}
+                  <div class="char-pill-name-edit">
+                    <TextField
+                      variant="outlined"
+                      bind:value={speakerDraft}
+                      bind:inputElement={speakerInputEl}
+                      aria-label="一時発言者名"
+                      placeholder={baseSpeakerName}
+                      onblur={commitSpeakerName}
+                      onkeydown={handleSpeakerKeydown}
+                    />
+                  </div>
+                {:else}
+                  <Button
+                    variant="text"
+                    size="xs"
+                    onclick={startEditingSpeakerName}
+                    class="char-pill-name-btn"
+                  >
+                    {effectiveSpeakerName}
+                  </Button>
+                {/if}
+              </div>
             {/if}
           </div>
 
@@ -1569,9 +1576,16 @@
   >
     {@render panelBody()}
   </Sheet>
-{:else if open}
-  <aside class="log-panel-docked" aria-label="ログパネル">
-    {@render panelBody()}
+{:else}
+  <aside
+    class={['log-panel-docked', !open && 'log-panel-docked-closed']}
+    aria-label="ログパネル"
+    aria-hidden={!open}
+    inert={!open ? true : undefined}
+  >
+    <div class="log-panel-docked-inner">
+      {@render panelBody()}
+    </div>
   </aside>
 {/if}
 
@@ -1771,14 +1785,6 @@
         {#snippet start()}<Icon>call_split</Icon>{/snippet}
         シーンを切る
       </ListItem>
-      <ListItem type="button" onclick={handleAddSe}>
-        {#snippet start()}<Icon>music_note</Icon>{/snippet}
-        効果音を追加
-      </ListItem>
-      <ListItem type="button" onclick={handleAddCutin}>
-        {#snippet start()}<Icon>movie</Icon>{/snippet}
-        カットインを追加
-      </ListItem>
     </List>
   </Sheet>
 {:else}
@@ -1796,14 +1802,6 @@
       {#snippet start()}<Icon>call_split</Icon>{/snippet}
       シーンを切る
     </MenuItem>
-    <MenuItem onclick={handleAddSe}>
-      {#snippet start()}<Icon>music_note</Icon>{/snippet}
-      効果音を追加
-    </MenuItem>
-    <MenuItem onclick={handleAddCutin}>
-      {#snippet start()}<Icon>movie</Icon>{/snippet}
-      カットインを追加
-    </MenuItem>
   </Menu>
 {/if}
 
@@ -1814,16 +1812,9 @@
   anchor={charPillEl}
   style={charMenuStyle || undefined}
 >
-  <MenuItem
-    role="menuitemradio"
-    selected={selectedCharacterId === null}
-    onclick={() => selectCharacter(null)}
-  >
-    {#snippet start()}<Icon>person</Icon>{/snippet}
-    {resolveUserDisplayName(currentUserProfile, 'PL本人')}
-  </MenuItem>
-  {#if characters.length > 0}
-    <Divider />
+  {#if characters.length === 0}
+    <MenuItem disabled>キャラクターがいません</MenuItem>
+  {:else}
     {#each characters as ch (ch.manifestId)}
       {@const chAvatarUrl = resolveCharacterIconUrl(ch, undefined, downloadUrl)}
       <MenuItem
@@ -1850,10 +1841,10 @@
 <style>
   /* Responsive Containers */
   .log-panel-docked {
+    --_panel-w: var(--alht-log-panel-width, min(24rem, 45vw));
+    flex: 0 0 auto;
     display: flex;
-    flex-direction: column;
-    width: var(--alht-log-panel-width, 24rem);
-    min-width: 19rem;
+    width: var(--_panel-w);
     max-width: 100%;
     height: 100%;
     background-color: var(--np-color-surface);
@@ -1861,6 +1852,34 @@
     border-inline-start: 1px solid var(--np-color-outline-variant);
     box-shadow: var(--np-elevation-1);
     overflow: hidden;
+    opacity: 1;
+    transition:
+      width var(--np-motion-expressive-default-spatial),
+      opacity var(--np-motion-expressive-default-effects),
+      border-inline-start-color var(--np-motion-expressive-fast-effects),
+      box-shadow var(--np-motion-expressive-default-effects);
+  }
+
+  .log-panel-docked-closed {
+    width: 0;
+    border-inline-start-color: transparent;
+    box-shadow: none;
+    opacity: 0;
+    pointer-events: none;
+  }
+
+  .log-panel-docked-inner {
+    width: var(--_panel-w);
+    min-width: var(--_panel-w);
+    height: 100%;
+    display: flex;
+    flex-direction: column;
+    transform: translateX(0);
+    transition: transform var(--np-motion-expressive-default-spatial);
+  }
+
+  .log-panel-docked-closed .log-panel-docked-inner {
+    transform: translateX(2rem);
   }
 
   :global(.log-panel-sheet) {
@@ -2187,7 +2206,6 @@
     gap: 0.375rem;
   }
 
-  .message-media-badges,
   .message-attachments {
     display: flex;
     flex-wrap: wrap;
@@ -2290,7 +2308,14 @@
     border-radius: 1.5rem;
     padding: 0.25rem 0.375rem;
     border: 1px solid var(--np-color-outline-variant);
-    transition: border-color var(--np-motion-expressive-fast-effects);
+    transition:
+      border-color var(--np-motion-expressive-fast-effects),
+      border-radius var(--np-motion-expressive-fast-spatial),
+      background-color var(--np-motion-expressive-fast-effects);
+  }
+
+  .composer-frame.composer-frame-expanded {
+    border-radius: 1.25rem;
   }
 
   .composer-frame:focus-within {
@@ -2326,6 +2351,11 @@
     display: flex;
     align-items: center;
     min-width: 0;
+    border-radius: var(--np-shape-corner-full);
+    transition:
+      background-color var(--np-motion-expressive-fast-effects),
+      padding var(--np-motion-expressive-fast-spatial),
+      gap var(--np-motion-expressive-fast-spatial);
   }
 
   .composer-char-area.char-pill-expanded {
@@ -2336,6 +2366,34 @@
     border-radius: var(--np-shape-corner-full);
     background-color: var(--np-color-secondary-container);
     color: var(--np-color-on-secondary-container);
+  }
+
+  .char-pill-name-wrap {
+    display: flex;
+    align-items: center;
+    min-width: 0;
+    transform-origin: left center;
+    animation:
+      composer-pill-fade var(--np-motion-expressive-fast-effects) both,
+      composer-pill-slide var(--np-motion-expressive-fast-spatial) both;
+  }
+
+  @keyframes composer-pill-fade {
+    from {
+      opacity: 0;
+    }
+    to {
+      opacity: 1;
+    }
+  }
+
+  @keyframes composer-pill-slide {
+    from {
+      transform: translateX(-0.375rem) scale(0.94);
+    }
+    to {
+      transform: translateX(0) scale(1);
+    }
   }
 
   :global(.char-pill-avatar-btn) {
@@ -2416,5 +2474,32 @@
     grid-area: send;
     display: flex;
     align-items: center;
+    transform-origin: center;
+    animation:
+      composer-pill-fade var(--np-motion-expressive-fast-effects) both,
+      composer-send-pop var(--np-motion-expressive-fast-spatial) both;
+  }
+
+  @keyframes composer-send-pop {
+    from {
+      transform: scale(0.65);
+    }
+    to {
+      transform: scale(1);
+    }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .log-panel-docked,
+    .log-panel-docked-inner,
+    .composer-frame,
+    .composer-char-area {
+      transition: none;
+    }
+
+    .char-pill-name-wrap,
+    .composer-send-area {
+      animation: none;
+    }
   }
 </style>

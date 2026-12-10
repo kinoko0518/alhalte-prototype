@@ -2,10 +2,7 @@
   import { IconButton } from 'noph-ui';
   import { Icon } from 'noph-ui/icons';
   import type { AlhalteApi } from '../../lib/api';
-  import {
-    resolveAssetUrl as resolveTinOrUrl,
-    resolveCharacterPictureUrl,
-  } from '../../lib/resolvers';
+  import { resolveCharacterPictureUrl } from '../../lib/resolvers';
   import { getScenePieceCharacterIds, type RoomStore } from '../../lib/roomStore.svelte';
   import type { CharacterView, ChatMessage } from '../../lib/types';
 
@@ -20,7 +17,6 @@
   let { store, api, resolveAssetUrl, zIndex = 10, onHeightChange }: Props = $props();
 
   let dismissedHead = $state<string | null>(null);
-  let dismissedCutinHead = $state<string | null>(null);
   let frameHeight = $state(0);
 
   const latestMessage = $derived.by<ChatMessage | undefined>(() => {
@@ -54,12 +50,6 @@
     );
   });
 
-  const cutinUrl = $derived.by<string>(() => {
-    if (!latestMessage?.cutin) return '';
-    if (dismissedCutinHead === latestMessage.head) return '';
-    return resolveTinOrUrl(latestMessage.cutin, api, resolveAssetUrl);
-  });
-
   const isVisible = $derived(
     Boolean(latestMessage) && latestMessage?.head !== dismissedHead,
   );
@@ -75,35 +65,9 @@
       dismissedHead = latestMessage.head;
     }
   }
-
-  function dismissCutin(): void {
-    if (latestMessage) {
-      dismissedCutinHead = latestMessage.head;
-    }
-  }
 </script>
 
 <div class="novel-layer" style="z-index: {zIndex};" aria-live="polite">
-  {#if cutinUrl && latestMessage}
-    {#key `cutin-${latestMessage.head}`}
-      <div class="novel-cutin-backdrop">
-        <div class="novel-cutin-card" role="dialog" aria-label="カットイン演出">
-          <img class="novel-cutin-image" src={cutinUrl} alt="カットイン" />
-          <div class="novel-cutin-close">
-            <IconButton
-              variant="filled"
-              size="xs"
-              aria-label="カットインを閉じる"
-              onclick={dismissCutin}
-            >
-              <Icon>close</Icon>
-            </IconButton>
-          </div>
-        </div>
-      </div>
-    {/key}
-  {/if}
-
   {#if isVisible && latestMessage}
     <div class="novel-stage">
       {#if standingPictureUrl}
@@ -277,53 +241,5 @@
     max-height: 8.5rem;
     overflow-y: auto;
     word-break: break-word;
-  }
-
-  .novel-cutin-backdrop {
-    position: absolute;
-    inset: 0;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    padding: 2rem;
-    pointer-events: none;
-    z-index: 5;
-  }
-
-  .novel-cutin-card {
-    position: relative;
-    pointer-events: auto;
-    max-width: min(88vw, 36rem);
-    max-height: 55vh;
-    border-radius: var(--np-shape-corner-extra-large);
-    overflow: hidden;
-    background-color: color-mix(in srgb, var(--np-color-surface-container-highest) 88%, transparent);
-    box-shadow: var(--np-elevation-4);
-    border: 1px solid var(--np-color-outline-variant);
-    animation: novel-cutin-pop var(--np-motion-expressive-fast-spatial, 240ms cubic-bezier(0.2, 0, 0, 1)) both;
-  }
-
-  @keyframes novel-cutin-pop {
-    from {
-      opacity: 0;
-      transform: scale(0.9);
-    }
-    to {
-      opacity: 1;
-      transform: scale(1);
-    }
-  }
-
-  .novel-cutin-image {
-    display: block;
-    max-width: 100%;
-    max-height: 55vh;
-    object-fit: contain;
-  }
-
-  .novel-cutin-close {
-    position: absolute;
-    top: 0.5rem;
-    right: 0.5rem;
   }
 </style>

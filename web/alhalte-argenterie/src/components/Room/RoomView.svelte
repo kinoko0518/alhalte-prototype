@@ -52,7 +52,7 @@
   let deleteCharDialogOpen = $state(false);
 
   // Shared AssetPickerModal target
-  type AssetTarget = 'panel' | 'bgi' | 'bgm' | 'attachment' | 'se' | 'cutin' | null;
+  type AssetTarget = 'panel' | 'bgi' | 'bgm' | 'attachment' | null;
   let assetPickerOpen = $state(false);
   let assetPickerKind = $state<'all' | 'image' | 'audio'>('all');
   let assetPickerTarget = $state<AssetTarget>(null);
@@ -61,8 +61,6 @@
   let selectedCharacterId = $state<string | null>(null);
   let replyToHead = $state<string | undefined>(undefined);
   let pendingAttachments = $state<string[]>([]);
-  let pendingSe = $state<string | undefined>(undefined);
-  let pendingCutin = $state<string | undefined>(undefined);
   let attachmentNames = $state<Record<string, string>>({});
   let loadedAttachmentUserId = $state<string | null>(null);
 
@@ -110,7 +108,14 @@
   });
 
   $effect(() => {
-    if (!selectedCharacterId && store.characters.length > 0) {
+    if (store.characters.length === 0) {
+      if (selectedCharacterId !== null) selectedCharacterId = null;
+      return;
+    }
+    if (
+      !selectedCharacterId ||
+      !store.characters.some((c) => c.manifestId === selectedCharacterId)
+    ) {
       selectedCharacterId = store.characters[0].manifestId;
     }
   });
@@ -199,10 +204,6 @@
         ]);
       } else if (target === 'attachment') {
         pendingAttachments = [...pendingAttachments, tinId];
-      } else if (target === 'se') {
-        pendingSe = tinId;
-      } else if (target === 'cutin') {
-        pendingCutin = tinId;
       }
     } catch (err) {
       showToast(err instanceof Error ? err.message : String(err));
@@ -279,8 +280,6 @@
       speaker: payload.speakerOverride || payload.speaker,
       replyTo: payload.replyTo,
       attachments: payload.attachments,
-      se: payload.se ? { main: payload.se } : undefined,
-      cutin: payload.cutin ? { main: payload.cutin } : undefined,
     });
     pendingAttachments = [];
     pendingSe = undefined;
@@ -492,8 +491,6 @@
     downloadUrl={(tin) => api.downloadUrl(tin)}
     bind:replyToHead
     bind:pendingAttachments
-    bind:pendingSe
-    bind:pendingCutin
     {attachmentNames}
     onClose={() => {
       logOpen = false;
@@ -512,8 +509,6 @@
     onOpenSceneSplit={() => {
       sceneSplitOpen = true;
     }}
-    onAddSe={() => openAssetPicker('se', 'audio')}
-    onAddCutin={() => openAssetPicker('cutin', 'image')}
   />
 
   <RoomSettingsModal
