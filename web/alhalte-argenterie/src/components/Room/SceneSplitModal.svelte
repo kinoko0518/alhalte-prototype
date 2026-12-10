@@ -699,76 +699,76 @@
       振り分け
     </Button>
   {/snippet}
-</Dialog>
 
-<!-- Landscape anchored Menu for new scene options (persistent style prevents close-jump) -->
-<Menu
-  popover="manual"
-  bind:open={optionsMenuOpen}
-  bind:element={optionsMenuEl}
-  anchor={optionsAnchor}
-  style={optionsMenuStyle || undefined}
->
-  {#if activeOptionsScene}
-    <MenuItem
-      onclick={() => {
-        if (activeOptionsScene) {
-          updateNewScene(activeOptionsScene.id, { isSecret: !activeOptionsScene.isSecret });
-        }
-      }}
-    >
-      秘匿シーン
-      {#snippet end()}
-        <Switch
-          selected={activeOptionsScene.isSecret}
-          aria-label="秘匿シーン"
-          onclick={(e) => e.stopPropagation()}
-          onchange={(e) => {
-            if (activeOptionsScene) {
-              updateNewScene(activeOptionsScene.id, {
-                isSecret: (e.currentTarget as HTMLInputElement).checked,
-              });
-            }
-          }}
-        />
-      {/snippet}
-    </MenuItem>
-    <Divider />
-    <MenuItem
-      selected={activeOptionsScene.templateSceneId === null}
-      onclick={() => {
-        if (activeOptionsScene) {
-          updateNewScene(activeOptionsScene.id, { templateSceneId: null });
-        }
-      }}
-    >
-      テンプレート: なし（白紙）
-    </MenuItem>
-    {#each resolvedScenes as tplScene (tplScene.manifestId)}
+  <!-- Landscape anchored Menu inside Dialog so modal showModal() does not mark it inert -->
+  <Menu
+    popover="manual"
+    bind:open={optionsMenuOpen}
+    bind:element={optionsMenuEl}
+    anchor={optionsAnchor}
+    style={optionsMenuStyle || undefined}
+  >
+    {#if activeOptionsScene}
       <MenuItem
-        role="menuitemradio"
-        selected={activeOptionsScene.templateSceneId === tplScene.manifestId}
         onclick={() => {
           if (activeOptionsScene) {
-            updateNewScene(activeOptionsScene.id, {
-              templateSceneId: tplScene.manifestId,
-            });
+            updateNewScene(activeOptionsScene.id, { isSecret: !activeOptionsScene.isSecret });
           }
         }}
       >
-        テンプレート: {tplScene.name.trim() || `Scene ${tplScene.manifestId}`}
+        秘匿シーン
+        {#snippet end()}
+          <Switch
+            selected={activeOptionsScene.isSecret}
+            aria-label="秘匿シーン"
+            onclick={(e) => e.stopPropagation()}
+            onchange={(e) => {
+              if (activeOptionsScene) {
+                updateNewScene(activeOptionsScene.id, {
+                  isSecret: (e.currentTarget as HTMLInputElement).checked,
+                });
+              }
+            }}
+          />
+        {/snippet}
       </MenuItem>
-    {/each}
-    <Divider />
-    <MenuItem
-      class="destructive-menu-item"
-      onclick={() => activeOptionsScene && deleteNewScene(activeOptionsScene.id)}
-    >
-      {#snippet start()}<Icon>delete</Icon>{/snippet}
-      削除
-    </MenuItem>
-  {/if}
-</Menu>
+      <Divider />
+      <MenuItem
+        selected={activeOptionsScene.templateSceneId === null}
+        onclick={() => {
+          if (activeOptionsScene) {
+            updateNewScene(activeOptionsScene.id, { templateSceneId: null });
+          }
+        }}
+      >
+        テンプレート: なし（白紙）
+      </MenuItem>
+      {#each resolvedScenes as tplScene (tplScene.manifestId)}
+        <MenuItem
+          role="menuitemradio"
+          selected={activeOptionsScene.templateSceneId === tplScene.manifestId}
+          onclick={() => {
+            if (activeOptionsScene) {
+              updateNewScene(activeOptionsScene.id, {
+                templateSceneId: tplScene.manifestId,
+              });
+            }
+          }}
+        >
+          テンプレート: {tplScene.name.trim() || `Scene ${tplScene.manifestId}`}
+        </MenuItem>
+      {/each}
+      <Divider />
+      <MenuItem
+        class="destructive-menu-item"
+        onclick={() => activeOptionsScene && deleteNewScene(activeOptionsScene.id)}
+      >
+        {#snippet start()}<Icon>delete</Icon>{/snippet}
+        削除
+      </MenuItem>
+    {/if}
+  </Menu>
+</Dialog>
 
 <!-- Portrait Bottom Sheet for new scene options -->
 <Sheet

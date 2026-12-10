@@ -403,14 +403,16 @@ export function bindManualPopoverDismiss(
 
   const handlePointerDown = (event: PointerEvent) => {
     if (!armed) return;
+    const path = typeof event.composedPath === 'function' ? event.composedPath() : [];
     const target = event.target as Node | null;
-    if (target && menu.contains(target)) return;
+    if (path.includes(menu) || (target && menu.contains(target))) return;
     onDismiss();
   };
 
   const handleKeyDown = (event: KeyboardEvent) => {
     if (event.key === 'Escape') {
       event.preventDefault();
+      event.stopPropagation();
       onDismiss();
     }
   };

@@ -790,48 +790,48 @@
   {#snippet actions()}
     <Button type="button" variant="filled" onclick={closeModal}>閉じる</Button>
   {/snippet}
-</Dialog>
 
-<!-- Shared per-user role selector menu -->
-<Menu
-  bind:open={userMenuOpen}
-  bind:element={userMenuEl}
-  anchor={userMenuAnchor}
-  style={userMenuStyle || undefined}
->
-  {#if activeUserMenuId}
-    {@const activeEntry = userPermissionEntries.find((u) => u.userId === activeUserMenuId)}
-    <MenuItem
-      role="menuitemradio"
-      selected={activeEntry?.preset === 'gm'}
-      onclick={() => activeUserMenuId && handleSetUserRole(activeUserMenuId, 'gm')}
-    >
-      GM
-    </MenuItem>
-    <MenuItem
-      role="menuitemradio"
-      selected={activeEntry?.preset === 'pl'}
-      onclick={() => activeUserMenuId && handleSetUserRole(activeUserMenuId, 'pl')}
-    >
-      PL
-    </MenuItem>
-    <Divider />
-    <MenuItem
-      role="menuitemradio"
-      selected={activeEntry?.preset === 'spectator'}
-      onclick={() => activeUserMenuId && handleSetUserRole(activeUserMenuId, 'spectator')}
-    >
-      観戦
-    </MenuItem>
-    <MenuItem
-      role="menuitemradio"
-      selected={activeEntry?.preset === 'omniscient'}
-      onclick={() => activeUserMenuId && handleSetUserRole(activeUserMenuId, 'omniscient')}
-    >
-      神視点観戦
-    </MenuItem>
-  {/if}
-</Menu>
+  <!-- Shared per-user role selector menu inside Dialog so showModal() does not mark it inert -->
+  <Menu
+    bind:open={userMenuOpen}
+    bind:element={userMenuEl}
+    anchor={userMenuAnchor}
+    style={userMenuStyle || undefined}
+  >
+    {#if activeUserMenuId}
+      {@const activeEntry = userPermissionEntries.find((u) => u.userId === activeUserMenuId)}
+      <MenuItem
+        role="menuitemradio"
+        selected={activeEntry?.preset === 'gm'}
+        onclick={() => activeUserMenuId && handleSetUserRole(activeUserMenuId, 'gm')}
+      >
+        GM
+      </MenuItem>
+      <MenuItem
+        role="menuitemradio"
+        selected={activeEntry?.preset === 'pl'}
+        onclick={() => activeUserMenuId && handleSetUserRole(activeUserMenuId, 'pl')}
+      >
+        PL
+      </MenuItem>
+      <Divider />
+      <MenuItem
+        role="menuitemradio"
+        selected={activeEntry?.preset === 'spectator'}
+        onclick={() => activeUserMenuId && handleSetUserRole(activeUserMenuId, 'spectator')}
+      >
+        観戦
+      </MenuItem>
+      <MenuItem
+        role="menuitemradio"
+        selected={activeEntry?.preset === 'omniscient'}
+        onclick={() => activeUserMenuId && handleSetUserRole(activeUserMenuId, 'omniscient')}
+      >
+        神視点観戦
+      </MenuItem>
+    {/if}
+  </Menu>
+</Dialog>
 
 <!-- Nested Dialog: ユーザの追加 -->
 <Dialog bind:open={addUserDialogOpen} headline="ユーザの追加">

@@ -243,17 +243,15 @@
   async function handleDeleteFieldItem(kind: 'panel' | 'piece', id: string) {
     const scene = store.activeScene;
     if (!scene) return;
-    const prefix = `argenterie.field.${kind}.${id}`;
+    const legacyPrefix = kind === 'panel' ? `panels.${id}` : `pieces.${id}`;
+    const argPrefix = `argenterie.field.${kind}.${id}`;
+    const suffixes =
+      kind === 'panel'
+        ? ['mimetype', 'tin', 'locked', 'size.x', 'size.y', 'pos.x', 'pos.y', 'pos.z']
+        : ['linked-to', 'linkedTo', 'linked_to', 'locked', 'size.x', 'size.y', 'pos.x', 'pos.y', 'pos.z'];
     const deleteKeys = [
-      `${prefix}.mimetype`,
-      `${prefix}.tin`,
-      `${prefix}.linked-to`,
-      `${prefix}.locked`,
-      `${prefix}.size.x`,
-      `${prefix}.size.y`,
-      `${prefix}.pos.x`,
-      `${prefix}.pos.y`,
-      `${prefix}.pos.z`,
+      ...suffixes.map((s) => `${legacyPrefix}.${s}`),
+      ...suffixes.map((s) => `${argPrefix}.${s}`),
     ];
     await store.mutateState(scene.tabletopStateAddr, {}, deleteKeys);
   }

@@ -573,6 +573,27 @@
       </div>
     {/if}
   </div>
+  {#if !portrait}
+    <Menu
+      popover="manual"
+      bind:open={contextMenuOpen}
+      bind:element={contextMenuEl}
+      anchor={contextAnchorEl}
+      style={contextMenuStyle || undefined}
+    >
+      {@render contextActions()}
+    </Menu>
+  {:else}
+    <Sheet
+      bind:open={contextMenuOpen}
+      placement="bottom"
+      headline="アセット操作"
+    >
+      <div class="asset-sheet-actions">
+        {@render contextActions()}
+      </div>
+    </Sheet>
+  {/if}
 </Dialog>
 
 {#snippet contextActions()}
@@ -605,28 +626,6 @@
     </MenuItem>
   {/if}
 {/snippet}
-
-{#if !portrait}
-  <Menu
-    popover="manual"
-    bind:open={contextMenuOpen}
-    bind:element={contextMenuEl}
-    anchor={contextAnchorEl}
-    style={contextMenuStyle || undefined}
-  >
-    {@render contextActions()}
-  </Menu>
-{:else}
-  <Sheet
-    bind:open={contextMenuOpen}
-    placement="bottom"
-    headline="アセット操作"
-  >
-    <div class="asset-sheet-actions">
-      {@render contextActions()}
-    </div>
-  </Sheet>
-{/if}
 
 <Dialog
   bind:open={renameDialogOpen}
