@@ -122,6 +122,15 @@ impl MaitreDError {
                     Self::InsufficientStorage(reason)
                 }
             }
+            CellarError::InvalidMeta(msg) => Self::BadRequest(msg),
+            other => Self::Cellar(other),
+        }
+    }
+
+    /// Converts a non-store [`CellarError`] into [`MaitreDError`].
+    pub(crate) fn from_cellar(err: CellarError) -> Self {
+        match err {
+            CellarError::InvalidMeta(msg) => Self::BadRequest(msg),
             other => Self::Cellar(other),
         }
     }
@@ -141,6 +150,7 @@ impl MaitreDError {
             Self::RateLimited => StatusCode::TOO_MANY_REQUESTS,
             Self::Cellar(CellarError::NotFound) => StatusCode::NOT_FOUND,
             Self::Cellar(CellarError::QuotaExceeded { .. }) => StatusCode::INSUFFICIENT_STORAGE,
+            Self::Cellar(CellarError::InvalidMeta(_)) => StatusCode::BAD_REQUEST,
             Self::Cellar(CellarError::Core(_)) => StatusCode::BAD_REQUEST,
             Self::Banquette(BanquetteError::Forbidden) => StatusCode::FORBIDDEN,
             Self::Banquette(BanquetteError::NotFound(_)) => StatusCode::NOT_FOUND,

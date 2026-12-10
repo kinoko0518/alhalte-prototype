@@ -34,7 +34,7 @@ pub struct StoreResult {
 }
 
 /// Ownership metadata for a tin bound to an account.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct OwnedTin {
     /// Content identifier of the owned tin.
     pub tin_id: TinId,
@@ -42,6 +42,27 @@ pub struct OwnedTin {
     pub timestamp: i64,
     /// Size of the object in bytes.
     pub size: u64,
+    /// Optional owner-scoped TOML metadata (e.g. `filename`, `mimetype`).
+    #[serde(default)]
+    pub meta: String,
+}
+
+/// Validates owner-scoped TOML metadata against the configured byte limit and
+/// TOML table syntax.
+///
+/// An empty (or whitespace-only) string is always accepted as cleared metadata.
+pub fn validate_meta(meta: &str, max_bytes: usize) -> Result<(), CellarError> {
+    if meta.len() > max_bytes {
+        return Err(CellarError::InvalidMeta(format!(
+            "metadata size {} bytes exceeds limit of {max_bytes} bytes",
+            meta.len()
+        )));
+    }
+    if !meta.trim().is_empty() {
+        toml::from_str::<toml::Table>(meta)
+            .map_err(|err| CellarError::InvalidMeta(format!("invalid TOML table: {err}")))?;
+    }
+    Ok(())
 }
 
 /// Summary of files removed by [`Cellar::gc`].
@@ -87,10 +108,12 @@ impl Cellar {
                  tin_id BLOB NOT NULL,
                  timestamp INTEGER NOT NULL,
                  size INTEGER NOT NULL,
+                 meta TEXT NOT NULL DEFAULT '',
                  PRIMARY KEY (owner, tin_id)
              );
              CREATE INDEX IF NOT EXISTS idx_ownerships_tin_id ON ownerships(tin_id);",
         )?;
+        ensure_ownerships_meta_column(&conn)?;
 
         Ok(Self {
             inner: Arc::new(CellarInner {
@@ -107,17 +130,36 @@ impl Cellar {
         &self.inner.config
     }
 
-    /// Stores `bytes` in `cellar` and binds ownership to `owner`.
+    /// Stores `bytes` in `cellar` and binds ownership to `owner` with empty
+    /// metadata.
+    ///
+    /// Equivalent to calling [`Cellar::store_with_meta`] with `meta = ""`.
+    pub fn store(&self, owner: UserId, bytes: &[u8]) -> Result<StoreResult, CellarError> {
+        self.store_with_meta(owner, bytes, "")
+    }
+
+    /// Stores `bytes` in `cellar` and binds ownership to `owner` with optional
+    /// owner-scoped TOML metadata `meta`.
     ///
     /// Deduplicates by BLAKE3-256 [`TinId`]:
-    /// - Re-storing a tin already owned by `owner` incurs zero quota increment.
+    /// - Re-storing a tin already owned by `owner` incurs zero quota increment;
+    ///   when `meta` is non-empty it replaces the existing owner metadata, and
+    ///   when `meta` is empty it preserves any existing owner metadata.
     /// - Storing a tin already owned by another account skips writing the blob
-    ///   file, while still enforcing `owner`'s byte and inode quotas.
+    ///   file, while still enforcing `owner`'s byte and inode quotas and
+    ///   recording `owner`'s independent `meta`.
     /// - If no ownership exists in the DB, writes to a temporary file, calls
     ///   `sync_all`, atomically renames to `<data-dir>/cellar/tin/{xx}/{tin_id}`
     ///   (overwriting any stale unbound file), and syncs the shard directory
     ///   before recording ownership in SQLite.
-    pub fn store(&self, owner: UserId, bytes: &[u8]) -> Result<StoreResult, CellarError> {
+    pub fn store_with_meta(
+        &self,
+        owner: UserId,
+        bytes: &[u8],
+        meta: &str,
+    ) -> Result<StoreResult, CellarError> {
+        validate_meta(meta, self.inner.config.meta_size_limit_bytes())?;
+
         let tin_id = TinId::hash_bytes(bytes);
         let size = bytes.len() as u64;
         let size_i64 = i64::try_from(size).map_err(|_| CellarError::QuotaExceeded {
@@ -138,17 +180,47 @@ impl Cellar {
 
         let now_unix = Timestamp::now().as_second();
         conn.execute(
-            "INSERT OR REPLACE INTO ownerships (owner, tin_id, timestamp, size)
-             VALUES (?1, ?2, ?3, ?4)",
+            "INSERT INTO ownerships (owner, tin_id, timestamp, size, meta)
+             VALUES (?1, ?2, ?3, ?4, ?5)
+             ON CONFLICT(owner, tin_id) DO UPDATE SET
+                 timestamp = excluded.timestamp,
+                 size = excluded.size,
+                 meta = CASE
+                     WHEN excluded.meta != '' THEN excluded.meta
+                     ELSE ownerships.meta
+                 END",
             params![
                 owner.as_bytes().as_slice(),
                 tin_id.as_bytes().as_slice(),
                 now_unix,
                 size_i64,
+                meta,
             ],
         )?;
 
         Ok(StoreResult { tin_id, size })
+    }
+
+    /// Updates `owner`'s TOML metadata for an already-owned `tin_id`.
+    ///
+    /// Returns [`CellarError::InvalidMeta`] if `meta` exceeds `meta-size-limit`
+    /// or is not a valid TOML table, and [`CellarError::NotFound`] if `owner`
+    /// does not own `tin_id`.
+    pub fn set_meta(&self, owner: UserId, tin_id: TinId, meta: &str) -> Result<(), CellarError> {
+        validate_meta(meta, self.inner.config.meta_size_limit_bytes())?;
+        let conn = self.lock_db()?;
+        let affected = conn.execute(
+            "UPDATE ownerships SET meta = ?1 WHERE owner = ?2 AND tin_id = ?3",
+            params![
+                meta,
+                owner.as_bytes().as_slice(),
+                tin_id.as_bytes().as_slice(),
+            ],
+        )?;
+        if affected == 0 {
+            return Err(CellarError::NotFound);
+        }
+        Ok(())
     }
 
     /// Removes `owner`'s ownership binding for `tin_id`.
@@ -183,7 +255,7 @@ impl Cellar {
     pub fn list(&self, owner: UserId) -> Result<Vec<OwnedTin>, CellarError> {
         let conn = self.lock_db()?;
         let mut stmt = conn.prepare(
-            "SELECT tin_id, timestamp, size
+            "SELECT tin_id, timestamp, size, meta
              FROM ownerships
              WHERE owner = ?1
              ORDER BY timestamp ASC, tin_id ASC",
@@ -192,12 +264,13 @@ impl Cellar {
             let tin_bytes: Vec<u8> = row.get(0)?;
             let timestamp: i64 = row.get(1)?;
             let size: i64 = row.get(2)?;
-            Ok((tin_bytes, timestamp, size))
+            let meta: String = row.get(3)?;
+            Ok((tin_bytes, timestamp, size, meta))
         })?;
 
         let mut owned = Vec::new();
         for row in rows {
-            let (tin_bytes, timestamp, size_i64) = row?;
+            let (tin_bytes, timestamp, size_i64, meta) = row?;
             let tin_id = TinId::from_slice(&tin_bytes)?;
             let size = u64::try_from(size_i64).map_err(|_| {
                 std::io::Error::new(
@@ -209,6 +282,7 @@ impl Cellar {
                 tin_id,
                 timestamp,
                 size,
+                meta,
             });
         }
         Ok(owned)
@@ -386,6 +460,26 @@ impl Cellar {
         }
         write_result
     }
+}
+
+fn ensure_ownerships_meta_column(conn: &Connection) -> Result<(), CellarError> {
+    let mut stmt = conn.prepare("PRAGMA table_info(ownerships)")?;
+    let mut has_meta = false;
+    let rows = stmt.query_map([], |row| row.get::<_, String>(1))?;
+    for col in rows {
+        if col? == "meta" {
+            has_meta = true;
+            break;
+        }
+    }
+    drop(stmt);
+    if !has_meta {
+        conn.execute(
+            "ALTER TABLE ownerships ADD COLUMN meta TEXT NOT NULL DEFAULT ''",
+            [],
+        )?;
+    }
+    Ok(())
 }
 
 fn has_ownership(conn: &Connection, owner: UserId, tin_id: TinId) -> Result<bool, CellarError> {

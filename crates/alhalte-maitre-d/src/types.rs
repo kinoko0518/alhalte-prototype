@@ -200,6 +200,9 @@ pub struct CellarTinItem {
     pub timestamp: i64,
     /// Byte length of the blob.
     pub size: u64,
+    /// Per-owner TOML metadata string.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub meta: String,
 }
 
 /// Response payload for `GET /cellar/list`.

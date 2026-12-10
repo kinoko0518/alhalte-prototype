@@ -205,6 +205,10 @@ dispname = "Bad""#,
     let alice_tins = maitre.cellar().list(reg_res.user_id).unwrap();
     assert_eq!(alice_tins.len(), 1);
     assert_eq!(alice_tins[0].tin_id, icon_tin);
+    assert_eq!(
+        alice_tins[0].meta,
+        "filename = \"icon.webp\"\nmimetype = \"image/webp\"\n"
+    );
 
     // Duplicate registration returns 409 Conflict
     let (status, _, _) = send(
@@ -1427,4 +1431,237 @@ default = 0b0110
     assert_eq!(st, StatusCode::FORBIDDEN);
 
     priv_maitre.shutdown_all().await;
+}
+
+#[tokio::test]
+async fn cellar_meta_header_list_and_put_meta_endpoint() {
+    // spec: ARCHITECTURE.md cellar — X-Alhalte-Meta (Base64 UTF-8 TOML), GET /cellar/list meta, PUT /cellar/{hex}/meta
+    let dir = TempDir::new().unwrap();
+    let mut cfg = test_config(&dir);
+    cfg.cellar.meta_size_limit = 1; // 1 KiB = 1024 bytes
+    let maitre = MaitreD::open(cfg, TEST_PEPPER.to_vec()).unwrap();
+    let app = maitre.router();
+
+    // Register & auth Alice and Bob
+    for (u, p, d) in [("alice", "pw1", "Alice"), ("bob", "pw2", "Bob")] {
+        let (st, _, _) = send(
+            &app,
+            Method::POST,
+            "/maitre-d/register",
+            vec![("Content-Type", "application/toml")],
+            format!("username = \"{u}\"\npassword = \"{p}\"\ndispname = \"{d}\""),
+        )
+        .await;
+        assert_eq!(st, StatusCode::CREATED);
+    }
+
+    let (st, _, b) = send(
+        &app,
+        Method::POST,
+        "/maitre-d/auth",
+        vec![("Content-Type", "application/toml")],
+        "username = \"alice\"\npassword = \"pw1\"",
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    let alice_auth: AuthResponse = parse_toml(&b);
+    let alice_bearer = format!("Bearer {}", alice_auth.session_id.to_hex());
+
+    let (st, _, b) = send(
+        &app,
+        Method::POST,
+        "/maitre-d/auth",
+        vec![("Content-Type", "application/toml")],
+        "username = \"bob\"\npassword = \"pw2\"",
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    let bob_auth: AuthResponse = parse_toml(&b);
+    let bob_bearer = format!("Bearer {}", bob_auth.session_id.to_hex());
+
+    // 1. POST /cellar/store with X-Alhalte-Meta containing Japanese UTF-8 filename
+    let jp_meta = "filename = \"立ち絵_笑顔.webp\"\nmimetype = \"image/webp\"\n";
+    let jp_meta_b64 = STANDARD.encode(jp_meta.as_bytes());
+    let blob = b"sprite-webp-bytes".to_vec();
+    let (st, _, b) = send(
+        &app,
+        Method::POST,
+        "/cellar/store",
+        vec![
+            ("Authorization", &alice_bearer),
+            ("Content-Type", "application/octet-stream"),
+            ("X-Alhalte-Meta", &jp_meta_b64),
+        ],
+        blob.clone(),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    let stored: CellarStoreResponse = parse_toml(&b);
+    let tin_hex = stored.tin_id.to_hex();
+
+    // 2. GET /cellar/list returns meta for Alice
+    let (st, _, b) = send(
+        &app,
+        Method::GET,
+        "/cellar/list",
+        vec![("Authorization", &alice_bearer)],
+        Body::empty(),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    let list: CellarListResponse = parse_toml(&b);
+    assert_eq!(list.tins.len(), 1);
+    assert_eq!(list.tins[0].tin_id, stored.tin_id);
+    assert_eq!(list.tins[0].meta, jp_meta);
+
+    // 3. Invalid base64, invalid UTF-8, invalid TOML, or oversized X-Alhalte-Meta -> 400
+    let (st, _, _) = send(
+        &app,
+        Method::POST,
+        "/cellar/store",
+        vec![
+            ("Authorization", &alice_bearer),
+            ("Content-Type", "application/octet-stream"),
+            ("X-Alhalte-Meta", "!!!not-base64!!!"),
+        ],
+        blob.clone(),
+    )
+    .await;
+    assert_eq!(st, StatusCode::BAD_REQUEST);
+
+    let invalid_utf8_b64 = STANDARD.encode([0xff, 0xfe, 0xfd]);
+    let (st, _, _) = send(
+        &app,
+        Method::POST,
+        "/cellar/store",
+        vec![
+            ("Authorization", &alice_bearer),
+            ("Content-Type", "application/octet-stream"),
+            ("X-Alhalte-Meta", &invalid_utf8_b64),
+        ],
+        blob.clone(),
+    )
+    .await;
+    assert_eq!(st, StatusCode::BAD_REQUEST);
+
+    let invalid_toml_b64 = STANDARD.encode(b"filename = [unclosed");
+    let (st, _, _) = send(
+        &app,
+        Method::POST,
+        "/cellar/store",
+        vec![
+            ("Authorization", &alice_bearer),
+            ("Content-Type", "application/octet-stream"),
+            ("X-Alhalte-Meta", &invalid_toml_b64),
+        ],
+        blob.clone(),
+    )
+    .await;
+    assert_eq!(st, StatusCode::BAD_REQUEST);
+
+    let oversized_toml = format!("filename = \"{}\"\n", "x".repeat(1025));
+    let oversized_b64 = STANDARD.encode(oversized_toml.as_bytes());
+    let (st, _, _) = send(
+        &app,
+        Method::POST,
+        "/cellar/store",
+        vec![
+            ("Authorization", &alice_bearer),
+            ("Content-Type", "application/octet-stream"),
+            ("X-Alhalte-Meta", &oversized_b64),
+        ],
+        blob,
+    )
+    .await;
+    assert_eq!(st, StatusCode::BAD_REQUEST);
+
+    // 4. PUT /cellar/{hex}/meta checks: 401 unauth, 403 CSRF, 404 non-owner, 400 invalid TOML, 200 rename
+    let meta_uri = format!("/cellar/{tin_hex}/meta");
+    let (st, _, _) = send(
+        &app,
+        Method::PUT,
+        &meta_uri,
+        vec![("Content-Type", "application/toml")],
+        "filename = \"anon.webp\"\n",
+    )
+    .await;
+    assert_eq!(st, StatusCode::UNAUTHORIZED);
+
+    let (st, _, _) = send(
+        &app,
+        Method::PUT,
+        &meta_uri,
+        vec![
+            ("Authorization", &alice_bearer),
+            ("Content-Type", "text/plain"),
+        ],
+        "filename = \"no-csrf.webp\"\n",
+    )
+    .await;
+    assert_eq!(st, StatusCode::FORBIDDEN);
+
+    let (st, _, _) = send(
+        &app,
+        Method::PUT,
+        &meta_uri,
+        vec![
+            ("Authorization", &bob_bearer),
+            ("Content-Type", "application/toml"),
+        ],
+        "filename = \"bob.webp\"\n",
+    )
+    .await;
+    assert_eq!(st, StatusCode::NOT_FOUND);
+
+    let (st, _, _) = send(
+        &app,
+        Method::PUT,
+        &meta_uri,
+        vec![
+            ("Authorization", &alice_bearer),
+            ("Content-Type", "application/toml"),
+        ],
+        "broken = [toml",
+    )
+    .await;
+    assert_eq!(st, StatusCode::BAD_REQUEST);
+
+    let (st, _, _) = send(
+        &app,
+        Method::PUT,
+        &meta_uri,
+        vec![("Authorization", &alice_bearer), ("X-Alhalte-CSRF", "1")],
+        oversized_toml.clone(),
+    )
+    .await;
+    assert_eq!(st, StatusCode::BAD_REQUEST);
+
+    let renamed_meta = "filename = \"立ち絵_怒り.webp\"\nmimetype = \"image/webp\"\n";
+    let (st, _, _) = send(
+        &app,
+        Method::PUT,
+        &meta_uri,
+        vec![
+            ("Authorization", &alice_bearer),
+            ("Content-Type", "application/toml"),
+        ],
+        renamed_meta,
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+
+    let (st, _, b) = send(
+        &app,
+        Method::GET,
+        "/cellar/list",
+        vec![("Authorization", &alice_bearer)],
+        Body::empty(),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    let list_after: CellarListResponse = parse_toml(&b);
+    assert_eq!(list_after.tins.len(), 1);
+    assert_eq!(list_after.tins[0].meta, renamed_meta);
+
+    maitre.shutdown_all().await;
 }

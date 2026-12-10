@@ -25,6 +25,10 @@ pub enum CellarError {
         reason: String,
     },
 
+    /// Ownership metadata exceeds size limit or is not a valid TOML table.
+    #[error("invalid metadata: {0}")]
+    InvalidMeta(String),
+
     /// Core identifier or CSPRNG failure.
     #[error("core error: {0}")]
     Core(#[from] CoreError),

@@ -77,6 +77,7 @@ pub(crate) fn build_router(state: MaitreD) -> Router {
             "/cellar/store",
             post(handle_cellar_store).layer(DefaultBodyLimit::max(cellar_limit)),
         )
+        .route("/cellar/{hex}/meta", put(handle_cellar_set_meta))
         .route("/cellar/{hex}/abandon", delete(handle_cellar_abandon))
         .route("/cellar/{hex}/download", get(handle_cellar_download))
         .route("/cellar/list", get(handle_cellar_list))
@@ -242,12 +243,13 @@ async fn handle_register(
     let user_id = UserId::random()?;
     let pwdhash = hash_password(&req.password, state.pepper())?;
 
+    const ICON_META: &str = "filename = \"icon.webp\"\nmimetype = \"image/webp\"\n";
     let icon_tin = match icon_bytes {
         Some(ref bytes) => {
             let limit = state.cellar().config().bindable_bytes_limit();
             let stored = state
                 .cellar()
-                .store(user_id, bytes)
+                .store_with_meta(user_id, bytes, ICON_META)
                 .map_err(|e| MaitreDError::from_cellar_store(e, bytes.len(), limit))?;
             Some(stored.tin_id)
         }
@@ -481,16 +483,32 @@ async fn handle_users_batch(
 // cellar handlers
 // ---------------------------------------------------------------------------
 
+fn decode_meta_header(headers: &HeaderMap) -> Result<String, MaitreDError> {
+    let Some(val) = headers.get("x-alhalte-meta") else {
+        return Ok(String::new());
+    };
+    let raw = val.to_str().map_err(|e| {
+        MaitreDError::BadRequest(format!("X-Alhalte-Meta header must be valid ASCII: {e}"))
+    })?;
+    let decoded = STANDARD
+        .decode(raw.trim())
+        .map_err(|e| MaitreDError::BadRequest(format!("invalid base64 in X-Alhalte-Meta: {e}")))?;
+    String::from_utf8(decoded).map_err(|e| {
+        MaitreDError::BadRequest(format!("X-Alhalte-Meta must decode to valid UTF-8: {e}"))
+    })
+}
+
 async fn handle_cellar_store(
     State(state): State<MaitreD>,
     headers: HeaderMap,
     body: Bytes,
 ) -> Result<Response, MaitreDError> {
     let session = require_session(&state, &headers)?;
+    let meta_str = decode_meta_header(&headers)?;
     let limit = state.cellar().config().bindable_bytes_limit();
     let res = state
         .cellar()
-        .store(session.user_id, &body)
+        .store_with_meta(session.user_id, &body, &meta_str)
         .map_err(|e| MaitreDError::from_cellar_store(e, body.len(), limit))?;
 
     toml_response(
@@ -500,6 +518,23 @@ async fn handle_cellar_store(
             size: res.size,
         },
     )
+}
+
+async fn handle_cellar_set_meta(
+    State(state): State<MaitreD>,
+    headers: HeaderMap,
+    Path(hex): Path<String>,
+    body: Bytes,
+) -> Result<Response, MaitreDError> {
+    let session = require_session(&state, &headers)?;
+    let tin_id: TinId = parse_hex_id(&hex, "tin_id")?;
+    let meta_str = std::str::from_utf8(&body)
+        .map_err(|e| MaitreDError::BadRequest(format!("metadata body is not valid UTF-8: {e}")))?;
+    state
+        .cellar()
+        .set_meta(session.user_id, tin_id, meta_str)
+        .map_err(MaitreDError::from_cellar)?;
+    Ok(StatusCode::OK.into_response())
 }
 
 async fn handle_cellar_abandon(
@@ -553,6 +588,7 @@ async fn handle_cellar_list(
             tin_id: t.tin_id,
             timestamp: t.timestamp,
             size: t.size,
+            meta: t.meta,
         })
         .collect();
     toml_response(StatusCode::OK, &CellarListResponse { tins })

@@ -10,6 +10,7 @@ secure-cookie = false
 asset-policy = "public"
 bindable-per-account = 1024
 inode-per-account = 2048
+meta-size-limit = 4
 
 [maitre-d]
 account-policy = "public"

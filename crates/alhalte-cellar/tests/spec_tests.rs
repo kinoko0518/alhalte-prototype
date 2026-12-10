@@ -441,3 +441,169 @@ fn serde_json_free_check(res: &StoreResult) -> String {
     assert_serde::<OwnedTin>();
     format!("{}:{}", res.tin_id, res.size)
 }
+
+#[test]
+fn store_with_meta_deduplicates_file_with_independent_meta_per_owner() {
+    // spec: ARCHITECTURE.md cellar — (owner, tin_id) ごとに独立した meta を保持しつつファイル実体は重複排除
+    let tmp = TempDir::new().expect("tempdir");
+    let cellar = Cellar::open(tmp.path(), default_config()).expect("open cellar");
+
+    let payload = b"shared-sprite-bytes";
+    let meta_u1 = "filename = \"alice_sprite.png\"\nmimetype = \"image/png\"\n";
+    let meta_u2 = "filename = \"bob_portrait.png\"\nmimetype = \"image/png\"\n";
+
+    let res1 = cellar
+        .store_with_meta(user(1), payload, meta_u1)
+        .expect("u1 store_with_meta");
+    let tin_path = tmp
+        .path()
+        .join("cellar")
+        .join("tin")
+        .join(res1.tin_id.shard_prefix())
+        .join(res1.tin_id.to_hex());
+
+    // Tamper on disk ONLY to verify user 2 skips rewriting the file while still recording independent meta.
+    fs::write(&tin_path, b"dedup-marker").expect("write marker");
+
+    let res2 = cellar
+        .store_with_meta(user(2), payload, meta_u2)
+        .expect("u2 store_with_meta");
+    assert_eq!(res2, res1);
+    assert_eq!(fs::read(&tin_path).expect("read marker"), b"dedup-marker");
+
+    let list_u1 = cellar.list(user(1)).expect("list u1");
+    assert_eq!(list_u1.len(), 1);
+    assert_eq!(list_u1[0].meta, meta_u1);
+
+    let list_u2 = cellar.list(user(2)).expect("list u2");
+    assert_eq!(list_u2.len(), 1);
+    assert_eq!(list_u2[0].meta, meta_u2);
+}
+
+#[test]
+fn set_meta_updates_owner_and_rejects_non_owner() {
+    // spec: ARCHITECTURE.md cellar — PUT /cellar/{hex}/meta は所有者のみ更新可能、未所有は NotFound
+    let tmp = TempDir::new().expect("tempdir");
+    let cellar = Cellar::open(tmp.path(), default_config()).expect("open cellar");
+
+    let res = cellar
+        .store_with_meta(user(1), b"asset-data", "filename = \"old.webp\"\n")
+        .expect("store_with_meta");
+
+    let updated = "filename = \"new.webp\"\ntags = [\"character\"]\n";
+    cellar
+        .set_meta(user(1), res.tin_id, updated)
+        .expect("set_meta for owner");
+
+    let list_u1 = cellar.list(user(1)).expect("list u1");
+    assert_eq!(list_u1[0].meta, updated);
+
+    // Non-owner receives NotFound.
+    let err = cellar
+        .set_meta(user(2), res.tin_id, "filename = \"hijack.webp\"\n")
+        .expect_err("non-owner set_meta must fail");
+    assert!(matches!(err, CellarError::NotFound));
+
+    // Non-existent tin also receives NotFound.
+    let missing = TinId::hash_bytes(b"does-not-exist");
+    let err = cellar
+        .set_meta(user(1), missing, "filename = \"x\"\n")
+        .expect_err("missing tin set_meta must fail");
+    assert!(matches!(err, CellarError::NotFound));
+}
+
+#[test]
+fn invalid_toml_or_oversized_meta_is_rejected() {
+    // spec: ARCHITECTURE.md cellar — meta-size-limit と TOML テーブル構文検証
+    let tmp = TempDir::new().expect("tempdir");
+    let config = CellarConfig {
+        meta_size_limit: 1, // 1 KiB = 1024 bytes
+        ..default_config()
+    };
+    let cellar = Cellar::open(tmp.path(), config).expect("open cellar");
+
+    let valid = cellar
+        .store_with_meta(user(1), b"payload", "filename = \"ok.txt\"\n")
+        .expect("valid meta");
+
+    // Invalid TOML syntax on store_with_meta -> InvalidMeta
+    let err = cellar
+        .store_with_meta(user(1), b"other", "not = [valid toml")
+        .expect_err("invalid TOML must fail");
+    assert!(matches!(err, CellarError::InvalidMeta(_)));
+
+    // Invalid TOML syntax on set_meta -> InvalidMeta
+    let err = cellar
+        .set_meta(user(1), valid.tin_id, "filename = ")
+        .expect_err("invalid TOML on set_meta must fail");
+    assert!(matches!(err, CellarError::InvalidMeta(_)));
+
+    // Oversized meta (> 1024 bytes) on store_with_meta -> InvalidMeta
+    let huge_val = "a".repeat(1025);
+    let huge_toml = format!("filename = \"{huge_val}\"\n");
+    let err = cellar
+        .store_with_meta(user(1), b"other2", &huge_toml)
+        .expect_err("oversized meta must fail");
+    assert!(matches!(err, CellarError::InvalidMeta(_)));
+
+    // Oversized meta on set_meta -> InvalidMeta and preserves existing meta
+    let err = cellar
+        .set_meta(user(1), valid.tin_id, &huge_toml)
+        .expect_err("oversized meta on set_meta must fail");
+    assert!(matches!(err, CellarError::InvalidMeta(_)));
+    assert_eq!(
+        cellar.list(user(1)).expect("list")[0].meta,
+        "filename = \"ok.txt\"\n"
+    );
+}
+
+#[test]
+fn legacy_db_migration_adds_meta_column_seamlessly() {
+    // spec: ARCHITECTURE.md cellar — 既存 DB の ownerships.meta カラムマイグレーション
+    let tmp = TempDir::new().expect("tempdir");
+    let cellar_dir = tmp.path().join("cellar");
+    fs::create_dir_all(cellar_dir.join("tin")).expect("mkdirs");
+    let db_path = cellar_dir.join("cellar.db");
+
+    let legacy_payload = b"legacy-blob";
+    let legacy_tin = TinId::hash_bytes(legacy_payload);
+    {
+        let conn = rusqlite::Connection::open(&db_path).expect("open legacy db");
+        conn.execute_batch(
+            "PRAGMA journal_mode = WAL;
+             PRAGMA synchronous = FULL;
+             CREATE TABLE ownerships (
+                 owner BLOB NOT NULL,
+                 tin_id BLOB NOT NULL,
+                 timestamp INTEGER NOT NULL,
+                 size INTEGER NOT NULL,
+                 PRIMARY KEY (owner, tin_id)
+             );",
+        )
+        .expect("create legacy table");
+        conn.execute(
+            "INSERT INTO ownerships (owner, tin_id, timestamp, size) VALUES (?1, ?2, ?3, ?4)",
+            rusqlite::params![
+                user(1).as_bytes().as_slice(),
+                legacy_tin.as_bytes().as_slice(),
+                1_700_000_000_i64,
+                legacy_payload.len() as i64,
+            ],
+        )
+        .expect("insert legacy row");
+    }
+
+    // Re-open with Cellar::open: migration must add meta TEXT NOT NULL DEFAULT ''.
+    let cellar = Cellar::open(tmp.path(), default_config()).expect("open migrated cellar");
+    let list = cellar.list(user(1)).expect("list migrated");
+    assert_eq!(list.len(), 1);
+    assert_eq!(list[0].tin_id, legacy_tin);
+    assert_eq!(list[0].meta, "");
+
+    // Updating meta on migrated row and storing new rows with meta both succeed.
+    cellar
+        .set_meta(user(1), legacy_tin, "filename = \"migrated.bin\"\n")
+        .expect("set_meta on legacy row");
+    let list_after = cellar.list(user(1)).expect("list after set_meta");
+    assert_eq!(list_after[0].meta, "filename = \"migrated.bin\"\n");
+}

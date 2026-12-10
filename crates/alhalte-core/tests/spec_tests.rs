@@ -175,6 +175,8 @@ fn restaurant_config_parses_repo_default() {
     let cfg = RestaurantConfig::load_file(std::path::Path::new("../../Restaurant.toml")).unwrap();
     assert_eq!(cfg.cellar.bindable_per_account, 1024);
     assert_eq!(cfg.cellar.inode_per_account, 2048);
+    assert_eq!(cfg.cellar.meta_size_limit, 4);
+    assert_eq!(cfg.cellar.meta_size_limit_bytes(), 4096);
     assert_eq!(cfg.maitre_d.banquette_limit, 256);
     assert_eq!(cfg.banquette.manifest.size_limit, 256);
     assert_eq!(cfg.banquette.state.dirty_buffer, 32);

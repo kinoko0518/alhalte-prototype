@@ -3,7 +3,7 @@
   import { Button, Dialog, IconButton, LinearProgress, List, ListItem, Snackbar } from 'noph-ui';
   import { Icon } from 'noph-ui/icons';
   import { AlhalteApi } from '../../lib/api';
-  import { resolveCharacterIconUrl, resolveInitial } from '../../lib/resolvers';
+  import { parseTinMeta, resolveCharacterIconUrl, resolveInitial } from '../../lib/resolvers';
   import { createRoomStore, getScenePieceCharacterIds } from '../../lib/roomStore.svelte';
   import type { BackgroundImage, CharacterView, FieldPanelItem, FieldPieceItem } from '../../lib/types';
   import AssetPickerModal from './AssetPickerModal.svelte';
@@ -64,8 +64,28 @@
   let pendingSe = $state<string | undefined>(undefined);
   let pendingCutin = $state<string | undefined>(undefined);
   let attachmentNames = $state<Record<string, string>>({});
+  let loadedAttachmentUserId = $state<string | null>(null);
 
   let toastMessage = $state<string | null>(null);
+
+  async function refreshAttachmentNames(): Promise<void> {
+    if (!store.currentUser) return;
+    try {
+      const list = await api.listTins();
+      const next: Record<string, string> = { ...attachmentNames };
+      for (const tin of list) {
+        const parsed = parseTinMeta(tin.meta);
+        if (parsed.filename) {
+          next[tin.tin_id] = parsed.filename;
+        } else {
+          delete next[tin.tin_id];
+        }
+      }
+      attachmentNames = next;
+    } catch {
+      // Non-fatal if tin metadata cannot be fetched
+    }
+  }
 
   const activeBgmUrl = $derived.by(() => {
     const first = store.activeBgms[0];
@@ -92,6 +112,16 @@
   $effect(() => {
     if (!selectedCharacterId && store.characters.length > 0) {
       selectedCharacterId = store.characters[0].manifestId;
+    }
+  });
+
+  $effect(() => {
+    const uid = store.currentUser?.user_id ?? null;
+    if (uid && uid !== loadedAttachmentUserId) {
+      loadedAttachmentUserId = uid;
+      void refreshAttachmentNames();
+    } else if (!uid) {
+      loadedAttachmentUserId = null;
     }
   });
 
@@ -134,6 +164,11 @@
     assetPickerTarget = null;
     const sceneId = store.activeSceneId;
 
+    if (fileName) {
+      attachmentNames = { ...attachmentNames, [tinId]: fileName };
+    }
+    void refreshAttachmentNames();
+
     try {
       if (target === 'panel' && sceneId) {
         await store.addPanel(sceneId, {
@@ -153,19 +188,17 @@
         const id = Math.floor(Math.random() * 0xffffffff)
           .toString(16)
           .padStart(8, '0');
+        const resolvedName = fileName?.trim() || attachmentNames[tinId];
         await store.setBgm(sceneId, [
           {
             id,
             mimetype: mimeType || 'audio/opus',
             tin: tinId,
-            name: fileName || `BGM ${id}`,
+            name: resolvedName || 'BGM',
           },
         ]);
       } else if (target === 'attachment') {
         pendingAttachments = [...pendingAttachments, tinId];
-        if (fileName) {
-          attachmentNames = { ...attachmentNames, [tinId]: fileName };
-        }
       } else if (target === 'se') {
         pendingSe = tinId;
       } else if (target === 'cutin') {
@@ -528,6 +561,7 @@
     onClose={() => {
       assetPickerOpen = false;
       assetPickerTarget = null;
+      void refreshAttachmentNames();
     }}
   />
 

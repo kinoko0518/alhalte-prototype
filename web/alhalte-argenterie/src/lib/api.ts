@@ -1,4 +1,5 @@
 import { parse as parseToml, stringify as stringifyToml } from 'smol-toml';
+import { encodeUtf8Base64 } from './resolvers';
 import type {
   AuthResponse,
   BanquetteNotifyEvent,
@@ -334,12 +335,16 @@ export class AlhalteApi {
   // =========================================================================
 
   /** `POST {base}/cellar/store` */
-  async store(bytes: Uint8Array | ArrayBuffer): Promise<CellarStoreResult> {
+  async store(bytes: Uint8Array | ArrayBuffer, metaToml?: string): Promise<CellarStoreResult> {
     const bodyBytes = bytes instanceof ArrayBuffer ? new Uint8Array(bytes) : new Uint8Array(bytes);
+    const headers: Record<string, string> = {
+      'Content-Type': 'application/octet-stream',
+    };
+    if (metaToml && metaToml.trim().length > 0) {
+      headers['X-Alhalte-Meta'] = encodeUtf8Base64(metaToml);
+    }
     const res = await this.request('POST', '/cellar/store', {
-      headers: {
-        'Content-Type': 'application/octet-stream',
-      },
+      headers,
       body: bodyBytes,
     });
     const text = await res.text();
@@ -348,6 +353,16 @@ export class AlhalteApi {
       tin_id: String(parsed.tin_id ?? ''),
       size: toNumber(parsed.size),
     };
+  }
+
+  /** `PUT {base}/cellar/{hex}/meta` */
+  async setTinMeta(tinId: string, metaToml: string): Promise<void> {
+    await this.request('PUT', `/cellar/${encodeURIComponent(tinId)}/meta`, {
+      headers: {
+        'Content-Type': 'application/toml; charset=utf-8',
+      },
+      body: metaToml,
+    });
   }
 
   /** `DELETE {base}/cellar/{hex}/abandon` */
@@ -377,6 +392,7 @@ export class AlhalteApi {
         tin_id: String(item.tin_id ?? ''),
         timestamp: toNumber(item.timestamp),
         size: toNumber(item.size),
+        meta: typeof item.meta === 'string' ? item.meta : '',
       };
     });
   }

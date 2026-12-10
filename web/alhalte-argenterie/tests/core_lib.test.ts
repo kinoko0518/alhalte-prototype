@@ -25,12 +25,15 @@ import {
   loadOfficialJargon,
 } from '../src/lib/jargon';
 import {
+  encodeUtf8Base64,
   formatBytes,
+  parseTinMeta,
   resolveAssetUrl,
   resolveCharacterIconUrl,
   resolveCharacterPictureUrl,
   resolveInitial,
   resolveUserDisplayName,
+  serializeTinMeta,
 } from '../src/lib/resolvers';
 import {
   PERM_ALL,
@@ -188,6 +191,100 @@ describe('AlhalteApi (api.ts)', () => {
     expect(await api.claim('missing')).toBe(false);
     expect(await api.claim('present')).toBe(true);
     await expect(api.listRooms()).rejects.toBeInstanceOf(AlhalteApiError);
+  });
+
+  // spec: cellar TOML metadata (store X-Alhalte-Meta, setTinMeta PUT, listTins meta preservation)
+  it('supports cellar TOML metadata in store, setTinMeta, and listTins', async () => {
+    const calls: Array<{ url: string; init: RequestInit }> = [];
+    const tinHex = 'f'.repeat(64);
+    const metaToml = serializeTinMeta({
+      filename: '戦闘BGM.opus',
+      mimetype: 'audio/opus',
+    });
+
+    const mockFetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      calls.push({ url, init: init ?? {} });
+
+      if (url.endsWith('/cellar/store')) {
+        return new Response(
+          stringifyToml({ tin_id: tinHex, size: 1234 }),
+          { status: 200, headers: { 'Content-Type': 'application/toml' } },
+        );
+      }
+      if (url.endsWith(`/cellar/${tinHex}/meta`)) {
+        return new Response(null, { status: 204 });
+      }
+      if (url.endsWith('/cellar/list')) {
+        return new Response(
+          stringifyToml({
+            tins: [
+              {
+                tin_id: tinHex,
+                timestamp: 1700000000,
+                size: 1234,
+                meta: metaToml,
+              },
+              {
+                tin_id: '0'.repeat(64),
+                timestamp: 1699999999,
+                size: 42,
+              },
+            ],
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/toml' } },
+        );
+      }
+      return new Response('', { status: 404 });
+    });
+
+    const api = new AlhalteApi({ baseUrl: 'https://vtt.example', fetchImpl: mockFetch as typeof fetch });
+
+    // store without metadata does not attach X-Alhalte-Meta
+    const resNoMeta = await api.store(new Uint8Array([1, 2, 3]));
+    expect(resNoMeta).toEqual({ tin_id: tinHex, size: 1234 });
+    expect((calls[0].init.headers as Record<string, string>)['Content-Type']).toBe(
+      'application/octet-stream',
+    );
+    expect((calls[0].init.headers as Record<string, string>)['X-Alhalte-Meta']).toBeUndefined();
+
+    // store with metadata attaches UTF-8 Base64 X-Alhalte-Meta
+    await api.store(new Uint8Array([1, 2, 3]), metaToml);
+    const storeHeaders = calls[1].init.headers as Record<string, string>;
+    expect(storeHeaders['Content-Type']).toBe('application/octet-stream');
+    expect(storeHeaders['X-Alhalte-Meta']).toBe(encodeUtf8Base64(metaToml));
+    expect(storeHeaders['X-Alhalte-CSRF']).toBe('1');
+
+    // setTinMeta sends PUT /cellar/{hex}/meta with application/toml
+    const renamedMeta = serializeTinMeta({
+      filename: 'ボス戦.opus',
+      mimetype: 'audio/opus',
+    });
+    await api.setTinMeta(tinHex, renamedMeta);
+    expect(calls[2].url).toBe(`https://vtt.example/cellar/${tinHex}/meta`);
+    expect(calls[2].init.method).toBe('PUT');
+    expect((calls[2].init.headers as Record<string, string>)['Content-Type']).toBe(
+      'application/toml; charset=utf-8',
+    );
+    expect((calls[2].init.headers as Record<string, string>)['X-Alhalte-CSRF']).toBe('1');
+    expect(calls[2].init.body).toBe(renamedMeta);
+
+    // listTins preserves meta string (defaulting to '' when absent)
+    const listed = await api.listTins();
+    expect(listed).toEqual([
+      {
+        tin_id: tinHex,
+        timestamp: 1700000000,
+        size: 1234,
+        meta: metaToml,
+      },
+      {
+        tin_id: '0'.repeat(64),
+        timestamp: 1699999999,
+        size: 42,
+        meta: '',
+      },
+    ]);
   });
 });
 
@@ -1093,6 +1190,41 @@ default = 0b0000
     expect(formatBytes(2048)).toBe('2.0 KB');
     expect(formatBytes(1024 * 1024 * 1.5)).toBe('1.50 MB');
     expect(formatBytes(-1)).toBe('0 B');
+  });
+
+  // spec: cellar TOML metadata parsing, serialization, and UTF-8 Base64 encoding
+  it('parses/serializes TinMeta TOML and encodes UTF-8 Base64 safely for Japanese filenames', () => {
+    expect(parseTinMeta('')).toEqual({});
+    expect(parseTinMeta(null)).toEqual({});
+    expect(parseTinMeta('invalid = [toml')).toEqual({});
+
+    const serialized = serializeTinMeta({
+      filename: '戦闘BGM.opus',
+      mimetype: 'audio/opus',
+      emptyField: '',
+      missingField: undefined,
+      loop: true,
+    });
+    expect(serialized).toContain('戦闘BGM.opus');
+    expect(serialized).toContain('audio/opus');
+    expect(serialized).not.toContain('emptyField');
+    expect(serialized).not.toContain('missingField');
+
+    const parsed = parseTinMeta(serialized);
+    expect(parsed).toEqual({
+      filename: '戦闘BGM.opus',
+      mimetype: 'audio/opus',
+      loop: true,
+    });
+
+    expect(serializeTinMeta({ filename: '', mimetype: undefined })).toBe('');
+
+    const b64 = encodeUtf8Base64(serialized);
+    const decoded = new TextDecoder().decode(
+      Uint8Array.from(atob(b64), (c) => c.charCodeAt(0)),
+    );
+    expect(decoded).toBe(serialized);
+    expect(parseTinMeta(decoded).filename).toBe('戦闘BGM.opus');
   });
 
   // spec: character tombstone deletion + linked piece cleanup + HTML export icon resolution

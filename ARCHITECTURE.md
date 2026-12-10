@@ -89,6 +89,7 @@ secure-cookie = true # ローカル HTTP 開発時のみ false
 asset-policy = "public" # "public" | "private"
 bindable-per-account = 1024 # MiB
 inode-per-account = 2048
+meta-size-limit = 4 # KiB
 
 [maitre-d]
 account-policy = "public" # "public" | "private"
@@ -127,16 +128,18 @@ dirty-buffer = 32
       tin_id BLOB NOT NULL,
       timestamp INTEGER NOT NULL,
       size INTEGER NOT NULL,
+      meta TEXT NOT NULL DEFAULT '',
       PRIMARY KEY (owner, tin_id)
   );
   ```
-- 書き込み順序: DB に当該 `tin_id` の束縛が既にあればファイル書き込みをスキップ。なければ `<data-dir>/cellar/{tin_id}.{random}.tmp` へ書き込んで `sync_all` → ターゲットへ atomic rename → 親ディレクトリ `sync_all` → DB 登録。存在確認の SSoT は常に DB。
+- 書き込み順序: DB に当該 `tin_id` の束縛が既にあればファイル書き込みをスキップ（`meta` は `(owner, tin_id)` ごとに独立保持）。なければ `<data-dir>/cellar/{tin_id}.{random}.tmp` へ書き込んで `sync_all` → ターゲットへ atomic rename → 親ディレクトリ `sync_all` → DB 登録。存在確認の SSoT は常に DB。
 - クォータ: アカウントごとに `SUM(size) <= bindable-per-account * 1024 * 1024` かつ `COUNT(*) <= inode-per-account`（既存所有の重複登録は増分 0）。超過時は `413` / `507`。
 - エンドポイント:
-  - `POST {base}/cellar/store` — 要認証、body = 生バイト列 → `200 application/toml` (`tin_id`, `size`)
+  - `POST {base}/cellar/store` — 要認証、body = 生バイト列、任意ヘッダ `X-Alhalte-Meta`（Base64 エンコードされた UTF-8 TOML、上限 `meta-size-limit` KiB）→ `200 application/toml` (`tin_id`, `size`)
+  - `PUT {base}/cellar/{hex}/meta` — 要認証・CSRF、body = UTF-8 TOML（上限 `meta-size-limit` KiB）→ `200`（未所有は `404`、不正 TOML・上限超過は `400`）
   - `DELETE {base}/cellar/{hex}/abandon` — 要認証 → `204`
   - `GET {base}/cellar/{hex}/download` — `asset-policy == "private"` なら要認証 → `200 application/octet-stream`
-  - `GET {base}/cellar/list` — 要認証 → `200 application/toml` (`[[tins]] tin_id, timestamp, size`)
+  - `GET {base}/cellar/list` — 要認証 → `200 application/toml` (`[[tins]] tin_id, timestamp, size, meta`)
   - `GET {base}/cellar/{hex}/claim` — `asset-policy == "private"` なら要認証 → `200`（存在） / `404`（不在）
 
 ### banquette（`crates/alhalte-banquette`）

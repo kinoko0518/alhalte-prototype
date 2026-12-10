@@ -55,6 +55,14 @@ export interface OwnedTin {
   tin_id: string;
   timestamp: number;
   size: number;
+  meta?: string;
+}
+
+/** Parsed TOML metadata stored in `cellar` for an owned tin. */
+export interface TinMeta {
+  filename?: string;
+  mimetype?: string;
+  [key: string]: unknown;
 }
 
 /** Result returned by `POST /cellar/store`. */

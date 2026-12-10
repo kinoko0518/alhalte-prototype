@@ -3,16 +3,23 @@
     Button,
     Card,
     Dialog,
+    Divider,
     IconButton,
     LinearProgress,
     Menu,
     MenuItem,
     SegmentedButton,
     Sheet,
+    TextField,
   } from "noph-ui";
   import { Icon } from "noph-ui/icons";
   import { AlhalteApiError, type AlhalteApi } from "../../lib/api";
-  import { formatBytes, resolveAssetUrl } from "../../lib/resolvers";
+  import {
+    formatBytes,
+    parseTinMeta,
+    resolveAssetUrl,
+    serializeTinMeta,
+  } from "../../lib/resolvers";
   import type { OwnedTin } from "../../lib/types";
   import {
     applyMenuPosition,
@@ -82,11 +89,17 @@
   let contextMenuOpen = $state(false);
   let contextMenuStyle = $state("");
 
+  // Rename dialog state
+  let renameDialogOpen = $state(false);
+  let renameTargetTin = $state<OwnedTin | null>(null);
+  let renameValue = $state("");
+  let renaming = $state(false);
+
   const contextMenuOptions: MenuPositionOptions = {
     placement: "auto",
     offset: 6,
     estimatedWidth: 168,
-    estimatedHeight: 72,
+    estimatedHeight: 120,
   };
 
   $effect(() => {
@@ -158,12 +171,16 @@
       activeFilter = filterKind;
       contextMenuOpen = false;
       contextTin = null;
+      renameDialogOpen = false;
+      renameTargetTin = null;
       void loadTins();
     } else if (!open && wasOpen) {
       clearLongPress();
       suppressNextClick = false;
       contextMenuOpen = false;
       contextTin = null;
+      renameDialogOpen = false;
+      renameTargetTin = null;
     }
     wasOpen = open;
   });
@@ -180,6 +197,27 @@
     try {
       const list = await api.listTins();
       tins = [...list].sort((a, b) => b.timestamp - a.timestamp);
+      const nextMetaMap: Record<string, LocalTinMeta> = {};
+      for (const tin of tins) {
+        const parsed = parseTinMeta(tin.meta);
+        const hasServerMeta = Boolean(tin.meta && tin.meta.trim().length > 0);
+        const prev = tinMetaMap[tin.tin_id];
+        const fileName = hasServerMeta
+          ? parsed.filename
+          : (parsed.filename ?? prev?.fileName);
+        const guessed = fileName ? guessMimeFromName(fileName) : "";
+        const knownGuessed =
+          guessed !== "application/octet-stream" ? guessed : "";
+        const mimeType =
+          parsed.mimetype || knownGuessed || prev?.mimeType || "";
+        if (mimeType || fileName) {
+          nextMetaMap[tin.tin_id] = {
+            mimeType,
+            fileName,
+          };
+        }
+      }
+      tinMetaMap = nextMetaMap;
     } catch (err) {
       if (err instanceof AlhalteApiError && err.status === 401) {
         errorMessage = "アセット一覧を取得するにはログインが必要です";
@@ -205,11 +243,16 @@
     try {
       for (const file of files) {
         const bytes = new Uint8Array(await file.arrayBuffer());
-        const res = await api.store(bytes);
+        const mimeType = file.type || guessMimeFromName(file.name);
+        const metaToml = serializeTinMeta({
+          filename: file.name,
+          mimetype: mimeType,
+        });
+        const res = await api.store(bytes, metaToml);
         tinMetaMap = {
           ...tinMetaMap,
           [res.tin_id]: {
-            mimeType: file.type || guessMimeFromName(file.name),
+            mimeType,
             fileName: file.name,
           },
         };
@@ -329,6 +372,57 @@
     handleSelect(tin);
   }
 
+  function openRenameDialog(tin: OwnedTin): void {
+    const parsed = parseTinMeta(tin.meta);
+    renameTargetTin = tin;
+    renameValue = parsed.filename ?? tinMetaMap[tin.tin_id]?.fileName ?? "";
+    contextMenuOpen = false;
+    contextTin = null;
+    renameDialogOpen = true;
+  }
+
+  async function handleRenameSubmit(): Promise<void> {
+    const target = renameTargetTin;
+    if (!target || renaming) return;
+    renaming = true;
+    errorMessage = null;
+    try {
+      const existingMeta = parseTinMeta(target.meta);
+      const nextName = renameValue.trim();
+      const metaToml = serializeTinMeta({
+        ...existingMeta,
+        filename: nextName,
+      });
+      await api.setTinMeta(target.tin_id, metaToml);
+
+      tins = tins.map((t) =>
+        t.tin_id === target.tin_id ? { ...t, meta: metaToml } : t,
+      );
+      const prev = tinMetaMap[target.tin_id];
+      const guessed = nextName ? guessMimeFromName(nextName) : "";
+      const knownGuessed =
+        guessed !== "application/octet-stream" ? guessed : "";
+      const mimeType =
+        existingMeta.mimetype || prev?.mimeType || knownGuessed || "";
+      tinMetaMap = {
+        ...tinMetaMap,
+        [target.tin_id]: {
+          mimeType,
+          fileName: nextName || undefined,
+        },
+      };
+      renameDialogOpen = false;
+      renameTargetTin = null;
+    } catch (err) {
+      errorMessage =
+        err instanceof Error
+          ? err.message
+          : "ファイル名の変更に失敗しました";
+    } finally {
+      renaming = false;
+    }
+  }
+
   async function handleAbandon(tinId: string): Promise<void> {
     contextMenuOpen = false;
     contextTin = null;
@@ -430,7 +524,9 @@
         {#each filteredTins as tin (tin.tin_id)}
           {@const url = resolveAssetUrl(tin.tin_id, api)}
           {@const meta = tinMetaMap[tin.tin_id]}
-          {@const isKnownNonImage = meta && !meta.mimeType.startsWith("image/")}
+          {@const isKnownNonImage = Boolean(
+            meta?.mimeType && !meta.mimeType.startsWith("image/"),
+          )}
           <Card
             variant="outlined"
             class="asset-card"
@@ -465,6 +561,11 @@
             {/if}
 
             <div class="asset-card-overlay">
+              {#if meta?.fileName}
+                <span class="asset-card-name" title={meta.fileName}>
+                  {meta.fileName}
+                </span>
+              {/if}
               <span class="asset-card-size">{formatBytes(tin.size)}</span>
             </div>
           </Card>
@@ -476,6 +577,19 @@
 
 {#snippet contextActions()}
   {#if contextTin}
+    <MenuItem
+      onclick={() => {
+        if (contextTin) {
+          openRenameDialog(contextTin);
+        }
+      }}
+    >
+      {#snippet start()}
+        <Icon>edit</Icon>
+      {/snippet}
+      リネーム
+    </MenuItem>
+    <Divider />
     <MenuItem
       class="asset-action-destructive"
       onclick={() => {
@@ -513,6 +627,51 @@
     </div>
   </Sheet>
 {/if}
+
+<Dialog
+  bind:open={renameDialogOpen}
+  headline="ファイル名を変更"
+  class="asset-rename-dialog"
+  onclose={() => {
+    renameTargetTin = null;
+  }}
+>
+  <form
+    class="rename-form"
+    onsubmit={(event) => {
+      event.preventDefault();
+      void handleRenameSubmit();
+    }}
+  >
+    <TextField
+      label="ファイル名"
+      variant="outlined"
+      bind:value={renameValue}
+      disabled={renaming}
+    />
+  </form>
+  {#snippet actions()}
+    <Button
+      type="button"
+      variant="outlined"
+      disabled={renaming}
+      onclick={() => {
+        renameDialogOpen = false;
+        renameTargetTin = null;
+      }}
+    >
+      キャンセル
+    </Button>
+    <Button
+      type="button"
+      variant="filled"
+      disabled={renaming}
+      onclick={() => void handleRenameSubmit()}
+    >
+      保存
+    </Button>
+  {/snippet}
+</Dialog>
 
 <style>
   :global(.asset-picker-dialog) {
@@ -633,8 +792,10 @@
     height: 48%;
     pointer-events: none;
     display: flex;
-    align-items: flex-end;
-    justify-content: flex-start;
+    flex-direction: column;
+    align-items: flex-start;
+    justify-content: flex-end;
+    gap: 0.125rem;
     padding: 0.5rem 0.625rem;
     box-sizing: border-box;
     background: linear-gradient(
@@ -645,16 +806,44 @@
     );
   }
 
-  .asset-card-size {
-    font-size: 0.75rem;
-    font-weight: 600;
-    line-height: 1.2;
+  .asset-card-name {
+    width: 100%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-size: 0.8125rem;
+    font-weight: 500;
+    line-height: 1.25;
     color: light-dark(
       var(--np-color-surface-container-lowest),
       var(--np-color-on-surface)
     );
     text-shadow: 0 1px 2px
       color-mix(in srgb, var(--np-color-scrim) 65%, transparent);
+  }
+
+  .asset-card-size {
+    font-size: 0.72rem;
+    font-weight: 500;
+    line-height: 1.2;
+    opacity: 0.88;
+    color: light-dark(
+      var(--np-color-surface-container-lowest),
+      var(--np-color-on-surface)
+    );
+    text-shadow: 0 1px 2px
+      color-mix(in srgb, var(--np-color-scrim) 65%, transparent);
+  }
+
+  :global(.asset-rename-dialog) {
+    --np-dialog-container-min-width: 20rem;
+  }
+
+  .rename-form {
+    display: flex;
+    flex-direction: column;
+    gap: 0.5rem;
+    padding-top: 0.25rem;
   }
 
   .asset-sheet-actions {

@@ -1,5 +1,6 @@
+import { parse as parseToml, stringify as stringifyToml } from 'smol-toml';
 import type { AlhalteApi } from './api';
-import type { CharacterView, UserProfile } from './types';
+import type { CharacterView, TinMeta, UserProfile } from './types';
 
 export type AssetUrlResolver = (tinOrUrl: string) => string;
 
@@ -106,4 +107,62 @@ export function formatBytes(bytes: number): string {
   if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
   if (bytes < 1024 * 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
   return `${(bytes / (1024 * 1024 * 1024)).toFixed(2)} GB`;
+}
+
+/**
+ * Safely parses a `cellar` TOML metadata document into a {@link TinMeta} object.
+ * Returns `{}` if the input is empty or invalid TOML, extracting string
+ * `filename` and `mimetype` alongside any extra fields.
+ */
+export function parseTinMeta(metaToml: string | undefined | null): TinMeta {
+  if (!metaToml || !metaToml.trim()) return {};
+  try {
+    const parsed = parseToml(metaToml);
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+      return {};
+    }
+    const out: TinMeta = {};
+    for (const [key, val] of Object.entries(parsed as Record<string, unknown>)) {
+      if (key === 'filename' || key === 'mimetype') {
+        if (typeof val === 'string' && val.length > 0) {
+          out[key] = val;
+        }
+      } else {
+        out[key] = val;
+      }
+    }
+    return out;
+  } catch {
+    return {};
+  }
+}
+
+/**
+ * Serializes a {@link TinMeta} object into a TOML string, omitting
+ * `undefined`, `null`, and empty string fields. Returns `''` when empty.
+ */
+export function serializeTinMeta(meta: TinMeta): string {
+  const clean: Record<string, unknown> = {};
+  for (const [key, val] of Object.entries(meta)) {
+    if (val === undefined || val === null) continue;
+    if (typeof val === 'string' && val.length === 0) continue;
+    clean[key] = val;
+  }
+  if (Object.keys(clean).length === 0) return '';
+  return stringifyToml(clean);
+}
+
+/**
+ * Encodes an arbitrary UTF-8 string (such as TOML metadata containing
+ * Japanese filenames) into standard Base64 safely in both browsers and Node.
+ */
+export function encodeUtf8Base64(text: string): string {
+  const bytes = new TextEncoder().encode(text);
+  let binary = '';
+  const chunkSize = 0x8000;
+  for (let i = 0; i < bytes.length; i += chunkSize) {
+    const chunk = bytes.subarray(i, i + chunkSize);
+    binary += String.fromCharCode(...chunk);
+  }
+  return btoa(binary);
 }

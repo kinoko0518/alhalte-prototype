@@ -81,6 +81,8 @@ pub struct CellarConfig {
     pub bindable_per_account: u64,
     /// Per-account maximum owned tin count.
     pub inode_per_account: u64,
+    /// Per-ownership `meta` TOML size limit in KiB (default `4`).
+    pub meta_size_limit: usize,
 }
 
 impl Default for CellarConfig {
@@ -89,6 +91,7 @@ impl Default for CellarConfig {
             asset_policy: AccessPolicy::Public,
             bindable_per_account: 1024,
             inode_per_account: 2048,
+            meta_size_limit: 4,
         }
     }
 }
@@ -98,6 +101,12 @@ impl CellarConfig {
     #[must_use]
     pub const fn bindable_bytes_limit(&self) -> u64 {
         self.bindable_per_account.saturating_mul(1024 * 1024)
+    }
+
+    /// Returns `meta_size_limit` converted to bytes (saturating).
+    #[must_use]
+    pub const fn meta_size_limit_bytes(&self) -> usize {
+        self.meta_size_limit.saturating_mul(1024)
     }
 }
 
