@@ -1060,11 +1060,23 @@
     z-index: 100;
   }
 
-  @supports not (position-area: top) {
-    .fab-container :global(.np-fab-menu-list) {
-      position: fixed;
-      inset: auto 24px 92px auto;
-    }
+  /* Pin FabMenu popover directly above the fixed FAB so UA [popover] { inset: 0 }
+     and CSS Anchor Positioning never collapse or jump the list to top-left (0, 0). */
+  .fab-container :global(.np-fab-menu-list) {
+    position: fixed !important;
+    inset: unset !important;
+    top: auto !important;
+    left: auto !important;
+    right: 16px !important;
+    bottom: calc(24px + 3.5rem + 4px) !important;
+    margin: 0 !important;
+    width: max-content !important;
+    max-width: calc(100vw - 32px) !important;
+    max-height: calc(100dvh - 7rem) !important;
+    position-area: none !important;
+    position-try-fallbacks: none !important;
+    align-self: unset !important;
+    justify-self: unset !important;
   }
 
   .hidden-file-input {
