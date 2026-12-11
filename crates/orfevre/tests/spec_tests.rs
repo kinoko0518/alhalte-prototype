@@ -3,7 +3,7 @@
 use std::collections::{BTreeMap, HashSet};
 use std::io::{Cursor, Write};
 
-use alhalte_core::{Address64, Entropy, Head96, ManifestId, RoomId, UserId};
+use alhalte_core::{Address64, Entropy, Head96, ManifestId, UserId};
 use orfevre::carte::{
     BINDING_CHARACTER_PROFILE, BINDING_CHARACTER_SECRET, BINDING_CHARACTER_STATUS,
     BINDING_LOBBY_LOG_PREFIX, BINDING_LOBBY_ROOMDATA, BINDING_SCENE_LOG_PREFIX,
@@ -12,9 +12,7 @@ use orfevre::carte::{
 };
 use orfevre::cuisinier::{from_json, render_html, to_json};
 use orfevre::emporter::{
-    CharacterExport, ExportMessage, LogTabExport, RoomExportInput, SceneExportInput,
-    build_default_room_zip, export_room_html, export_room_toml, export_scene_html,
-    export_scene_toml, inspect_room_zip_accounts, remap_room_zip_accounts,
+    build_default_room_zip, inspect_room_zip_accounts, remap_room_zip_accounts,
 };
 use orfevre::exotique::{convert_ccfolia_character, convert_ccfolia_room_zip};
 use orfevre::garcon::{
@@ -585,118 +583,6 @@ fn exotique_ccfolia_character_and_room_zip_conversion() {
     let _: toml::Value = toml::from_str(&tpl.roomdata_toml).unwrap();
     let _: toml::Value = toml::from_str(&tpl.scenes[0].tabletop_toml).unwrap();
     let _: toml::Value = toml::from_str(&tpl.panels_toml).unwrap();
-}
-
-#[test]
-fn emporter_scene_and_room_toml_and_html_export() {
-    // spec: ARCHITECTURE.md / Cutlery / orfevre / emporter
-    let alice = uid(1);
-    let room_id = RoomId::from_u64(0x42).unwrap();
-    let s1 = SceneExportInput {
-        manifest_id: ManifestId(1),
-        name: "Scene <One>".into(),
-        parents: vec![],
-        first_message_timestamp: 1_700_000_000,
-        manifest_toml: String::new(),
-        tabletop_toml: String::new(),
-        tabs: vec![
-            LogTabExport {
-                name: "main".into(),
-                messages: vec![ExportMessage {
-                    head: head(1, 1, 1),
-                    timestamp: 1_700_000_000,
-                    user_id: alice,
-                    speaker: "Alice".into(),
-                    icon_url: Some("https://example.com/alice.png".into()),
-                    content_ast: vec![GenerastNode::bold(vec![GenerastNode::text(
-                        "Hello <World>",
-                    )])],
-                    raw_toml: String::new(),
-                }],
-            },
-            LogTabExport {
-                name: "secret".into(),
-                messages: vec![ExportMessage {
-                    head: head(1, 2, 1),
-                    timestamp: 1_700_000_060,
-                    user_id: alice,
-                    speaker: "Mal".into(),
-                    icon_url: Some("javascript:alert(1)".into()),
-                    content_ast: vec![GenerastNode::text("Whisper")],
-                    raw_toml: String::new(),
-                }],
-            },
-        ],
-    };
-
-    let s2 = SceneExportInput {
-        manifest_id: ManifestId(2),
-        name: "Scene Two".into(),
-        parents: vec![ManifestId(1)],
-        first_message_timestamp: 1_700_000_120,
-        manifest_toml: String::new(),
-        tabletop_toml: String::new(),
-        tabs: vec![],
-    };
-
-    let chars = vec![CharacterExport {
-        manifest_id: ManifestId(10),
-        name: "Alice".into(),
-        icon_url: Some("https://example.com/alice.png".into()),
-        profile_toml: "[argenterie.character]\nname = \"Alice\"\n".into(),
-        status_toml: "[argenterie.status]\ninitiative = 10\n".into(),
-    }];
-
-    // Scene TOML
-    let scene_toml = export_scene_toml(&s1).unwrap();
-    assert!(scene_toml.files.contains_key("manifest.toml"));
-    assert!(scene_toml.files.contains_key("tabletop.toml"));
-    assert!(scene_toml.files.contains_key("log/main.toml"));
-    assert!(scene_toml.files.contains_key("log/secret.toml"));
-
-    // Scene HTML
-    let scene_html = export_scene_html(&s1, &chars).unwrap();
-    assert!(scene_html.starts_with("<!DOCTYPE html>"));
-    assert!(scene_html.contains("2023-11-14 22:13:20 UTC"));
-    assert!(scene_html.contains("<strong>Hello &lt;World&gt;</strong>"));
-    assert!(scene_html.contains("https://example.com/alice.png"));
-    assert!(!scene_html.contains("javascript:alert(1)"));
-    assert!(scene_html.contains("<script>"));
-    assert!(scene_html.contains("data-tab-target="));
-
-    // Room TOML + HTML
-    let room = RoomExportInput {
-        room_id,
-        name: "Test Room".into(),
-        roomdata_toml: String::new(),
-        scenes: vec![s1, s2],
-        characters: chars,
-    };
-
-    let room_toml = export_room_toml(&room).unwrap();
-    assert!(room_toml.files.contains_key("roomdata.toml"));
-    assert!(room_toml.files["roomdata.toml"].contains(&format!("room_id = \"{room_id}\"")));
-    assert_eq!(room_id.to_string(), "AAAAAAABC");
-    assert!(room_toml.files.contains_key("metrograph.toml"));
-    assert!(
-        room_toml
-            .files
-            .contains_key("scenes/00000001/log/main.toml")
-    );
-    assert!(
-        room_toml
-            .files
-            .contains_key("characters/0000000a/profile.toml")
-    );
-    let mg: MetroGraph = toml::from_str(&room_toml.files["metrograph.toml"]).unwrap();
-    assert_eq!(mg.nodes.len(), 2);
-    assert_eq!(mg.edges.len(), 1);
-
-    let room_html = export_room_html(&room).unwrap();
-    assert!(room_html.contains("<svg class=\"alht-metro-svg\""));
-    assert!(room_html.contains("data-scene-target=\"scene-00000001\""));
-    assert!(room_html.contains("data-scene-target=\"scene-00000002\""));
-    assert!(room_html.contains("Scene &lt;One&gt;"));
 }
 
 #[test]

@@ -13,7 +13,7 @@
   import { Icon } from 'noph-ui/icons';
   import { AlhalteApiError, type AlhalteApi } from '../../lib/api';
   import {
-    OFFICIAL_JARGON_PRESETS,
+    OFFICIAL_JARGON_IDS,
     inspectCellarJargon,
     inspectOfficialJargon,
     type JargonScriptMeta,
@@ -43,7 +43,7 @@
     | { key: string; kind: 'preset'; id: OfficialJargonId }
     | { key: string; kind: 'custom'; tin: string; name?: string };
 
-  const OFFICIAL_IDS: OfficialJargonId[] = ['coc6', 'coc7', 'emoklore', 'cccl', 'aozora'];
+  const OFFICIAL_IDS: readonly OfficialJargonId[] = OFFICIAL_JARGON_IDS;
 
   const ROLE_LABELS: Record<RoomRolePreset | 'custom', string> = {
     gm: 'GM',
@@ -627,7 +627,6 @@
         placement="top-start"
       >
         {#each OFFICIAL_IDS as id (id)}
-          {@const presetInfo = OFFICIAL_JARGON_PRESETS[id]}
           {@const meta = jargonMetas[`preset:${id}`]}
           {@const alreadyAdded = jargonItems.some((item) => item.kind === 'preset' && item.id === id)}
           <MenuItem
@@ -641,7 +640,7 @@
                 <Icon>extension</Icon>
               {/if}
             {/snippet}
-            {meta?.label ?? presetInfo.label}
+            {meta?.label ?? id}
           </MenuItem>
         {/each}
       </AdaptiveMenu>
@@ -677,13 +676,13 @@
                 </div>
               {/snippet}
               {#if item.kind === 'preset'}
-                {meta?.label ?? OFFICIAL_JARGON_PRESETS[item.id].label}
+                {meta?.label ?? item.id}
               {:else}
                 {meta?.label ?? item.name ?? meta?.name ?? `カスタム Jargon (${item.tin.slice(0, 10)}...)`}
               {/if}
               {#snippet supportingText()}
                 {#if item.kind === 'preset'}
-                  {meta?.description ?? OFFICIAL_JARGON_PRESETS[item.id].description}
+                  {meta?.description ?? ''}
                 {:else}
                   {meta?.description ?? `tin: ${item.tin}`}
                 {/if}

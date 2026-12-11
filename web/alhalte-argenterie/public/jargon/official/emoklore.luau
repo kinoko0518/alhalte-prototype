@@ -13,6 +13,7 @@ end
 local emoklore = {
 	name = "emoklore",
 	label = "エモクロアTRPG",
+	description = "エモクロア判定 (nDM<=目標値)",
 	icon = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><style>svg{color:#44474e}@media(prefers-color-scheme:dark){svg{color:#c4c6d0}}</style><polygon points="12 2 20 12 12 22 4 12 12 2"/><path d="M12 2v20M4 12h16"/></svg>',
 }
 

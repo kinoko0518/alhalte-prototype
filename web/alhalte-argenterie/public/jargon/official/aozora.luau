@@ -12,6 +12,7 @@ end
 local aozora = {
 	name = "aozora",
 	label = "青空文庫記法",
+	description = "ルビ (｜漢字《かんじ》 / 漢字《かんじ》) と傍点 (《《強調》》)",
 	icon = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><style>svg{color:#44474e}@media(prefers-color-scheme:dark){svg{color:#c4c6d0}}</style><path d="M4 5.5A2.5 2.5 0 0 1 6.5 3H12v17H6.5A2.5 2.5 0 0 0 4 22V5.5Z"/><path d="M20 5.5A2.5 2.5 0 0 0 17.5 3H12v17h5.5a2.5 2.5 0 0 1 2.5 2V5.5Z"/><path d="M7.5 7.5h2M14.5 7.5h2"/></svg>',
 }
 

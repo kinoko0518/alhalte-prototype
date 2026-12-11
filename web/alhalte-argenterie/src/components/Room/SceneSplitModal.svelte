@@ -207,19 +207,20 @@
   const existingHeadSceneIds = $derived(new Set(headScenes.map((s) => s.manifestId)));
   const newSceneIds = $derived(new Set(newScenes.map((s) => s.id)));
 
-  // Chunk newScenes into rows where each row has max 3 columns, leaving room for `+` pill
+  // Chunk newScenes into rows of up to 3 scenes; the `+` pill always rides on the last row
+  // so an orphan `+`-only row is never created when scenes exist.
   const newSceneRows = $derived.by(() => {
+    if (newScenes.length === 0) {
+      return [{ scenes: [] as NewSceneState[], showAddPill: true }];
+    }
     const rows: Array<{ scenes: NewSceneState[]; showAddPill: boolean }> = [];
     for (let i = 0; i < newScenes.length; i += 3) {
       const slice = newScenes.slice(i, i + 3);
       const isLast = i + 3 >= newScenes.length;
       rows.push({
         scenes: slice,
-        showAddPill: isLast && slice.length < 3,
+        showAddPill: isLast,
       });
-    }
-    if (newScenes.length === 0 || newScenes.length % 3 === 0) {
-      rows.push({ scenes: [], showAddPill: true });
     }
     return rows;
   });
@@ -684,8 +685,7 @@
 
   .split-section-panel {
     border-radius: var(--np-shape-corner-extra-large, 24px);
-    background: var(--np-color-surface-container-low);
-    border: 1px solid var(--np-color-outline-variant);
+    background: var(--np-color-surface-container);
     padding: 0.75rem;
     display: flex;
     flex-direction: column;
@@ -717,8 +717,7 @@
 
   .scene-drop-card {
     border-radius: var(--np-shape-corner-large, 16px);
-    background: var(--np-color-surface);
-    border: 1px solid var(--np-color-outline-variant);
+    background: var(--np-color-surface-container-lowest);
     padding: 0.75rem;
     display: flex;
     flex-direction: column;
@@ -726,8 +725,8 @@
     min-height: 7.5rem;
     box-sizing: border-box;
     transition:
-      border-color var(--np-motion-expressive-fast-effects, 150ms ease),
-      background-color var(--np-motion-expressive-fast-effects, 150ms ease);
+      background-color var(--np-motion-expressive-fast-effects, 150ms ease),
+      outline-color var(--np-motion-expressive-fast-effects, 150ms ease);
   }
 
   .new-scene-card {
@@ -739,11 +738,12 @@
 
   .scene-clickable-target {
     cursor: pointer;
-    border-color: var(--np-color-primary);
+    outline: 2px solid var(--np-color-primary);
+    outline-offset: -2px;
   }
 
   .scene-clickable-target:hover {
-    background: var(--np-color-surface-container);
+    background: var(--np-color-surface-container-low);
   }
 
   .scene-card-head {
@@ -871,7 +871,8 @@
 
   .scene-shake {
     animation: alht-scene-shake 0.42s cubic-bezier(0.36, 0.07, 0.19, 0.97) both;
-    border-color: var(--np-color-error);
+    outline: 2px solid var(--np-color-error);
+    outline-offset: -2px;
   }
 
   @keyframes alht-scene-shake {

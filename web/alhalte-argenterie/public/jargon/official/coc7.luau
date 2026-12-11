@@ -13,6 +13,7 @@ end
 local coc7 = {
 	name = "coc7",
 	label = "新クトゥルフ神話TRPG 第7版",
+	description = "CoC7 判定 (CC/CCB ボーナス・ペナルティダイス対応)",
 	icon = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><style>svg{color:#44474e}@media(prefers-color-scheme:dark){svg{color:#c4c6d0}}</style><polygon points="12 2 15.1 8.4 22 9.3 17 14.1 18.2 21 12 17.7 5.8 21 7 14.1 2 9.3 8.9 8.4 12 2"/><circle cx="12" cy="12" r="2.5"/></svg>',
 }
 

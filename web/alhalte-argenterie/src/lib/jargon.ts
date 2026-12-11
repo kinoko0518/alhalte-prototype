@@ -7,56 +7,25 @@ export interface JargonScript {
   code: string;
 }
 
-/** Supported official Jargon preset identifiers. */
-export type OfficialJargonId = 'coc6' | 'coc7' | 'emoklore' | 'cccl' | 'aozora';
+/** Supported official Jargon preset identifiers (metadata is self-introduced by each `.luau` file). */
+export const OFFICIAL_JARGON_IDS = ['coc6', 'coc7', 'emoklore', 'cccl', 'aozora'] as const;
+export type OfficialJargonId = (typeof OFFICIAL_JARGON_IDS)[number];
 
-/** Metadata for an official Jargon script bundled under `/jargon/official/`. */
+/** URL entry for an official Jargon script bundled under `/jargon/official/`. */
 export interface OfficialJargonPreset {
   id: OfficialJargonId;
   name: string;
-  label: string;
-  description: string;
   url: string;
 }
 
-/** Official Jargon preset registry matching `jargon/official/*.luau`. */
-export const OFFICIAL_JARGON_PRESETS: Record<OfficialJargonId, OfficialJargonPreset> = {
-  coc6: {
-    id: 'coc6',
-    name: 'coc6',
-    label: 'クトゥルフ神話TRPG 第6版',
-    description: 'CoC6 判定 (CCB/CC/1D100<=目標値, SCCB シークレットダイス)',
-    url: '/jargon/official/coc6.luau',
-  },
-  coc7: {
-    id: 'coc7',
-    name: 'coc7',
-    label: '新クトゥルフ神話TRPG 第7版',
-    description: 'CoC7 判定 (CC/CCB ボーナス・ペナルティダイス対応)',
-    url: '/jargon/official/coc7.luau',
-  },
-  emoklore: {
-    id: 'emoklore',
-    name: 'emoklore',
-    label: 'エモクロアTRPG',
-    description: 'エモクロア判定 (nDM<=目標値)',
-    url: '/jargon/official/emoklore.luau',
-  },
-  cccl: {
-    id: 'cccl',
-    name: 'cccl',
-    label: '汎用ダイス・ステータス操作',
-    description: '汎用ダイスロール (2D6 等) および :HP-3 形式のステータス増減',
-    url: '/jargon/official/cccl.luau',
-  },
-  aozora: {
-    id: 'aozora',
-    name: 'aozora',
-    label: '青空文庫記法',
-    description: 'ルビ (｜漢字《かんじ》 / 漢字《かんじ》) と傍点 (《《強調》》)',
-    url: '/jargon/official/aozora.luau',
-  },
-};
+/** Official Jargon preset URL registry matching `jargon/official/*.luau`. */
+export const OFFICIAL_JARGON_PRESETS: Record<OfficialJargonId, OfficialJargonPreset> =
+  Object.fromEntries(
+    OFFICIAL_JARGON_IDS.map((id) => [
+      id,
+      { id, name: id, url: `/jargon/official/${id}.luau` },
+    ]),
+  ) as Record<OfficialJargonId, OfficialJargonPreset>;
 
 export interface JargonDeclareOptions {
   speaker_state_prefix?: string;
@@ -321,8 +290,8 @@ export async function inspectOfficialJargon(
   const [meta] = await inspectJargon([script]);
   const resolved: JargonScriptMeta = {
     name: meta?.name ?? preset,
-    label: meta?.label ?? OFFICIAL_JARGON_PRESETS[preset].label,
-    description: meta?.description ?? OFFICIAL_JARGON_PRESETS[preset].description,
+    ...(meta?.label ? { label: meta.label } : {}),
+    ...(meta?.description ? { description: meta.description } : {}),
     ...(meta?.iconUrl ? { iconUrl: meta.iconUrl } : {}),
   };
   metaCache.set(cacheKey, resolved);

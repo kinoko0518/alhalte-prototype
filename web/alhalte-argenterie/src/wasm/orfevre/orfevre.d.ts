@@ -17,16 +17,6 @@ export function build_metro_graph_json(scenes_json: string): string;
 export function convert_ccfolia_character_json(ccfolia_json: string): string;
 
 /**
- * Exports an entire room JSON to standalone HTML with scene metro SVG and tab switcher.
- */
-export function export_room_html_json(room_json: string): string;
-
-/**
- * Exports a single scene JSON + character roster JSON to standalone HTML.
- */
-export function export_scene_html_json(scene_json: string, characters_json: string): string;
-
-/**
  * Flattens a TOML string into a JSON object mapping dotted leaf keys to TOML value strings.
  */
 export function flatten_toml_json(toml_str: string): string;
@@ -61,8 +51,6 @@ export interface InitOutput {
     readonly build_default_room_zip_bytes: (a: number, b: number, c: number, d: number) => [number, number, number, number];
     readonly build_metro_graph_json: (a: number, b: number) => [number, number, number, number];
     readonly convert_ccfolia_character_json: (a: number, b: number) => [number, number, number, number];
-    readonly export_room_html_json: (a: number, b: number) => [number, number, number, number];
-    readonly export_scene_html_json: (a: number, b: number, c: number, d: number) => [number, number, number, number];
     readonly flatten_toml_json: (a: number, b: number) => [number, number, number, number];
     readonly inspect_room_zip_accounts_json: (a: number, b: number) => [number, number, number, number];
     readonly remap_room_zip_accounts_bytes: (a: number, b: number, c: number, d: number, e: number, f: number) => [number, number, number, number];

@@ -149,6 +149,23 @@ export function applyMaterialYouFromArgb(
 }
 
 /**
+ * Collects the currently active Material You `--np-color-*` CSS custom properties from
+ * `target` (falling back to the default Argenterie palette when unset).
+ */
+export function collectActiveMaterialYouTokens(
+  target: HTMLElement | null = typeof document !== 'undefined' ? document.documentElement : null,
+): Record<string, string> {
+  const fallback = computeMaterialYouTokens(DEFAULT_SEED_ARGB);
+  if (!target) return fallback;
+  const out: Record<string, string> = {};
+  for (const [prop, defaultVal] of Object.entries(fallback)) {
+    const live = target.style.getPropertyValue(prop).trim();
+    out[prop] = live || defaultVal;
+  }
+  return out;
+}
+
+/**
  * Loads an image URL, extracts a Material You seed color (falling back to
  * `DEFAULT_SEED_ARGB` when absent or unreadable), and applies the theme tokens.
  */

@@ -9,10 +9,7 @@ use wasm_bindgen::prelude::*;
 use crate::OrfevreError;
 use crate::carte::{GenerastNode, flatten_toml_leaves, unflatten_toml_leaves};
 use crate::cuisinier::{from_json, render_html, render_nodes_html};
-use crate::emporter::{
-    CharacterExport, RoomExportInput, SceneExportInput, build_default_room_zip, export_room_html,
-    export_scene_html, inspect_room_zip_accounts, remap_room_zip_accounts,
-};
+use crate::emporter::{build_default_room_zip, inspect_room_zip_accounts, remap_room_zip_accounts};
 use crate::exotique::convert_ccfolia_character;
 use crate::hotesse::{SceneInput, build_metro_graph};
 
@@ -143,25 +140,4 @@ pub fn unflatten_toml_json(entries_json: &str) -> Result<String, JsValue> {
         })
         .collect();
     unflatten_toml_leaves(&entries).map_err(to_js_err)
-}
-
-/// Exports a single scene JSON + character roster JSON to standalone HTML.
-#[wasm_bindgen]
-pub fn export_scene_html_json(scene_json: &str, characters_json: &str) -> Result<String, JsValue> {
-    let scene: SceneExportInput = serde_json::from_str(scene_json)
-        .map_err(OrfevreError::from)
-        .map_err(to_js_err)?;
-    let characters: Vec<CharacterExport> = serde_json::from_str(characters_json)
-        .map_err(OrfevreError::from)
-        .map_err(to_js_err)?;
-    export_scene_html(&scene, &characters).map_err(to_js_err)
-}
-
-/// Exports an entire room JSON to standalone HTML with scene metro SVG and tab switcher.
-#[wasm_bindgen]
-pub fn export_room_html_json(room_json: &str) -> Result<String, JsValue> {
-    let room: RoomExportInput = serde_json::from_str(room_json)
-        .map_err(OrfevreError::from)
-        .map_err(to_js_err)?;
-    export_room_html(&room).map_err(to_js_err)
 }

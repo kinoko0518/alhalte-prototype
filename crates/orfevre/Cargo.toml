@@ -15,14 +15,13 @@ garcon = ["carte"]
 hotesse = ["carte"]
 cuisinier = ["carte"]
 exotique = ["carte", "dep:zip"]
-emporter = ["carte", "hotesse", "cuisinier", "dep:zip"]
+emporter = ["carte", "dep:zip"]
 wasm = ["carte", "hotesse", "cuisinier", "exotique", "emporter", "dep:wasm-bindgen"]
 
 [dependencies]
 alhalte-core = { path = "../alhalte-core", default-features = false }
 hex = "0.4"
 html-escape = "0.2"
-jiff = { version = "0.2", default-features = false, features = ["std"] }
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
 thiserror = "2.0"

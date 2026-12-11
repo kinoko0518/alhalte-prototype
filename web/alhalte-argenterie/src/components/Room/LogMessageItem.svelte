@@ -328,18 +328,6 @@
 </article>
 
 <style>
-  .message-card {
-    position: relative;
-    padding: 0.5rem 0.625rem;
-    border-radius: var(--np-shape-corner-medium);
-    transition: background-color var(--np-motion-expressive-fast-effects);
-  }
-
-  .message-card:hover,
-  .message-card:focus-within {
-    background-color: var(--np-color-surface-container-low);
-  }
-
   .message-hover-toolbar {
     position: absolute;
     top: -0.5rem;
@@ -374,85 +362,6 @@
     font-size: 0.75rem;
     color: var(--np-color-on-surface-variant);
     border-inline-start: 2px solid var(--np-color-primary);
-  }
-
-  .message-row {
-    display: flex;
-    align-items: flex-start;
-    gap: 0.625rem;
-  }
-
-  .message-avatar {
-    flex: none;
-    width: 2.25rem;
-    height: 2.25rem;
-    border-radius: var(--np-shape-corner-full);
-    overflow: hidden;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    background-color: var(--np-color-primary-container);
-    color: var(--np-color-on-primary-container);
-    font-size: 0.875rem;
-    font-weight: 600;
-  }
-
-  .message-avatar img {
-    width: 100%;
-    height: 100%;
-    object-fit: cover;
-  }
-
-  .message-content-col {
-    flex: 1;
-    min-width: 0;
-    display: flex;
-    flex-direction: column;
-    gap: 0.25rem;
-  }
-
-  .message-meta {
-    display: flex;
-    align-items: baseline;
-    flex-wrap: wrap;
-    gap: 0.375rem;
-  }
-
-  .message-speaker {
-    font-size: 0.875rem;
-    font-weight: 600;
-    color: var(--np-color-on-surface);
-  }
-
-  .message-emotion,
-  .message-time,
-  .message-edited {
-    font-size: 0.75rem;
-    color: var(--np-color-on-surface-variant);
-  }
-
-  .message-body {
-    font-size: 0.9375rem;
-    line-height: 1.5;
-    color: var(--np-color-on-surface);
-    white-space: pre-wrap;
-    overflow-wrap: anywhere;
-  }
-
-  .message-body :global(.alht-boten) {
-    text-emphasis: filled dot;
-    text-emphasis-position: over right;
-  }
-
-  .message-body :global(.alht-bosen) {
-    text-decoration: underline;
-  }
-
-  .message-body :global(.alht-pill) {
-    display: inline-block;
-    padding: 0.0625rem 0.5rem;
-    border-radius: var(--np-shape-corner-full);
-    color: var(--np-color-on-primary);
   }
 
   .message-edit-box {

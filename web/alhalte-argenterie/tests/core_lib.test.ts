@@ -8,12 +8,9 @@ import {
   extractSeedArgbFromPixels,
   setColorThemeMode,
 } from '../src/lib/materialYou';
-import * as orfevreMod from '../src/lib/orfevre';
 import {
   buildMetroGraph,
   convertCcfoliaCharacter,
-  exportRoomHtml,
-  exportSceneHtml,
   flattenToml,
   renderGenerastHtml,
   unflattenToml,
@@ -548,19 +545,6 @@ describe('orfevre wrapper & fallback (orfevre.ts)', () => {
     };
     expect(parsed.argenterie.status.initiative).toBe(12);
     expect(parsed.argenterie.status.HP.value).toBe(11);
-
-    const sceneHtml = await exportSceneHtml(
-      { manifest_id: '00000001', name: '導入', first_message_timestamp: 100, tabs: [] },
-      [],
-    );
-    expect(sceneHtml).toContain('導入');
-
-    const roomHtml = await exportRoomHtml({
-      room_id: 'AbCdEf12_',
-      name: '館',
-      scenes: [{ manifest_id: '00000001', name: '導入', first_message_timestamp: 100, tabs: [] }],
-    });
-    expect(roomHtml).toContain('<svg');
   });
 });
 
@@ -632,6 +616,7 @@ describe('Jargon preset registry & WASM VM (jargon.ts)', () => {
     for (let i = 0; i < officialIds.length; i++) {
       expect(metas[i].name).toBe(officialIds[i]);
       expect(metas[i].label).toBeTruthy();
+      expect(metas[i].description).toBeTruthy();
       expect(metas[i].iconUrl?.startsWith('data:image/svg+xml;charset=utf-8,')).toBe(true);
     }
   });
@@ -1554,22 +1539,16 @@ default = 0b0000
     expect(store.characters).toHaveLength(1);
     expect(store.scenes[1].pieces).toHaveLength(1);
 
-    // Before deletion, export resolves character & message icon_url via icon || picture
-    const exportSpy = vi.spyOn(orfevreMod, 'exportSceneHtml');
-    await store.exportLog({ scope: 'scene', format: 'html' });
-    expect(exportSpy).toHaveBeenCalledTimes(1);
-    const [exportedSceneInput, exportedCharsInput] = exportSpy.mock.calls[0];
-    expect(exportedCharsInput).toEqual([
-      {
-        manifest_id: '00000002',
-        name: '削除対象',
-        icon_url: `/cellar/${picTin}/download`,
-      },
-    ]);
-    expect(exportedSceneInput.tabs?.[0]?.messages[0]?.icon_url).toBe(
-      `/cellar/${picTin}/download`,
-    );
-    exportSpy.mockRestore();
+    // Before deletion, HTML export resolves character & message avatar via icon || picture
+    // and embeds shared Argenterie styles + Material You color tokens
+    const exportedHtml = await store.exportLog({ scope: 'scene', format: 'html' });
+    expect(exportedHtml.content).toContain(`/cellar/${picTin}/download`);
+    expect(exportedHtml.content).toContain('--np-color-primary:');
+    expect(exportedHtml.content).toContain('class="message-card"');
+
+    const exportedRoomHtml = await store.exportLog({ scope: 'room', format: 'html' });
+    expect(exportedRoomHtml.content).toContain('<svg class="alht-metro-svg"');
+    expect(exportedRoomHtml.content).toContain('data-scene-target="scene-00000001"');
 
     const exportedToml = await store.exportLog({ scope: 'scene', format: 'toml' });
     expect(exportedToml.content).toContain('entropy = "11111111111111111111111111111111"');

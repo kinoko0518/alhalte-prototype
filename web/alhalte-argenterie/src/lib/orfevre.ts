@@ -37,52 +37,6 @@ export interface CcfoliaCharacterOutput {
   status_toml: string;
 }
 
-/** Single message input for scene/room HTML export. */
-export interface ExportMessageInput {
-  head: string;
-  timestamp: number;
-  user_id: string;
-  speaker: string;
-  icon_url?: string | null;
-  content_ast: GenerastNode[];
-  raw_toml?: string;
-}
-
-/** Log tab input for scene/room HTML export. */
-export interface LogTabExportInput {
-  name: string;
-  messages: ExportMessageInput[];
-}
-
-/** Scene export input matching `orfevre::emporter::SceneExportInput`. */
-export interface SceneExportInput {
-  manifest_id: string;
-  name: string;
-  parents?: string[];
-  first_message_timestamp: number;
-  manifest_toml?: string;
-  tabletop_toml?: string;
-  tabs?: LogTabExportInput[];
-}
-
-/** Character export input matching `orfevre::emporter::CharacterExport`. */
-export interface CharacterExportInput {
-  manifest_id: string;
-  name: string;
-  icon_url?: string | null;
-  profile_toml?: string;
-  status_toml?: string;
-}
-
-/** Room export input matching `orfevre::emporter::RoomExportInput`. */
-export interface RoomExportInput {
-  room_id: string;
-  name: string;
-  roomdata_toml?: string;
-  scenes?: SceneExportInput[];
-  characters?: CharacterExportInput[];
-}
-
 interface OrfevreWasmModule {
   default: (input?: { module_or_path: Uint8Array } | Uint8Array) => Promise<unknown>;
   render_generast_html: (astJson: string) => string;
@@ -90,8 +44,6 @@ interface OrfevreWasmModule {
   convert_ccfolia_character_json: (ccfoliaJson: string) => string;
   flatten_toml_json: (tomlStr: string) => string;
   unflatten_toml_json: (entriesJson: string) => string;
-  export_scene_html_json: (sceneJson: string, charactersJson: string) => string;
-  export_room_html_json: (roomJson: string) => string;
   build_default_room_zip_bytes: (ownerHex: string, roomName: string) => Uint8Array;
   inspect_room_zip_accounts_json: (zipBytes: Uint8Array) => string;
   remap_room_zip_accounts_bytes: (
@@ -169,21 +121,6 @@ export async function unflattenToml(
 ): Promise<string> {
   const wasm = await getOrfevreWasm();
   return wasm.unflatten_toml_json(JSON.stringify(entries));
-}
-
-/** Exports a single scene and character roster into standalone HTML. */
-export async function exportSceneHtml(
-  scene: SceneExportInput,
-  characters: CharacterExportInput[],
-): Promise<string> {
-  const wasm = await getOrfevreWasm();
-  return wasm.export_scene_html_json(JSON.stringify(scene), JSON.stringify(characters));
-}
-
-/** Exports an entire room into standalone HTML with scene metro SVG and tab switcher. */
-export async function exportRoomHtml(room: RoomExportInput): Promise<string> {
-  const wasm = await getOrfevreWasm();
-  return wasm.export_room_html_json(JSON.stringify(room));
 }
 
 /**
