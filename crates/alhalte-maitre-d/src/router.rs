@@ -38,7 +38,8 @@ use crate::types::{
     NewRoomResponse, RegisterRequest, RegisterResponse, RequirementResponse, RoomListResponse,
     SnapshotGetRequest, SnapshotGetResponse, SnapshotItem, SnapshotTakeRequest,
     SnapshotTakeResponse, StateMutateRequest, StateMutateResponse, StateReadResponse,
-    UpdateAccountRequest, UserProfile, UsersBatchRequest, UsersBatchResponse,
+    UpdateAccountRequest, UpdateRoomMetaRequest, UserProfile, UsersBatchRequest,
+    UsersBatchResponse,
 };
 
 const MAX_USERS_BATCH: usize = 128;
@@ -76,6 +77,7 @@ pub(crate) fn build_router(state: MaitreD) -> Router {
             post(handle_import_room).layer(DefaultBodyLimit::max(import_zip_limit)),
         )
         .route("/maitre-d/list", get(handle_list_rooms))
+        .route("/maitre-d/room/{room}/meta", put(handle_update_room_meta))
         .route("/maitre-d/room/{room}/delete", delete(handle_delete_room))
         .route("/maitre-d/user/{username}", get(handle_get_user))
         .route("/maitre-d/users", post(handle_users_batch))
@@ -489,6 +491,34 @@ async fn handle_list_rooms(
     let session = require_session(&state, &headers)?;
     let rooms = state.db().list_rooms_by_owner(session.user_id)?;
     toml_response(StatusCode::OK, &RoomListResponse { rooms })
+}
+
+async fn handle_update_room_meta(
+    State(state): State<MaitreD>,
+    headers: HeaderMap,
+    Path(room): Path<String>,
+    body: Bytes,
+) -> Result<Response, MaitreDError> {
+    let session = require_session(&state, &headers)?;
+    let room_id: RoomId = parse_hex_id(&room, "room_id")?;
+    let req: UpdateRoomMetaRequest = parse_toml_body(&body)?;
+    if req.room_meta.len() > MAX_ROOM_META_BYTES {
+        return Err(MaitreDError::BadRequest(format!(
+            "room_meta exceeds {MAX_ROOM_META_BYTES} bytes"
+        )));
+    }
+
+    let Some(owner) = state.db().find_room_owner(room_id)? else {
+        return Err(MaitreDError::NotFound(format!("room {room_id} not found")));
+    };
+    if owner != session.user_id {
+        return Err(MaitreDError::Forbidden(
+            "only the room owner can update room metadata".into(),
+        ));
+    }
+
+    state.db().update_room_meta(room_id, &req.room_meta)?;
+    Ok(StatusCode::NO_CONTENT.into_response())
 }
 
 async fn handle_delete_room(

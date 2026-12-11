@@ -446,6 +446,20 @@ impl MaitreDDb {
         Ok(owner_bytes.map(|b| UserId::from_slice(&b)).transpose()?)
     }
 
+    /// Updates `room_meta` for `room_id`. Returns `true` if a row was updated.
+    pub(crate) fn update_room_meta(
+        &self,
+        room_id: RoomId,
+        room_meta: &str,
+    ) -> Result<bool, MaitreDError> {
+        let conn = self.lock()?;
+        let affected = conn.execute(
+            "UPDATE room SET room_meta = ?1 WHERE room_id = ?2",
+            params![room_meta, room_id.as_bytes().as_slice()],
+        )?;
+        Ok(affected > 0)
+    }
+
     /// Lists all rooms owned by `owner`.
     pub(crate) fn list_rooms_by_owner(
         &self,

@@ -2107,3 +2107,146 @@ async fn maitre_d_update_account_profile() {
 
     maitre.shutdown_all().await;
 }
+
+// spec: maitre-d/room-meta PUT /maitre-d/room/{room}/meta updates room_meta for owner only
+#[tokio::test]
+async fn spec_update_room_meta_owner_only_and_limits() {
+    let dir = TempDir::new().unwrap();
+    let cfg = test_config(&dir);
+    let maitre = MaitreD::open(cfg, b"test-pepper".to_vec()).unwrap();
+    let app = maitre.router();
+
+    let (st, _, _) = send(
+        &app,
+        Method::POST,
+        "/maitre-d/register",
+        vec![("Content-Type", "application/toml")],
+        "username = \"alice\"\npassword = \"pw-alice\"\ndispname = \"Alice\"\n",
+    )
+    .await;
+    assert_eq!(st, StatusCode::CREATED);
+    let (st, _, b) = send(
+        &app,
+        Method::POST,
+        "/maitre-d/auth",
+        vec![("Content-Type", "application/toml")],
+        "username = \"alice\"\npassword = \"pw-alice\"\n",
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    let alice_auth: AuthResponse = parse_toml(&b);
+
+    let (st, _, _) = send(
+        &app,
+        Method::POST,
+        "/maitre-d/register",
+        vec![("Content-Type", "application/toml")],
+        "username = \"bob\"\npassword = \"pw-bob\"\ndispname = \"Bob\"\n",
+    )
+    .await;
+    assert_eq!(st, StatusCode::CREATED);
+    let (st, _, b) = send(
+        &app,
+        Method::POST,
+        "/maitre-d/auth",
+        vec![("Content-Type", "application/toml")],
+        "username = \"bob\"\npassword = \"pw-bob\"\n",
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    let bob_auth: AuthResponse = parse_toml(&b);
+
+    let alice_bearer = format!("Bearer {}", alice_auth.session_id.to_hex());
+    let bob_bearer = format!("Bearer {}", bob_auth.session_id.to_hex());
+
+    let (st, _, b) = send(
+        &app,
+        Method::POST,
+        "/maitre-d/new-room",
+        vec![
+            ("Authorization", &alice_bearer),
+            ("Content-Type", "application/toml"),
+        ],
+        "room_meta = \"Initial Room\"\n",
+    )
+    .await;
+    assert_eq!(st, StatusCode::CREATED);
+    let created: NewRoomResponse = parse_toml(&b);
+    let path = format!("/maitre-d/room/{}/meta", created.room_id);
+
+    // Unauthenticated -> 401
+    let (st, _, _) = send(
+        &app,
+        Method::PUT,
+        &path,
+        vec![("Content-Type", "application/toml")],
+        "room_meta = \"Anon\"\n",
+    )
+    .await;
+    assert_eq!(st, StatusCode::UNAUTHORIZED);
+
+    // Non-owner -> 403
+    let (st, _, _) = send(
+        &app,
+        Method::PUT,
+        &path,
+        vec![
+            ("Authorization", &bob_bearer),
+            ("Content-Type", "application/toml"),
+        ],
+        "room_meta = \"Stolen\"\n",
+    )
+    .await;
+    assert_eq!(st, StatusCode::FORBIDDEN);
+
+    // Exceeds 1024 bytes -> 400
+    let too_long = "x".repeat(1025);
+    let (st, _, _) = send(
+        &app,
+        Method::PUT,
+        &path,
+        vec![
+            ("Authorization", &alice_bearer),
+            ("Content-Type", "application/toml"),
+        ],
+        format!("room_meta = \"{too_long}\"\n"),
+    )
+    .await;
+    assert_eq!(st, StatusCode::BAD_REQUEST);
+
+    // Owner updates room_meta with TOML containing name + thumbnail -> 204
+    let next_meta = "name = \"Updated Room\"\nthumbnail = \"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\"\n";
+    let req_body = toml::to_string(&toml::toml! { room_meta = next_meta }).unwrap();
+    let (st, _, _) = send(
+        &app,
+        Method::PUT,
+        &path,
+        vec![
+            ("Authorization", &alice_bearer),
+            ("Content-Type", "application/toml"),
+        ],
+        req_body,
+    )
+    .await;
+    assert_eq!(st, StatusCode::NO_CONTENT);
+
+    // GET /maitre-d/list reflects updated room_meta
+    let (st, _, b) = send(
+        &app,
+        Method::GET,
+        "/maitre-d/list",
+        vec![("Authorization", &alice_bearer)],
+        Body::empty(),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    let list: RoomListResponse = parse_toml(&b);
+    let entry = list
+        .rooms
+        .iter()
+        .find(|r| r.room_id == created.room_id)
+        .expect("room present in list");
+    assert_eq!(entry.room_meta, next_meta);
+
+    maitre.shutdown_all().await;
+}

@@ -141,6 +141,14 @@ pub struct NewRoomRequest {
     pub room_meta: String,
 }
 
+/// Request payload for `PUT /maitre-d/room/{room}/meta`.
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(default)]
+pub struct UpdateRoomMetaRequest {
+    /// Updated room metadata text stored in the `room` table.
+    pub room_meta: String,
+}
+
 /// Response payload for `POST /maitre-d/new-room`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct NewRoomResponse {
