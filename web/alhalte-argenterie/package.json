@@ -20,8 +20,9 @@
     "test": "vitest run"
   },
   "dependencies": {
-    "@alhalte/pantry": "workspace:*",
+    "@material/material-color-utilities": "^0.3.0",
     "noph-ui": "^0.53.1",
+    "smol-toml": "^1.3.3",
     "svelte": "^5.57.2"
   },
   "devDependencies": {

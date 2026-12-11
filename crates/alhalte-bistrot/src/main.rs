@@ -1,209 +1,118 @@
-//! Command-line interface for `alhalte-bistrot`.
+//! `alht` — Official Alhalte Restaurant server CLI (`serve` / `gbgc`).
 
-#![deny(unsafe_code)]
+#![forbid(unsafe_code)]
 
-use alhalte_bistrot::{DEFAULT_SYSTEMD_BIN_DIR, SystemdOptions, generate_systemd_units};
-use alhalte_restaurant::{
-    encrypt_age_armored_value, encrypt_restaurant_toml, load_restaurant_from_path_with_key,
-    write_secret_files,
-};
-use clap::{Parser, Subcommand};
-use std::io::Read;
 use std::path::PathBuf;
 use std::process::ExitCode;
 
-#[derive(Parser)]
-#[command(
-    name = "alhalte-bistrot",
-    author,
-    version,
-    about = "Generate Alhalte systemd units from Restaurant.toml"
-)]
+use alhalte_bistrot::{BistrotError, DEFAULT_GC_MIN_AGE_SECS, build_app, load_config, run_gbgc};
+use alhalte_maitre_d::{MaitreD, pepper_from_env};
+use clap::{Parser, Subcommand};
+use tracing_subscriber::EnvFilter;
+
+#[derive(Debug, Parser)]
+#[command(name = "alht", version, about = "Alhalte Restaurant server (bistrot)")]
 struct Cli {
-    /// Path to the Restaurant.toml configuration file (default: Restaurant.toml).
-    #[arg(short, long)]
-    config: Option<PathBuf>,
-
-    /// Age secret key to decrypt secrets (overrides ROPS_AGE and ALHALTE_AGE_KEY).
-    #[arg(long, env = "ROPS_AGE")]
-    age_key: Option<String>,
-
     #[command(subcommand)]
     command: Commands,
 }
 
-#[derive(Subcommand)]
+#[derive(Debug, Subcommand)]
 enum Commands {
-    /// Generate systemd unit configuration files.
-    Systemd {
-        /// Directory where module binaries are installed.
-        #[arg(long, default_value = DEFAULT_SYSTEMD_BIN_DIR)]
-        bin_dir: PathBuf,
-
-        /// Output directory to write unit files into (if omitted, prints to stdout).
-        #[arg(short, long)]
-        output_dir: Option<PathBuf>,
-
-        /// Working directory for the services.
-        #[arg(long)]
-        working_dir: Option<PathBuf>,
-
-        /// Directory containing the built SPA, passed as maitre-d --web-root.
-        ///
-        /// Defaults to `<data-dir>/web`.
-        #[arg(long)]
-        web_root: Option<PathBuf>,
-
-        /// Linux user under which to execute services.
-        #[arg(long)]
-        user: Option<String>,
-
-        /// Linux group under which to execute services.
-        #[arg(long)]
-        group: Option<String>,
+    /// Start the Alhalte HTTP/SSE server.
+    Serve {
+        /// Path to Restaurant.toml (defaults to ./Restaurant.toml).
+        config: Option<PathBuf>,
     },
-
-    /// Validate configuration and print parsed summary.
-    Validate,
-
-    /// Encrypt a plain Restaurant.toml using an age public recipient key.
-    Encrypt {
-        /// Age recipient public key (e.g. `age1...`).
-        #[arg(short, long)]
-        recipient: String,
-
-        /// Destination file to write encrypted configuration (if omitted, prints to stdout).
-        #[arg(short, long)]
-        output: Option<PathBuf>,
-    },
-
-    /// Encrypt one secret value from stdin into an age ASCII-armored block.
-    ///
-    /// Paste the output into Restaurant.toml as the value of
-    /// `maitre-d.client-secret` or `cellar.service-token` using a TOML
-    /// multi-line string.
-    EncryptValue {
-        /// Age recipient public key (e.g. `age1...`).
-        #[arg(short, long)]
-        recipient: String,
+    /// Run explicit garbage collection for unbound cellar tins and orphaned room channels/states.
+    Gbgc {
+        /// Path to Restaurant.toml (defaults to ./Restaurant.toml).
+        config: Option<PathBuf>,
     },
 }
 
-fn main() -> ExitCode {
+#[tokio::main]
+async fn main() -> ExitCode {
+    tracing_subscriber::fmt()
+        .with_env_filter(
+            EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("info")),
+        )
+        .init();
+
     let cli = Cli::parse();
-    match run(cli) {
+    match run(cli).await {
         Ok(()) => ExitCode::SUCCESS,
         Err(err) => {
-            eprintln!("Error: {err}");
+            tracing::error!(error = %err, "alht exited with error");
+            eprintln!("error: {err}");
             ExitCode::FAILURE
         }
     }
 }
 
-fn run(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
-    let config_path = cli
-        .config
-        .clone()
-        .unwrap_or_else(|| PathBuf::from("Restaurant.toml"));
+async fn run(cli: Cli) -> Result<(), BistrotError> {
     match cli.command {
-        Commands::Systemd {
-            bin_dir,
-            output_dir,
-            working_dir,
-            web_root,
-            user,
-            group,
-        } => {
-            let mut config =
-                load_restaurant_from_path_with_key(&config_path, cli.age_key.as_deref())?;
-            let config_dir = config_path
-                .parent()
-                .filter(|parent| !parent.as_os_str().is_empty())
-                .map(std::path::Path::to_path_buf)
-                .unwrap_or_else(|| PathBuf::from("."));
-            config.resolve_relative_paths(&config_dir);
-            // The units only reference secret files, so they must exist before
-            // systemd starts the services.
-            write_secret_files(&config)?;
+        Commands::Serve { config } => {
+            let cfg = load_config(config.as_deref())?;
+            let pepper = pepper_from_env()?;
+            let listen_addr = cfg.restaurant.listen.clone();
 
-            let web_root = web_root.unwrap_or_else(|| config.restaurant.data_dir.join("web"));
-            let options = SystemdOptions {
-                bin_dir,
-                working_dir,
-                web_root: Some(web_root),
-                user,
-                group,
-                ..Default::default()
-            };
-            let units = generate_systemd_units(&config, &options);
+            let maitre = MaitreD::open(cfg, pepper)?;
+            let reaper_handle = maitre.start_reaper(std::time::Duration::from_secs(30))?;
+            let app = build_app(maitre.clone());
 
-            if let Some(dir) = output_dir {
-                units.write_to_dir(&dir)?;
-                println!(
-                    "Successfully generated systemd unit files in {}",
-                    dir.display()
-                );
-            } else {
-                println!("=== alhalte-cellar.service ===\n{}", units.cellar_service);
-                println!(
-                    "=== alhalte-maitre-d.service ===\n{}",
-                    units.maitre_d_service
-                );
-                println!("=== alhalte.target ===\n{}", units.target);
-            }
+            let listener = tokio::net::TcpListener::bind(&listen_addr).await?;
+            tracing::info!(listen = %listen_addr, "alht bistrot server listening");
+
+            let shutdown_maitre = maitre.clone();
+            axum::serve(listener, app)
+                .with_graceful_shutdown(async move {
+                    wait_for_shutdown_signal().await;
+                    tracing::info!("shutdown signal received, flushing rooms...");
+                    shutdown_maitre.shutdown_all().await;
+                })
+                .await?;
+
+            reaper_handle.abort();
+            maitre.shutdown_all().await;
             Ok(())
         }
-        Commands::Validate => {
-            let config = load_restaurant_from_path_with_key(&config_path, cli.age_key.as_deref())?;
-            println!("Configuration in '{}' is valid.", config_path.display());
-            println!("  Domain:       {}", config.restaurant.domain);
-            println!("  Host:         {}", config.restaurant.host);
-            println!("  Data dir:     {}", config.restaurant.data_dir.display());
-            println!("  Socket dir:   {}", config.restaurant.socket_dir.display());
-            println!("  maitre-d port: {}", config.maitre_d.port);
-            println!("  cellar port:   {}", config.cellar.port);
-            println!("  max tin size:  {} bytes", config.cellar.max_tin_size);
-            println!("  UI url:        {}", config.maitre_d_url());
-            println!("  public url:    {}", config.maitre_d_public_url());
-            println!(
-                "  LAN exposed:   {}",
-                if config.is_lan_exposed() { "yes" } else { "no" }
+        Commands::Gbgc { config } => {
+            let cfg = load_config(config.as_deref())?;
+            let summary = run_gbgc(&cfg, DEFAULT_GC_MIN_AGE_SECS)?;
+            tracing::info!(
+                deleted_tins = summary.cellar.deleted_tins,
+                deleted_tmps = summary.cellar.deleted_tmps,
+                rooms_scanned = summary.rooms_scanned,
+                deleted_messages = summary.total_deleted_messages,
+                deleted_states = summary.total_deleted_states,
+                deleted_snapshots = summary.total_deleted_snapshots,
+                "alht gbgc complete"
             );
-            println!(
-                "  banquette N:   {} (chunk size: {})",
-                config.banquette.chunk_size_exponent,
-                1 << config.banquette.chunk_size_exponent
-            );
-            println!("  Extensions:    {} configured", config.extensions.len());
-            for ext in &config.extensions {
-                println!(
-                    "    - [{}] (path: {}, enabled: {})",
-                    ext.id,
-                    ext.path.display(),
-                    ext.enabled
-                );
-            }
             Ok(())
         }
-        Commands::Encrypt { recipient, output } => {
-            let plain_content = std::fs::read_to_string(&config_path)?;
-            let encrypted = encrypt_restaurant_toml(&plain_content, &recipient)?;
-            if let Some(out_path) = output {
-                std::fs::write(&out_path, encrypted)?;
-                println!("Encrypted configuration written to {}", out_path.display());
-            } else {
-                print!("{encrypted}");
-            }
-            Ok(())
+    }
+}
+
+async fn wait_for_shutdown_signal() {
+    let ctrl_c = async {
+        let _ = tokio::signal::ctrl_c().await;
+    };
+
+    #[cfg(unix)]
+    let terminate = async {
+        if let Ok(mut sig) =
+            tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())
+        {
+            sig.recv().await;
         }
-        Commands::EncryptValue { recipient } => {
-            let mut plaintext = String::new();
-            std::io::stdin().read_to_string(&mut plaintext)?;
-            // A trailing newline from `echo` is never part of the secret.
-            let plaintext = plaintext.trim_end_matches(['\n', '\r']);
-            let encrypted = encrypt_age_armored_value(plaintext, &recipient)?;
-            println!("{encrypted}");
-            Ok(())
-        }
+    };
+
+    #[cfg(not(unix))]
+    let terminate = std::future::pending::<()>();
+
+    tokio::select! {
+        () = ctrl_c => {}
+        () = terminate => {}
     }
 }

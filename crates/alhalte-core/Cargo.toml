@@ -1,0 +1,22 @@
+[package]
+name = "alhalte-core"
+version = "0.1.0"
+edition.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+description = "Shared IDs, rwo/postmask authorization, manifest TOML schema, and Restaurant.toml config for Alhalte v2."
+
+[features]
+default = ["rand"]
+rand = ["dep:getrandom"]
+
+[dependencies]
+blake3 = "1.8"
+getrandom = { version = "0.3", optional = true }
+hex = "0.4"
+serde = { version = "1.0", features = ["derive"] }
+thiserror = "2.0"
+toml = "0.8"
+
+[lints]
+workspace = true

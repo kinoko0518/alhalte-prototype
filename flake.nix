@@ -1,5 +1,5 @@
 {
-  description = "Alhalte - self-hosted VTT module suite";
+  description = "Alhalte - self-hosted VTT (v2)";
 
   inputs = {
     nixpkgs.url = "github:nixos/nixpkgs/nixos-unstable";
@@ -12,419 +12,345 @@
   };
 
   outputs = { self, nixpkgs, fenix, crane, flake-utils, ... }:
-    flake-utils.lib.eachDefaultSystem (system:
-      let
-        pkgs = import nixpkgs { inherit system; };
-        lib = pkgs.lib;
-        fx = fenix.packages.${system};
-        # The devShell and WASM builds share the wasm target std. The host
-        # package uses the same fenix toolchain so `cargo`/`rustc` match the
-        # workspace's `rust-version`.
-        toolchain = fx.combine [
-          fx.stable.cargo
-          fx.stable.rustc
-          fx.stable.clippy
-          fx.stable.rustfmt
-          fx.stable.rust-src
-          fx.stable.rust-analyzer
-          fx.targets.wasm32-unknown-unknown.stable.rust-std
-          fx.targets.wasm32-wasip1.stable.rust-std
-          fx.targets.x86_64-pc-windows-gnu.stable.rust-std
-        ];
-        # crane builds the Cargo workspace in two steps (dependencies, then the
-        # workspace crates) so dependency artifacts are cached across edits.
-        # The host build uses the plain fenix stable cargo/rustc; the WASM build
-        # uses the combined toolchain that carries the wasm32 std.
-        craneLib = crane.mkLib pkgs;
-        hostCraneLib = craneLib.overrideToolchain (_: fx.combine [ fx.stable.cargo fx.stable.rustc ]);
-        wasmCraneLib = craneLib.overrideToolchain (_: toolchain);
-        # The portable Windows bundle is built from x86_64-linux with the
-        # mingw-w64 cross compiler. Other hosts still get the normal devShell.
-        windowsTarget = pkgs.stdenv.hostPlatform.system == "x86_64-linux";
-        windowsCC = if windowsTarget then pkgs.pkgsCross.mingwW64.stdenv.cc else null;
-        llvm = pkgs.llvmPackages;
-        wasiSysroot = pkgs.symlinkJoin {
-          name = "wasi-sysroot";
-          paths = [ pkgs.pkgsCross.wasi32.wasilibc pkgs.pkgsCross.wasi32.wasilibc.dev ];
-        };
-        wasiCflags = "--target=wasm32-wasip1 --sysroot=${wasiSysroot} -isystem ${wasiSysroot}/include/wasm32-wasip1";
-
-        # Sources for the crane builds. Only the Cargo workspace is included, so
-        # edits under `web/`, `scripts/`, docs, etc. do not invalidate the Rust
-        # dependency cache. Non-`.rs` files such as the `include_str!` CSS live
-        # inside `crates/` and `extensions/`, so they are kept.
-        rustSrc = lib.fileset.toSource {
-          root = ./.;
-          fileset = lib.fileset.unions [
-            ./Cargo.toml
-            ./Cargo.lock
-            ./crates
-            ./extensions
+    let
+      perSystem = flake-utils.lib.eachDefaultSystem (system:
+        let
+          pkgs = import nixpkgs { inherit system; };
+          fx = fenix.packages.${system};
+          toolchain = fx.combine [
+            fx.stable.cargo
+            fx.stable.rustc
+            fx.stable.clippy
+            fx.stable.rustfmt
+            fx.stable.rust-src
+            fx.stable.rust-analyzer
+            fx.targets.wasm32-unknown-unknown.stable.rust-std
           ];
-        };
+          llvm = pkgs.llvmPackages;
+          craneLib = (crane.mkLib pkgs).overrideToolchain (_: toolchain);
 
-        # Vendor the Cargo dependencies once and share them between the host and
-        # WASM builds. The `aozora-rs` git checkout contains a crate whose
-        # manifest points at `readme = "../README.md"`, which makes crane's
-        # `cargo package -l` step fail, so the readme keys are stripped first.
-        cargoVendorDir = craneLib.vendorCargoDeps {
-          src = rustSrc;
-          inherit cargoVendorDir;
-          overrideVendorGitCheckout = ps: drv:
-            if lib.any (p: lib.hasPrefix "git+https://github.com/kinoko0518/aozora-rs" p.source) ps then
-              drv.overrideAttrs (_: {
-                postPatch = ''
-                  find . -name Cargo.toml -exec sed -i '/^readme[[:space:]]*=/d' {} +
-                '';
-              })
-            else
-              drv;
-        };
-
-        # The five long-lived/local binaries. `alhalte-cafe` is the one-shot
-        # launcher; `alhalte-bistrot` only generates systemd units.
-        hostCommonArgs = {
-          pname = "alhalte";
-          version = "0.1.0";
-          src = rustSrc;
-          inherit cargoVendorDir;
-          strictDeps = true;
-          cargoExtraArgs = "--locked --bins";
-          nativeBuildInputs = [ pkgs.pkg-config ];
-          buildInputs = [ pkgs.openssl pkgs.sqlite ];
-          doCheck = false;
-        };
-        hostCargoArtifacts = hostCraneLib.buildDepsOnly hostCommonArgs;
-        alhaltePackage = hostCraneLib.buildPackage (hostCommonArgs // {
-          cargoArtifacts = hostCargoArtifacts;
-          meta = {
-            description = "Alhalte binaries (cafe, bistrot, maitre-d, cellar, banquette)";
-            mainProgram = "alhalte-cafe";
+          rustSrc = pkgs.lib.cleanSourceWith {
+            src = ./.;
+            filter = path: type:
+              (craneLib.filterCargoSources path type)
+              || (builtins.match ".*\\.toml$" path != null);
           };
-        });
 
-        # Saignant and the official extension wasm, built for
-        # wasm32-unknown-unknown. The SPA build stages these files.
-        wasmCommonArgs = {
-          pname = "alhalte-wasm";
-          version = "0.1.0";
-          src = rustSrc;
-          inherit cargoVendorDir;
-          strictDeps = true;
-          cargoExtraArgs = lib.concatStringsSep " " [
-            "--locked"
-            "-p alhalte-saignant"
-            "-p alhalte-dsl"
-            "-p markdown"
-            "-p aozora"
-            "-p coc-6"
-            "-p coc-7"
-            "-p emoklore"
-          ];
-          CARGO_BUILD_TARGET = "wasm32-unknown-unknown";
-          nativeBuildInputs = [
-            llvm.clang-unwrapped
-            llvm.llvm
-            llvm.lld
-          ];
-          CC_wasm32_unknown_unknown = "${llvm.clang-unwrapped}/bin/clang";
-          AR_wasm32_unknown_unknown = "${llvm.llvm}/bin/llvm-ar";
-          CFLAGS_wasm32_unknown_unknown = "--target=wasm32-unknown-unknown";
-          doCheck = false;
-        };
-        wasmCargoArtifacts = wasmCraneLib.buildDepsOnly wasmCommonArgs;
-        wasmArtifacts = wasmCraneLib.buildPackage (wasmCommonArgs // {
-          cargoArtifacts = wasmCargoArtifacts;
-          doNotPostBuildInstallCargoBinaries = true;
-          installPhaseCommand = ''
-            mkdir -p $out
-            find target/wasm32-unknown-unknown/release -maxdepth 1 -name '*.wasm' -type f -exec cp {} $out/ \;
-          '';
-        });
+          commonRustArgs = {
+            src = rustSrc;
+            strictDeps = true;
+            pname = "alhalte";
+            version = "0.2.0";
+            nativeBuildInputs = [ pkgs.pkg-config ];
+            buildInputs = [ pkgs.openssl pkgs.sqlite ];
+          };
 
-        # Production SPA for `maitre-d --web-root` and the glacier module.
-        # `pnpm.fetchPnpmDeps` pins the workspace lockfile; the hash is updated
-        # with `nix build .#argenterie-spa` when the lockfile changes.
-        argenterieSpa = pkgs.stdenv.mkDerivation {
-          pname = "alhalte-argenterie-spa";
-          version = "0.1.0";
-          src = ./web;
+          cargoArtifacts = craneLib.buildDepsOnly commonRustArgs;
 
-          pnpmDeps = pkgs.fetchPnpmDeps {
-            pname = "alhalte-argenterie-spa";
+          alht = craneLib.buildPackage (commonRustArgs // {
+            inherit cargoArtifacts;
+            pname = "alht";
+            cargoExtraArgs = "-p alhalte-bistrot";
+            doCheck = false;
+          });
+
+          alhalte-web = pkgs.stdenv.mkDerivation (finalAttrs: {
+            pname = "alhalte-argenterie";
+            version = "0.2.0";
             src = ./web;
-            pnpm = pkgs.pnpm_11;
-            fetcherVersion = 4;
-            hash = "sha256-SG1KfR5vjDUwr1oXMww/0v/a+SDgvuBhMnwBzpT8eAs=";
+
+            nativeBuildInputs = [
+              pkgs.nodejs_22
+              pkgs.pnpm
+              pkgs.pnpmConfigHook
+            ];
+
+            pnpmDeps = pkgs.fetchPnpmDeps {
+              inherit (finalAttrs) pname version src;
+              fetcherVersion = 4;
+              hash = "sha256-oWgRxqzaQcHfwBamOXcu/eWAyqDPjXCpOYgiRirxfz0=";
+            };
+
+            buildPhase = ''
+              runHook preBuild
+              pnpm --dir alhalte-argenterie run build:app
+              runHook postBuild
+            '';
+
+            installPhase = ''
+              runHook preInstall
+              mkdir -p "$out"
+              cp -r alhalte-argenterie/dist-app/. "$out/"
+              runHook postInstall
+            '';
+          });
+
+          alhalte = pkgs.symlinkJoin {
+            name = "alhalte-0.2.0";
+            paths = [ alht ];
+            postBuild = ''
+              mkdir -p "$out/share/alhalte"
+              ln -s "${alhalte-web}" "$out/share/alhalte/web"
+            '';
+            meta.mainProgram = "alht";
+          };
+        in
+        {
+          packages = {
+            inherit alht alhalte-web alhalte;
+            default = alhalte;
           };
 
-          nativeBuildInputs = [
-            pkgs.pnpmConfigHook
-            pkgs.pnpm_11
-            pkgs.nodejs_22
-            alhaltePackage
-          ];
+          devShells.default = pkgs.mkShell {
+            packages = [
+              toolchain
+              pkgs.pkg-config
+              pkgs.openssl
+              pkgs.sqlite
+              # Rust WASM tooling (orfevre)
+              pkgs.wasm-pack
+              pkgs.wasm-bindgen-cli
+              pkgs.binaryen
+              pkgs.wabt
+              llvm.clang-unwrapped
+              llvm.lld
+              llvm.llvm
+              # C++ / Luau / Emscripten tooling (jargon)
+              pkgs.emscripten
+              pkgs.cmake
+              pkgs.ninja
+              pkgs.luau
+              # Web tooling (Argenterie)
+              pkgs.nodejs_22
+              pkgs.pnpm
+              # Utilities
+              pkgs.git
+              pkgs.jq
+              pkgs.curl
+              pkgs.zip
+              pkgs.unzip
+            ];
 
-          buildPhase = ''
-            runHook preBuild
-
-            export HOME="$TMPDIR"
-
-            mkdir -p alhalte-argenterie/public/wasm alhalte-argenterie/public/extensions
-            cp ${wasmArtifacts}/alhalte_saignant.wasm alhalte-argenterie/public/wasm/
-
-            cat > "$TMPDIR/extensions.toml" <<'EOF'
-            [maitre-d]
-            salt = "spa-build"
-            local-login = true
+            LUAU_SRC = "${pkgs.luau.src}";
+            CC_wasm32_unknown_unknown = "${llvm.clang-unwrapped}/bin/clang";
+            AR_wasm32_unknown_unknown = "${llvm.llvm}/bin/llvm-ar";
+            CFLAGS_wasm32_unknown_unknown = "--target=wasm32-unknown-unknown";
+          };
+        });
+    in
+    perSystem // {
+      nixosModules.default = { config, lib, pkgs, ... }:
+        let
+          cfg = config.services.alhalte;
+          defaultPkg = self.packages.${pkgs.stdenv.hostPlatform.system}.default;
+          configToml = pkgs.writeText "Restaurant.toml" ''
+            [restaurant]
+            listen = "${cfg.listenAddress}:${toString cfg.port}"
+            data-dir = "${cfg.dataDir}"
+            web-root = "${cfg.package}/share/alhalte/web"
+            secure-cookie = ${lib.boolToString cfg.secureCookie}
 
             [cellar]
+            asset-policy = "${cfg.assetPolicy}"
+            bindable-per-account = 1024
+            inode-per-account = 2048
+            meta-size-limit = 4
 
-            [[extensions]]
-            id = "alhalte-dsl"
-            path = "${wasmArtifacts}/alhalte_dsl.wasm"
-            enabled = true
+            [maitre-d]
+            account-policy = "${cfg.accountPolicy}"
+            room-policy = "${cfg.roomPolicy}"
+            session-ttl-secs = 2592000
+            banquette-limit = 256
+            banquette-capacity = 4096
+            banquette-idle-timeout = 900
+            import-zip-limit = 64
 
-            [[extensions]]
-            id = "markdown"
-            path = "${wasmArtifacts}/markdown.wasm"
-            enabled = true
+            [banquette]
+            backup-request-per-hour = 32
 
-            [[extensions]]
-            id = "aozora"
-            path = "${wasmArtifacts}/aozora.wasm"
-            enabled = true
+            [banquette.manifest]
+            size-limit = 256
 
-            [[extensions]]
-            id = "coc-6"
-            path = "${wasmArtifacts}/coc_6.wasm"
-            enabled = false
+            [banquette.channel]
+            append-size-limit = 64
+            channel-size-limit = 20480
+            channel-limit = 1024
 
-            [[extensions]]
-            id = "coc-7"
-            path = "${wasmArtifacts}/coc_7.wasm"
-            enabled = false
-
-            [[extensions]]
-            id = "emoklore"
-            path = "${wasmArtifacts}/emoklore.wasm"
-            enabled = false
-            EOF
-            ALHALTE_ALLOW_PLAINTEXT_SECRETS=1 alhalte-cafe \
-              --config "$TMPDIR/extensions.toml" \
-              stage-extensions \
-              --output-dir alhalte-argenterie/public/extensions
-
-            pnpm --filter @alhalte/argenterie run build:app
-
-            runHook postBuild
+            [banquette.state]
+            flush-duration = 15000
+            kv-limit = 1024
+            delta-size-limit = 16
+            snapshot-limit = 8192
+            dirty-buffer = 32
           '';
+        in
+        {
+          options.services.alhalte = {
+            enable = lib.mkEnableOption "Alhalte self-hosted VTT server";
 
-          installPhase = ''
-            runHook preInstall
-            mkdir -p $out
-            cp -a alhalte-argenterie/dist-app/. $out/
-            runHook postInstall
-          '';
-        };
-
-        # `nix run .` starts the same cafe binary that the portable bundles use,
-        # with the Nix-built SPA as --web-root. No systemd is involved.
-        cafeWrapper = pkgs.writeShellApplication {
-          name = "alhalte-cafe";
-          runtimeInputs = [ alhaltePackage ];
-          text = ''
-            exec alhalte-cafe --web-root ${argenterieSpa} "$@"
-          '';
-        };
-
-        saignantWasmRunner = pkgs.writeShellApplication {
-          name = "saignant-wasm";
-          runtimeInputs = [
-            pkgs.bash
-            toolchain
-            llvm.clang-unwrapped
-            llvm.lld
-            llvm.llvm
-            pkgs.coreutils
-          ];
-          text = ''
-            export CC_wasm32_unknown_unknown="${llvm.clang-unwrapped}/bin/clang"
-            export AR_wasm32_unknown_unknown="${llvm.llvm}/bin/llvm-ar"
-            export CFLAGS_wasm32_unknown_unknown="--target=wasm32-unknown-unknown"
-            exec bash "$PWD/scripts/build-saignant-wasm.sh"
-          '';
-        };
-
-        # Portable Windows bundle: cross-compile the binaries, build the SPA,
-        # stage extensions, and zip the folder.
-        windowsBundleRunner = if windowsTarget then pkgs.writeShellApplication {
-          name = "windows-bundle";
-          runtimeInputs = [
-            pkgs.bash
-            pkgs.coreutils
-            toolchain
-            windowsCC
-            llvm.clang-unwrapped
-            llvm.lld
-            llvm.llvm
-            pkgs.nodejs_22
-            pkgs.pnpm
-            pkgs.zip
-            pkgs.git
-          ];
-          text = ''
-            export CC_wasm32_unknown_unknown="${llvm.clang-unwrapped}/bin/clang"
-            export AR_wasm32_unknown_unknown="${llvm.llvm}/bin/llvm-ar"
-            export CFLAGS_wasm32_unknown_unknown="--target=wasm32-unknown-unknown"
-            mingw_cc="$(command -v x86_64-w64-mingw32-gcc)"
-            mingw_ar="$(command -v x86_64-w64-mingw32-ar)"
-            mingw_cxx="$(command -v x86_64-w64-mingw32-g++)"
-            export CARGO_TARGET_X86_64_PC_WINDOWS_GNU_LINKER="$mingw_cc"
-            export CC_x86_64_pc_windows_gnu="$mingw_cc"
-            export AR_x86_64_pc_windows_gnu="$mingw_ar"
-            export CXX_x86_64_pc_windows_gnu="$mingw_cxx"
-            exec bash "$PWD/scripts/build-windows-bundle.sh" "$@"
-          '';
-        } else null;
-
-        # Portable folder for the current Linux/macOS host.
-        portableBundleRunner = pkgs.writeShellApplication {
-          name = "portable-bundle";
-          runtimeInputs = [
-            pkgs.bash
-            pkgs.coreutils
-            toolchain
-            llvm.clang-unwrapped
-            llvm.lld
-            llvm.llvm
-            pkgs.nodejs_22
-            pkgs.pnpm
-            pkgs.git
-            pkgs.gnutar
-            pkgs.gzip
-          ];
-          text = ''
-            export CC_wasm32_unknown_unknown="${llvm.clang-unwrapped}/bin/clang"
-            export AR_wasm32_unknown_unknown="${llvm.llvm}/bin/llvm-ar"
-            export CFLAGS_wasm32_unknown_unknown="--target=wasm32-unknown-unknown"
-            exec bash "$PWD/scripts/build-portable-bundle.sh" "$@"
-          '';
-        };
-      in
-      {
-        apps = {
-          default = {
-            type = "app";
-            program = "${cafeWrapper}/bin/alhalte-cafe";
-          };
-          cafe = {
-            type = "app";
-            program = "${cafeWrapper}/bin/alhalte-cafe";
-          };
-          bistrot = {
-            type = "app";
-            program = "${alhaltePackage}/bin/alhalte-bistrot";
-          };
-          saignant-wasm = {
-            type = "app";
-            program = "${saignantWasmRunner}/bin/saignant-wasm";
-          };
-          portable-bundle = {
-            type = "app";
-            program = "${portableBundleRunner}/bin/portable-bundle";
-          };
-        } // pkgs.lib.optionalAttrs windowsTarget {
-          windows-bundle = {
-            type = "app";
-            program = "${windowsBundleRunner}/bin/windows-bundle";
-          };
-        };
-
-        packages = {
-          default = alhaltePackage;
-          alhalte = alhaltePackage;
-          argenterie-spa = argenterieSpa;
-          cafe = cafeWrapper;
-          bistrot = alhaltePackage;
-          saignant-wasm = saignantWasmRunner;
-          portable-bundle = portableBundleRunner;
-        } // pkgs.lib.optionalAttrs windowsTarget {
-          windows-bundle = windowsBundleRunner;
-        };
-
-        devShells.default = pkgs.mkShell ({
-          packages = [
-            toolchain
-            pkgs.pkg-config
-            pkgs.openssl
-            pkgs.sqlite
-            # wasm tooling
-            pkgs.wasm-pack
-            pkgs.wasm-bindgen-cli
-            pkgs.binaryen
-            pkgs.wasmtime
-            pkgs.wabt
-            llvm.clang-unwrapped
-            llvm.lld
-            llvm.llvm
-            # web
-            pkgs.nodejs_22
-            pkgs.pnpm
-            pkgs.playwright-driver.browsers
-            # tooling
-            pkgs.gh
-            pkgs.git
-            pkgs.jq
-            pkgs.cargo-nextest
-            pkgs.cargo-insta
-            pkgs.epubcheck
-            pkgs.xdg-utils
-            pkgs.curl
-          ] ++ pkgs.lib.optional windowsTarget windowsCC ++ [ pkgs.zip ];
-
-          WASI_SYSROOT = "${wasiSysroot}";
-          WASI_LIBDIR = "${wasiSysroot}/lib/wasm32-wasip1";
-          CC_wasm32_unknown_unknown = "${llvm.clang-unwrapped}/bin/clang";
-          AR_wasm32_unknown_unknown = "${llvm.llvm}/bin/llvm-ar";
-          CFLAGS_wasm32_unknown_unknown = wasiCflags;
-          CC_wasm32_wasip1 = "${llvm.clang-unwrapped}/bin/clang";
-          AR_wasm32_wasip1 = "${llvm.llvm}/bin/llvm-ar";
-          CFLAGS_wasm32_wasip1 = wasiCflags;
-          PLAYWRIGHT_BROWSERS_PATH = "${pkgs.playwright-driver.browsers}";
-          PLAYWRIGHT_SKIP_VALIDATE_HOST_REQUIREMENTS = "true";
-          PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD = "1";
-          PLAYWRIGHT_VERSION = pkgs.playwright-driver.version;
-        } // pkgs.lib.optionalAttrs windowsTarget {
-          CARGO_TARGET_X86_64_PC_WINDOWS_GNU_LINKER = "${windowsCC}/bin/x86_64-w64-mingw32-gcc";
-          CC_x86_64_pc_windows_gnu = "${windowsCC}/bin/x86_64-w64-mingw32-gcc";
-          AR_x86_64_pc_windows_gnu = "${windowsCC}/bin/x86_64-w64-mingw32-ar";
-          CXX_x86_64_pc_windows_gnu = "${windowsCC}/bin/x86_64-w64-mingw32-g++";
-        });
-      })
-    // {
-      nixosModules.default = import ./nix/alhalte-glacier/module.nix { alhalte = self; };
-
-      nixosConfigurations.alhalte-example = nixpkgs.lib.nixosSystem {
-        system = "x86_64-linux";
-        modules = [
-          self.nixosModules.default
-          {
-            system.stateVersion = "25.11";
-            fileSystems."/" = {
-              device = "/dev/sda1";
-              fsType = "ext4";
+            package = lib.mkOption {
+              type = lib.types.package;
+              default = defaultPkg;
+              description = "Alhalte package containing bin/alht and share/alhalte/web.";
             };
-            boot.loader.grub.devices = [ "/dev/sda" ];
-            services.alhalte = {
-              enable = true;
-              localLogin = true;
-              salt = "example-instance-salt";
-              serviceTokenFile = "/run/secrets/alhalte-service-token";
-              maxTinSize = 67108864;
+
+            listenAddress = lib.mkOption {
+              type = lib.types.str;
+              default = "127.0.0.1";
+              description = "Listen address for alht.";
             };
-          }
-        ];
-      };
+
+            port = lib.mkOption {
+              type = lib.types.port;
+              default = 8998;
+              description = "Local HTTP port for alht.";
+            };
+
+            dataDir = lib.mkOption {
+              type = lib.types.str;
+              default = "/var/lib/alhalte";
+              description = "Persistent data directory for cellar, banquette, and maitre-d.";
+            };
+
+            secureCookie = lib.mkOption {
+              type = lib.types.bool;
+              default = true;
+              description = "Set Secure flag on HttpOnly session cookies (true behind HTTPS Funnel).";
+            };
+
+            assetPolicy = lib.mkOption {
+              type = lib.types.enum [ "public" "private" ];
+              default = "public";
+              description = "Cellar download access policy.";
+            };
+
+            accountPolicy = lib.mkOption {
+              type = lib.types.enum [ "public" "private" ];
+              default = "public";
+              description = "Account registration policy.";
+            };
+
+            roomPolicy = lib.mkOption {
+              type = lib.types.enum [ "public" "private" ];
+              default = "public";
+              description = "Room creation policy.";
+            };
+
+            pepperFile = lib.mkOption {
+              type = lib.types.str;
+              default = "/var/lib/alhalte/pepper";
+              description = "Path to file containing ALHALTE_PEPPER (auto-generated if absent).";
+            };
+
+            tailscaleFunnel = {
+              enable = lib.mkEnableOption "Tailscale Funnel exposure for Alhalte";
+
+              port = lib.mkOption {
+                type = lib.types.enum [ 443 8443 10000 ];
+                default = 10000;
+                description = "Public HTTPS port exposed by Tailscale Funnel.";
+              };
+            };
+          };
+
+          config = lib.mkIf cfg.enable {
+            users.groups.alhalte = { };
+            users.users.alhalte = {
+              isSystemUser = true;
+              group = "alhalte";
+              home = cfg.dataDir;
+              createHome = true;
+            };
+
+            systemd.tmpfiles.rules = [
+              "d ${cfg.dataDir} 0750 alhalte alhalte -"
+            ];
+
+            systemd.services.alhalte = {
+              description = "Alhalte Restaurant VTT Server";
+              after = [ "network-online.target" ];
+              wants = [ "network-online.target" ];
+              wantedBy = [ "multi-user.target" ];
+              serviceConfig = {
+                User = "alhalte";
+                Group = "alhalte";
+                StateDirectory = "alhalte";
+                StateDirectoryMode = "0750";
+                UMask = "0077";
+                Restart = "on-failure";
+                RestartSec = "3s";
+                NoNewPrivileges = true;
+                PrivateTmp = true;
+                ProtectSystem = "strict";
+                ProtectHome = true;
+                ReadWritePaths = [ cfg.dataDir ];
+                ExecStart = pkgs.writeShellScript "start-alhalte" ''
+                  set -euo pipefail
+                  if [ ! -s "${cfg.pepperFile}" ]; then
+                    umask 077
+                    ${pkgs.openssl}/bin/openssl rand -hex 32 > "${cfg.pepperFile}"
+                  fi
+                  export ALHALTE_PEPPER
+                  ALHALTE_PEPPER="$(cat "${cfg.pepperFile}")"
+                  exec "${cfg.package}/bin/alht" serve "${configToml}"
+                '';
+              };
+            };
+
+            systemd.services.alhalte-gbgc = {
+              description = "Alhalte garbage collection (cellar & banquette)";
+              after = [ "alhalte.service" ];
+              serviceConfig = {
+                Type = "oneshot";
+                User = "alhalte";
+                Group = "alhalte";
+                NoNewPrivileges = true;
+                PrivateTmp = true;
+                ProtectSystem = "strict";
+                ProtectHome = true;
+                ReadWritePaths = [ cfg.dataDir ];
+                ExecStart = "${cfg.package}/bin/alht gbgc ${configToml}";
+              };
+            };
+
+            systemd.timers.alhalte-gbgc = {
+              description = "Daily Alhalte garbage collection timer";
+              wantedBy = [ "timers.target" ];
+              timerConfig = {
+                OnCalendar = "daily";
+                Persistent = true;
+                RandomizedDelaySec = "30m";
+              };
+            };
+
+            systemd.services.alhalte-tailscale-funnel = lib.mkIf cfg.tailscaleFunnel.enable {
+              description = "Expose Alhalte over Tailscale Funnel HTTPS";
+              after = [
+                "tailscaled.service"
+                "alhalte.service"
+              ];
+              wants = [
+                "tailscaled.service"
+                "alhalte.service"
+              ];
+              wantedBy = [ "multi-user.target" ];
+              serviceConfig = {
+                Type = "oneshot";
+                RemainAfterExit = true;
+                Restart = "on-failure";
+                RestartSec = "3s";
+                ExecStartPre = lib.mkDefault (
+                  pkgs.writeShellScript "wait-for-tailscale-alhalte" ''
+                    until ${pkgs.tailscale}/bin/tailscale status >/dev/null 2>&1; do
+                      sleep 1
+                    done
+                  ''
+                );
+                ExecStart = "${pkgs.tailscale}/bin/tailscale funnel --bg --yes --https=${toString cfg.tailscaleFunnel.port} ${toString cfg.port}";
+                ExecStop = "${pkgs.tailscale}/bin/tailscale funnel --yes --https=${toString cfg.tailscaleFunnel.port} off";
+              };
+            };
+          };
+        };
     };
 }

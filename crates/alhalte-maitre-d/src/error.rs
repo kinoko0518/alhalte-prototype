@@ -1,140 +1,178 @@
-//! Error types for `alhalte-maitre-d`.
+//! Error types and HTTP status mapping for `alhalte-maitre-d`.
 
-/// Result type alias for `alhalte-maitre-d` operations.
-pub type Result<T> = std::result::Result<T, MaitreDError>;
+use alhalte_banquette::BanquetteError;
+use alhalte_cellar::CellarError;
+use alhalte_core::CoreError;
+use axum::http::StatusCode;
+use axum::response::{IntoResponse, Response};
+use thiserror::Error;
 
-/// Core error enumeration for `alhalte-maitre-d`.
-#[derive(Debug, thiserror::Error)]
+/// Errors returned by `alhalte-maitre-d` account, session, room management, and HTTP operations.
+#[derive(Debug, Error)]
 pub enum MaitreDError {
-    /// SQLite database error.
-    #[error("Database error: {0}")]
-    Database(#[from] rusqlite::Error),
+    /// Required `ALHALTE_PEPPER` secret is missing or empty.
+    #[error("ALHALTE_PEPPER must be set and non-empty")]
+    MissingPepper,
 
-    /// I/O error during file or socket operation.
+    /// Authentication is missing, invalid, or expired (`401 Unauthorized`).
+    #[error("unauthorized")]
+    Unauthorized,
+
+    /// Operation is disallowed by policy, CSRF check, or permissions (`403 Forbidden`).
+    #[error("forbidden: {0}")]
+    Forbidden(String),
+
+    /// Requested user, room, or resource was not found (`404 Not Found`).
+    #[error("not found: {0}")]
+    NotFound(String),
+
+    /// Username already exists (`409 Conflict`).
+    #[error("conflict: {0}")]
+    Conflict(String),
+
+    /// Malformed request parameters, TOML payload, or validation error (`400 Bad Request`).
+    #[error("bad request: {0}")]
+    BadRequest(String),
+
+    /// Payload or upload exceeds size limits (`413 Payload Too Large`).
+    #[error("payload too large: {0}")]
+    PayloadTooLarge(String),
+
+    /// Room capacity (`banquette-capacity`) or storage quota exceeded (`507 Insufficient Storage`).
+    #[error("insufficient storage: {0}")]
+    InsufficientStorage(String),
+
+    /// Active room limit (`banquette-limit`) reached (`503 Service Unavailable`).
+    #[error("service unavailable: {0}")]
+    ServiceUnavailable(String),
+
+    /// Too many requests (`429 Too Many Requests`).
+    #[error("rate limited")]
+    RateLimited,
+
+    /// Password hashing or verification failure.
+    #[error("password hash error: {0}")]
+    PasswordHash(String),
+
+    /// SQLite database error.
+    #[error("database error: {0}")]
+    Db(#[from] rusqlite::Error),
+
+    /// Filesystem I/O error.
     #[error("I/O error: {0}")]
     Io(#[from] std::io::Error),
 
-    /// Google OAuth error.
-    #[error("OAuth error: {0}")]
-    OAuth(String),
+    /// Error propagated from `alhalte-core`.
+    #[error(transparent)]
+    Core(#[from] CoreError),
 
-    /// The configured authentication provider does not serve this flow.
-    ///
-    /// `maitre-d --local-login` installs the local provider, which has no Google
-    /// code exchange or ID token verification. The HTTP layer maps this to
-    /// `401 Unauthorized`; the Google routes are not even registered while the
-    /// local login is active.
-    #[error("Authentication flow is not available: {0}")]
-    AuthFlowUnavailable(&'static str),
+    /// Error propagated from `alhalte-cellar`.
+    #[error(transparent)]
+    Cellar(#[from] CellarError),
 
-    /// Cryptographic or encryption error.
-    #[error("Cryptographic error: {0}")]
-    Crypto(String),
+    /// Error propagated from `alhalte-banquette`.
+    #[error(transparent)]
+    Banquette(#[from] BanquetteError),
 
-    /// Unauthorized access or invalid session.
-    #[error("Unauthorized: invalid account ID or session ID")]
-    Unauthorized,
+    /// Unexpected internal error.
+    #[error("internal error: {0}")]
+    Internal(String),
+}
 
-    /// The local login account name or password did not match.
-    ///
-    /// Deliberately does not distinguish "no such account" from "wrong
-    /// password": the local login API answers the same 401 for both.
-    #[error("Unauthorized: invalid account name or password")]
-    InvalidCredentials,
+impl MaitreDError {
+    /// Converts a [`BanquetteError`] into [`MaitreDError`], optionally treating limit errors on
+    /// manifest operations as `400 Bad Request` per `ARCHITECTURE.md`.
+    pub(crate) fn from_banquette(err: BanquetteError, is_manifest_op: bool) -> Self {
+        match err {
+            BanquetteError::Forbidden => Self::Forbidden("insufficient room permissions".into()),
+            BanquetteError::NotFound(msg) => Self::NotFound(msg),
+            BanquetteError::BadRequest(msg) => Self::BadRequest(msg),
+            BanquetteError::LimitExceeded(msg) => {
+                if is_manifest_op {
+                    Self::BadRequest(msg)
+                } else if msg.contains("size") {
+                    Self::PayloadTooLarge(msg)
+                } else {
+                    Self::InsufficientStorage(msg)
+                }
+            }
+            BanquetteError::RateLimited => Self::RateLimited,
+            BanquetteError::Closed => {
+                Self::ServiceUnavailable("banquette room actor closed".into())
+            }
+            BanquetteError::Core(e) => Self::BadRequest(e.to_string()),
+            other @ (BanquetteError::Db(_) | BanquetteError::Io(_)) => Self::Banquette(other),
+        }
+    }
 
-    /// An Argon2 password hash could not be created or parsed.
-    ///
-    /// The message is generic on purpose; neither the password nor the stored
-    /// hash may appear in an error or a log line.
-    #[error("password hashing error: {0}")]
-    PasswordHash(String),
+    /// Converts a [`CellarError`] into [`MaitreDError`], distinguishing oversized single uploads
+    /// (`413`) from cumulative storage/inode quota exhaustion (`507`).
+    pub(crate) fn from_cellar_store(
+        err: CellarError,
+        payload_len: usize,
+        limit_bytes: u64,
+    ) -> Self {
+        match err {
+            CellarError::QuotaExceeded { reason } => {
+                if (payload_len as u64) > limit_bytes
+                    || reason.contains("exceeds maximum representable")
+                {
+                    Self::PayloadTooLarge(reason)
+                } else {
+                    Self::InsufficientStorage(reason)
+                }
+            }
+            CellarError::InvalidMeta(msg) => Self::BadRequest(msg),
+            other => Self::Cellar(other),
+        }
+    }
 
-    /// Account not found.
-    #[error("Account not found: {0}")]
-    AccountNotFound(u64),
+    /// Converts a non-store [`CellarError`] into [`MaitreDError`].
+    pub(crate) fn from_cellar(err: CellarError) -> Self {
+        match err {
+            CellarError::InvalidMeta(msg) => Self::BadRequest(msg),
+            other => Self::Cellar(other),
+        }
+    }
 
-    /// Session not found.
-    #[error("Session not found: {0}")]
-    SessionNotFound(u64),
+    /// Maps this error to an HTTP [`StatusCode`].
+    #[must_use]
+    pub fn status_code(&self) -> StatusCode {
+        match self {
+            Self::Unauthorized => StatusCode::UNAUTHORIZED,
+            Self::Forbidden(_) => StatusCode::FORBIDDEN,
+            Self::NotFound(_) => StatusCode::NOT_FOUND,
+            Self::Conflict(_) => StatusCode::CONFLICT,
+            Self::BadRequest(_) | Self::Core(_) => StatusCode::BAD_REQUEST,
+            Self::PayloadTooLarge(_) => StatusCode::PAYLOAD_TOO_LARGE,
+            Self::InsufficientStorage(_) => StatusCode::INSUFFICIENT_STORAGE,
+            Self::ServiceUnavailable(_) => StatusCode::SERVICE_UNAVAILABLE,
+            Self::RateLimited => StatusCode::TOO_MANY_REQUESTS,
+            Self::Cellar(CellarError::NotFound) => StatusCode::NOT_FOUND,
+            Self::Cellar(CellarError::QuotaExceeded { .. }) => StatusCode::INSUFFICIENT_STORAGE,
+            Self::Cellar(CellarError::InvalidMeta(_)) => StatusCode::BAD_REQUEST,
+            Self::Cellar(CellarError::Core(_)) => StatusCode::BAD_REQUEST,
+            Self::Banquette(BanquetteError::Forbidden) => StatusCode::FORBIDDEN,
+            Self::Banquette(BanquetteError::NotFound(_)) => StatusCode::NOT_FOUND,
+            Self::Banquette(BanquetteError::BadRequest(_)) => StatusCode::BAD_REQUEST,
+            Self::Banquette(BanquetteError::LimitExceeded(_)) => StatusCode::PAYLOAD_TOO_LARGE,
+            Self::Banquette(BanquetteError::RateLimited) => StatusCode::TOO_MANY_REQUESTS,
+            Self::Banquette(BanquetteError::Closed) => StatusCode::SERVICE_UNAVAILABLE,
+            Self::Banquette(BanquetteError::Core(_)) => StatusCode::BAD_REQUEST,
+            Self::MissingPepper
+            | Self::PasswordHash(_)
+            | Self::Db(_)
+            | Self::Io(_)
+            | Self::Cellar(_)
+            | Self::Banquette(_)
+            | Self::Internal(_) => StatusCode::INTERNAL_SERVER_ERROR,
+        }
+    }
+}
 
-    /// Banquette room process communication error.
-    #[error("Banquette communication error: {0}")]
-    Banquette(String),
-
-    /// Banquette refused a room permission change.
-    ///
-    /// The room process answers a rejected `SetMemberPermission` /
-    /// `SetDefaultPermission` with an `Error` frame (caller is not an
-    /// administrator, last administrator demotion, ...). The HTTP layer maps
-    /// this to `403 Forbidden`; it is distinct from a transport failure.
-    #[error("Room permission refused: {0}")]
-    RoomPermissionRefused(String),
-
-    /// Serialization or deserialization error.
-    #[error("Serialization error: {0}")]
-    Serialization(String),
-
-    /// Invalid Tin container format or payload mismatch.
-    #[error("Invalid tin format: {0}")]
-    InvalidTin(String),
-
-    /// Invalid room role.
-    #[error("Invalid room role: {0}")]
-    InvalidRole(String),
-
-    /// A room with this ID is already registered.
-    #[error("Room already exists: {0}")]
-    RoomAlreadyExists(String),
-
-    /// The database still holds rows of the retired `room_permissions` table.
-    ///
-    /// Issue #200 moved room authorization to `alhalte-banquette`'s `RoomData`
-    /// and deliberately provides no migration: the operator must reset the
-    /// database (delete the SQLite file) and let a fresh one be created.
-    #[error(
-        "database still holds {0} row(s) of the retired room_permissions table; room permissions are owned by alhalte-banquette now. Delete the SQLite database and restart"
-    )]
-    LegacyRoomPermissions(usize),
-
-    /// The database still uses the retired `accounts.encrypted_sub` column.
-    ///
-    /// Issue #190 replaced the reversible ciphertext with a one-way 128-bit
-    /// hash ([`crate::crypto::SubHash`]). There is no migration: existing
-    /// accounts were never supported, so the operator must reset the database
-    /// (delete the SQLite file) and let a fresh one be created.
-    #[error(
-        "database still uses the retired accounts.encrypted_sub column; Google sub identifiers are stored as a salted 128-bit hash now. Delete the SQLite database and restart"
-    )]
-    LegacySubSchema,
-
-    /// A stored `sub` hash is not the expected 32-character hex form.
-    ///
-    /// The message never includes the offending value: it is a pseudonymous
-    /// account correlator and must not reach logs.
-    #[error("stored sub hash is malformed: expected 32 lowercase hex characters")]
-    InvalidSubHash,
-
-    /// The database still holds rooms with the retired `rooms.done` flag set.
-    ///
-    /// Like [`MaitreDError::LegacyRoomPermissions`], there is no migration: the
-    /// public/private switch is the room's `default_permission` in banquette.
-    #[error(
-        "database still holds {0} room(s) with the retired rooms.done flag set; the public/private switch is alhalte-banquette's default_permission now. Delete the SQLite database and restart"
-    )]
-    LegacyRoomDone(usize),
-
-    /// The database still holds rows of the retired `room_heads` table.
-    ///
-    /// Issue #192 moved the `room_id -> RoomData tin` pointer to cellar's
-    /// generic alias `room/<room_id>/head`, which banquette reads on startup.
-    /// There is no migration of old rows, so the operator must reset the
-    /// database (delete the SQLite file) and let a fresh one be created.
-    #[error(
-        "database still holds {0} row(s) of the retired room_heads table; the room head is the cellar alias room/<room_id>/head now. Delete the SQLite database and restart"
-    )]
-    LegacyRoomHeads(usize),
-
-    /// Invalid request parameters.
-    #[error("Bad request: {0}")]
-    BadRequest(String),
+impl IntoResponse for MaitreDError {
+    fn into_response(self) -> Response {
+        let status = self.status_code();
+        (status, self.to_string()).into_response()
+    }
 }

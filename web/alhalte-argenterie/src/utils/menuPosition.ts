@@ -379,3 +379,116 @@ export function menuPosition(
     },
   };
 }
+
+/**
+ * Attaches outside-`pointerdown` and `Escape` dismissal for `popover="manual"` menus.
+ *
+ * HTML `popover="auto"` runs light-dismiss on `pointerup` whenever both `pointerdown`
+ * and `pointerup` occurred outside the popover — which causes menus opened during a
+ * long-press or a Linux `contextmenu` (fired before button release) to close the
+ * instant the user releases the pointer. Using `popover="manual"` with this helper
+ * keeps the menu open across the trailing `pointerup` and closes cleanly on the next
+ * outside `pointerdown` or `Escape`.
+ */
+export function bindManualPopoverDismiss(
+  menu: HTMLElement | null | undefined,
+  onDismiss: () => void,
+): () => void {
+  if (!menu || typeof document === 'undefined') return () => {};
+
+  let armed = false;
+  const armTimer = setTimeout(() => {
+    armed = true;
+  }, 0);
+
+  const handlePointerDown = (event: PointerEvent) => {
+    if (!armed) return;
+    const path = typeof event.composedPath === 'function' ? event.composedPath() : [];
+    const target = event.target as Node | null;
+    if (path.includes(menu) || (target && menu.contains(target))) return;
+    onDismiss();
+  };
+
+  const handleKeyDown = (event: KeyboardEvent) => {
+    if (event.key === 'Escape') {
+      event.preventDefault();
+      event.stopPropagation();
+      onDismiss();
+    }
+  };
+
+  document.addEventListener('pointerdown', handlePointerDown, true);
+  document.addEventListener('keydown', handleKeyDown, true);
+
+  return () => {
+    clearTimeout(armTimer);
+    document.removeEventListener('pointerdown', handlePointerDown, true);
+    document.removeEventListener('keydown', handleKeyDown, true);
+  };
+}
+
+/**
+ * Prevents premature dismissal on modal `<dialog>` bottom sheets opened during
+ * a long-press or `contextmenu` gesture.
+ *
+ * `noph-ui`'s `<Sheet>` sets `closedby="any"` and closes on backdrop `click`
+ * (`event.target === dialog`). When opened mid-press, the trailing `pointerup`
+ * triggers native `closedby="any"` light-dismiss and/or a synthetic backdrop
+ * `click`. Switching `closedby` to `"closerequest"` disables native `pointerup`
+ * light-dismiss (while keeping Escape / Back dismissal) and gating backdrop
+ * clicks on an armed post-open `pointerdown` ensures inner buttons remain fully
+ * clickable while genuine outside taps dismiss cleanly.
+ */
+export function bindManualSheetDismiss(
+  sheet: HTMLDialogElement | null | undefined,
+  onDismiss: () => void,
+): () => void {
+  if (!sheet || typeof document === 'undefined') return () => {};
+
+  const applyCloseRequest = () => {
+    sheet.setAttribute('closedby', 'closerequest');
+    const dlg = sheet as HTMLDialogElement & { closedBy?: string };
+    if ('closedBy' in dlg) {
+      try {
+        dlg.closedBy = 'closerequest';
+      } catch {
+        // Ignore read-only implementations
+      }
+    }
+  };
+  applyCloseRequest();
+
+  let armed = false;
+  let armedBackdropDown = false;
+  const armTimer = setTimeout(() => {
+    armed = true;
+  }, 0);
+
+  const handlePointerDown = (event: PointerEvent) => {
+    if (!armed) {
+      armedBackdropDown = false;
+      return;
+    }
+    armedBackdropDown = event.target === sheet;
+  };
+
+  const handleClick = (event: MouseEvent) => {
+    if (event.target !== sheet) return;
+    if (!armed || !armedBackdropDown) {
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      return;
+    }
+    armedBackdropDown = false;
+    onDismiss();
+  };
+
+  sheet.addEventListener('pointerdown', handlePointerDown, true);
+  sheet.addEventListener('click', handleClick, true);
+
+  return () => {
+    clearTimeout(armTimer);
+    sheet.removeEventListener('pointerdown', handlePointerDown, true);
+    sheet.removeEventListener('click', handleClick, true);
+  };
+}

@@ -1,479 +1,875 @@
 <script lang="ts">
-  /**
-   * Home screen with Material 3 Expressive Top App Bar, theme selector,
-   * hero banner, visited room cards, ExtendedFAB, and room creation overlay.
-   *
-   * References:
-   * - ARCHITECTURE.md: `## alhalte-argenterie -> ### ホーム画面`
-   * - GitHub Issue #32: Rich Material 3 Expressive HomeScreen & theme selection
-   * - GitHub Issue #294: completeGoogleSignIn の命名が Google 固有でなく認証モード抽象化に反する
-   */
-  import { hexToBytes } from '@alhalte/pantry';
-  import { AppBar, Button, Card, ExtendedFab, IconButton, TextField } from 'noph-ui';
-  import { Icon } from 'noph-ui/icons';
-  import logoWhite from '../../../assets/logo-white.png';
-  import logoBlack from '../../../assets/logo-black.png';
-  import type { VisitedRoom } from '../../types/index.js';
-  import type { RecentRoom } from '../../utils/recentRooms.js';
+  import { onMount } from "svelte";
   import {
-    getRecentRooms,
-    recordRoomVisit,
-    removeRecentRoom,
-    saveRecentRoom,
-  } from '../../utils/recentRooms.js';
+    Button,
+    Card,
+    Dialog,
+    Divider,
+    FabMenu,
+    FabMenuItem,
+    IconButton,
+    LinearProgress,
+    MenuItem,
+    Snackbar,
+    TextField,
+  } from "noph-ui";
+  import { Icon } from "noph-ui/icons";
+  import logoBlack from "../../../assets/logo-black.png";
+  import logoWhite from "../../../assets/logo-white.png";
+  import { AlhalteApi, AlhalteApiError } from "../../lib/api";
+  import { buildDefaultRoomZip } from "../../lib/orfevre";
   import {
-    createRoom,
-    generateRoomUrl,
-    getVisitedRooms,
-    removeVisitedRoom,
-    RoomApiError,
-    saveVisitedRoom,
-  } from '../../utils/home.js';
-  import { beginSignIn, isSignedIn } from '../../utils/account.js';
-  import AccountMenu from '../Control/AccountMenu.svelte';
+    parseRoomMeta,
+    resolveAssetUrl,
+    serializeRoomMeta,
+  } from "../../lib/resolvers";
+  import {
+    BINDING_LOBBY_LOG_PREFIX,
+    BINDING_LOBBY_ROOMDATA,
+    BINDING_SCENE_LOG_PREFIX,
+    BINDING_SCENE_TABLETOP,
+    PERM_ALL,
+    PERM_READ,
+    PERM_READ_WRITE,
+    POSTMASK_PASSTHROUGH,
+    ROOT_MANIFEST_ID,
+    formatAddress64,
+    parseManifestRecord,
+    serializeManifest,
+  } from "../../lib/roomStore.svelte";
+  import type {
+    RequirementResponse,
+    RoomSummary,
+    SessionInfo,
+  } from "../../lib/types";
+  import { usePortrait } from "../../utils/viewport.svelte";
+  import AdaptiveMenu from "../ui/AdaptiveMenu.svelte";
+  import AccountSettingsDialog from "./AccountSettingsDialog.svelte";
+  import AuthScreen from "./AuthScreen.svelte";
+  import HomeZipImportDialog from "./HomeZipImportDialog.svelte";
 
-  let {
-    baseUrl = typeof window !== 'undefined' ? window.location.origin : 'https://example.com',
-    fetchFn,
-    onEnterRoom,
-    onSelectRoom,
-  }: {
-    baseUrl?: string;
-    /** Injectable fetch implementation for tests / embedders. */
-    fetchFn?: typeof fetch;
-    onEnterRoom?: (room: RecentRoom | VisitedRoom) => void;
-    onSelectRoom?: (room: RecentRoom | VisitedRoom) => void;
-  } = $props();
-
-  let recentRooms = $state<RecentRoom[]>(getRecentRooms());
-  let visitedRooms = $derived(recentRooms);
-  let isCreateDialogOpen = $state(false);
-  let newRoomName = $state('');
-  let generatedUrlData = $state<{ roomId: string; roomKeyHex: string; roomUrl: string } | null>(null);
-  let copyNotice = $state('');
-  /** True while `POST /api/rooms` is in flight; blocks double submits. */
-  let isCreating = $state(false);
-  /** Non-retryable / guidance error shown inside the create dialog. */
-  let createError = $state('');
-  /** True when the user must sign in before a room can be created. */
-  let createNeedsSignIn = $state(false);
-  /** True while the sign-in redirect is being started from the dialog. */
-  let isStartingSignIn = $state(false);
-
-  function loadRooms() {
-    recentRooms = getRecentRooms();
+  interface Props {
+    api?: AlhalteApi;
+    onNavigateRoom?: (roomId: string) => void;
   }
 
-  function openCreateDialog() {
-    newRoomName = '';
-    copyNotice = '';
-    createError = '';
-    createNeedsSignIn = !isSignedIn();
-    generatedUrlData = generateRoomUrl(baseUrl);
-    isCreateDialogOpen = true;
+  let { api = new AlhalteApi(), onNavigateRoom }: Props = $props();
+
+  const portrait = usePortrait();
+
+  let initializing = $state(true);
+  let busy = $state(false);
+  let currentUser = $state<SessionInfo | null>(null);
+  let allowRegister = $state(true);
+  let requirement = $state<RequirementResponse | null>(null);
+
+  // Logged-in room management fields
+  let ownedRooms = $state<RoomSummary[]>([]);
+  let roomsLoading = $state(false);
+  let roomError = $state<string | null>(null);
+
+  // Topbar account menu & settings dialog state
+  let accountAnchorEl = $state<HTMLElement | undefined>(undefined);
+  let accountMenuOpen = $state(false);
+  let wasAccountMenuOpenOnDown = false;
+  let accountSettingsOpen = $state(false);
+
+  // Create room FAB menu & dialog state
+  let fabMenuOpen = $state(false);
+  let createDialogOpen = $state(false);
+  let newRoomName = $state("");
+  let createError = $state<string | null>(null);
+  let importZipInput = $state<HTMLInputElement | undefined>(undefined);
+  let zipImportDialog = $state<
+    ReturnType<typeof HomeZipImportDialog> | undefined
+  >(undefined);
+
+  // Safe room deletion dialog state
+  let deleteDialogOpen = $state(false);
+  let deleteTargetRoom = $state<RoomSummary | null>(null);
+  let deleteConfirmInput = $state("");
+  let deletingRoom = $state(false);
+  let deleteError = $state<string | null>(null);
+
+  // Toast snackbar state
+  let toastOpen = $state(false);
+  let toastMessage = $state("");
+
+  const deleteRoomLabel = $derived(
+    deleteTargetRoom
+      ? parseRoomMeta(deleteTargetRoom.room_meta).name || deleteTargetRoom.room_id
+      : "",
+  );
+
+  const expectedDeleteConfirm = $derived(
+    currentUser && deleteTargetRoom
+      ? `${currentUser.username}/${deleteRoomLabel}`
+      : "",
+  );
+
+  function showToast(message: string): void {
+    toastMessage = message;
+    toastOpen = true;
   }
 
-  function closeCreateDialog() {
-    if (isCreating) return;
-    isCreateDialogOpen = false;
+  function roomDisplayName(room: RoomSummary): string {
+    return parseRoomMeta(room.room_meta).name || "名称未設定の部屋";
   }
 
-  async function handleCopyLink() {
-    if (!generatedUrlData) return;
+  function roomThumbnailUrl(room: RoomSummary): string {
+    const thumb = parseRoomMeta(room.room_meta).thumbnail;
+    return thumb ? resolveAssetUrl(thumb, api) : "";
+  }
+
+  function extractRoomId(raw: string): string {
+    const trimmed = raw.trim();
+    if (!trimmed) return "";
+    const match = /\/banquette\/([A-Za-z0-9_-]{9})/.exec(trimmed);
+    if (match) return match[1];
+    return trimmed;
+  }
+
+  function navigateToRoom(roomId: string): void {
+    const cleanId = extractRoomId(roomId);
+    if (!cleanId) return;
+    if (onNavigateRoom) {
+      onNavigateRoom(cleanId);
+    } else if (typeof window !== "undefined") {
+      window.location.assign(`/banquette/${encodeURIComponent(cleanId)}`);
+    }
+  }
+
+  async function refreshOwnedRooms(): Promise<void> {
+    roomsLoading = true;
+    roomError = null;
     try {
-      if (typeof navigator !== 'undefined' && navigator.clipboard) {
-        await navigator.clipboard.writeText(generatedUrlData.roomUrl);
-        copyNotice = 'コピーしました';
+      ownedRooms = await api.listRooms();
+    } catch (err) {
+      roomError =
+        err instanceof Error ? err.message : "部屋一覧の取得に失敗しました";
+    } finally {
+      roomsLoading = false;
+    }
+  }
+
+  async function loadInitialSession(): Promise<void> {
+    initializing = true;
+    try {
+      const [curResult, reqResult] = await Promise.allSettled([
+        api.current(),
+        api.getRequirement(),
+      ]);
+
+      if (reqResult.status === "fulfilled") {
+        requirement = reqResult.value;
+        allowRegister = true;
       } else {
-        copyNotice = 'URL: ' + generatedUrlData.roomUrl;
-      }
-    } catch {
-      copyNotice = 'コピーに失敗しました';
-    }
-  }
-
-  function pushRoomToHistory(room: RecentRoom | VisitedRoom) {
-    if (typeof window === 'undefined' || !window.history?.pushState) return;
-    try {
-      const urlStr = room.url || (room as any).roomUrl;
-      if (!urlStr) return;
-      const parsed = new URL(urlStr, window.location.origin);
-      const targetUrl =
-        parsed.origin === window.location.origin
-          ? parsed.href
-          : `${parsed.pathname}${parsed.search}${parsed.hash}`;
-      window.history.pushState({ roomId: room.roomId || room.id }, '', targetUrl);
-    } catch {
-      // Ignore history errors in restricted environments
-    }
-  }
-
-  /** Starts (or restarts) sign-in from the create dialog. */
-  async function handleCreateSignIn() {
-    if (isStartingSignIn) return;
-    isStartingSignIn = true;
-    createError = '';
-    try {
-      await beginSignIn({ baseUrl });
-    } catch {
-      createError = 'サインインを開始できませんでした。右上のアカウントメニューから再試行してください。';
-      isStartingSignIn = false;
-    }
-  }
-
-  /**
-   * Registers the room on the server, then enters it.
-   *
-   * The invitation URL is only built after the server confirms the room; a
-   * failure leaves the user on the Home screen and never saves or enters a
-   * local-only room (Issue #156).
-   */
-  async function handleJoinRoom() {
-    if (!generatedUrlData || isCreating) return;
-
-    if (!isSignedIn()) {
-      createNeedsSignIn = true;
-      createError = '';
-      return;
-    }
-
-    const name = newRoomName.trim() || '名称未設定';
-    isCreating = true;
-    createError = '';
-    createNeedsSignIn = false;
-
-    try {
-      const created = await createRoom(name, {
-        baseUrl,
-        ...(fetchFn ? { fetchFn } : {}),
-        roomId: generatedUrlData.roomId,
-      });
-      const roomKeyBytes = hexToBytes(generatedUrlData.roomKeyHex);
-      const invitation = generateRoomUrl(baseUrl, created.room_id, roomKeyBytes);
-      const now = Date.now();
-      const room: RecentRoom = {
-        roomId: created.room_id,
-        roomName: created.name || name,
-        url: invitation.roomUrl,
-        roomUrl: invitation.roomUrl,
-        visitedAt: now,
-        // Kept for backwards-compatible local storage only; the server role is
-        // the authority and `App` re-fetches it on entry.
-        isAdmin: created.role === 'admin',
-        id: created.room_id,
-        name: created.name || name,
-        lastVisited: now,
-      };
-      saveRecentRoom(room);
-      saveVisitedRoom(room as any);
-      loadRooms();
-      isCreateDialogOpen = false;
-      pushRoomToHistory(room);
-      onSelectRoom?.(room);
-      onEnterRoom?.(room);
-    } catch (error) {
-      if (error instanceof RoomApiError) {
-        if (error.kind === 'unauthorized') {
-          // Issue #221: the sign-in guidance below already tells the user what
-          // to do, so a second 401 message would be duplicate. Keep `createError`
-          // empty and let only `create-room-signin-guidance` render.
-          createNeedsSignIn = true;
-          createError = '';
-        } else if (error.kind === 'forbidden') {
-          createError = '部屋を作成する権限がありません。';
-        } else if (error.kind === 'network') {
-          createError = 'サーバーと通信できませんでした。時間をおいて再試行してください。';
-        } else {
-          createError = `部屋を作成できませんでした（HTTP ${error.status ?? 'error'}）。`;
+        const reason = reqResult.reason;
+        if (reason instanceof AlhalteApiError && reason.status === 403) {
+          allowRegister = false;
         }
+      }
+
+      if (curResult.status === "fulfilled") {
+        currentUser = curResult.value;
+        await refreshOwnedRooms();
       } else {
-        createError = '部屋を作成できませんでした。時間をおいて再試行してください。';
+        currentUser = null;
       }
     } finally {
-      isCreating = false;
+      initializing = false;
     }
   }
 
-  function handleSelectRoom(room: RecentRoom | VisitedRoom) {
-    const updated = recordRoomVisit(room as RecentRoom);
-    saveVisitedRoom(room as any);
-    loadRooms();
-    pushRoomToHistory(updated);
-    onSelectRoom?.(updated);
-    onEnterRoom?.(updated);
+  onMount(() => {
+    void loadInitialSession();
+  });
+
+  async function handleAuthenticated(session: SessionInfo): Promise<void> {
+    currentUser = session;
+    await refreshOwnedRooms();
   }
 
-  function handleRemoveRoom(roomId: string) {
-    removeRecentRoom(roomId);
-    removeVisitedRoom(roomId);
-    loadRooms();
+  function handleAccountPointerDown(): void {
+    wasAccountMenuOpenOnDown = accountMenuOpen;
+  }
+
+  function toggleAccountMenu(): void {
+    if (wasAccountMenuOpenOnDown) {
+      wasAccountMenuOpenOnDown = false;
+      accountMenuOpen = false;
+      return;
+    }
+    wasAccountMenuOpenOnDown = false;
+    accountMenuOpen = true;
+  }
+
+  async function handleLogout(): Promise<void> {
+    accountMenuOpen = false;
+    busy = true;
+    roomError = null;
+    try {
+      await api.logout();
+      currentUser = null;
+      ownedRooms = [];
+    } catch (err) {
+      roomError =
+        err instanceof Error ? err.message : "ログアウトに失敗しました";
+    } finally {
+      busy = false;
+    }
+  }
+
+  async function initializeLobbyManifestIfNeeded(
+    roomId: string,
+    title: string,
+    ownerId: string,
+  ): Promise<void> {
+    const records = await api.listManifests(roomId);
+    const rootRecord = records.find(
+      (r) => r.manifest_id.toLowerCase().padStart(8, "0") === ROOT_MANIFEST_ID,
+    );
+    if (!rootRecord) return;
+
+    const parsed = parseManifestRecord(rootRecord);
+    const hasLobbyRoomData = parsed.states.some(
+      (s) => s.binding === BINDING_LOBBY_ROOMDATA,
+    );
+    const hasTabletop = parsed.states.some(
+      (s) => s.binding === BINDING_SCENE_TABLETOP,
+    );
+    const hasMainLog = parsed.channels.some((c) =>
+      c.binding.startsWith(BINDING_SCENE_LOG_PREFIX),
+    );
+    const hasLobbyLogs = parsed.channels.some((c) =>
+      c.binding.startsWith(BINDING_LOBBY_LOG_PREFIX),
+    );
+
+    const uid = ownerId.toLowerCase();
+    let roomDataPtr =
+      parsed.states.find((s) => s.binding === BINDING_LOBBY_ROOMDATA)?.ptr ?? 0;
+    let tabletopPtr =
+      parsed.states.find((s) => s.binding === BINDING_SCENE_TABLETOP)?.ptr ?? 0;
+
+    if (!hasLobbyRoomData || !hasTabletop || !hasMainLog || !hasLobbyLogs) {
+      const nextStates = parsed.states.map((s) => ({
+        binding: s.binding,
+        ptr: s.ptr,
+        auth: s.auth,
+      }));
+      const nextChannels = parsed.channels.map((c) => ({
+        binding: c.binding,
+        ptr: c.ptr,
+        auth: c.auth,
+      }));
+      let nextStatePtr =
+        nextStates.reduce((max, s) => Math.max(max, s.ptr), 0) + 1;
+      let nextChanPtr =
+        nextChannels.reduce((max, c) => Math.max(max, c.ptr), 0) + 1;
+
+      if (!hasLobbyRoomData) {
+        roomDataPtr = nextStatePtr++;
+        nextStates.push({
+          binding: BINDING_LOBBY_ROOMDATA,
+          ptr: roomDataPtr,
+          auth: { default: PERM_READ, users: uid ? { [uid]: PERM_ALL } : {} },
+        });
+      }
+      if (!hasTabletop) {
+        tabletopPtr = nextStatePtr++;
+        nextStates.push({
+          binding: BINDING_SCENE_TABLETOP,
+          ptr: tabletopPtr,
+          auth: {
+            default: PERM_READ_WRITE,
+            users: uid ? { [uid]: PERM_ALL } : {},
+          },
+        });
+      }
+      if (!hasMainLog) {
+        nextChannels.push({
+          binding: `${BINDING_SCENE_LOG_PREFIX}シーン`,
+          ptr: nextChanPtr++,
+          auth: {
+            default: PERM_READ_WRITE,
+            users: uid ? { [uid]: PERM_ALL } : {},
+          },
+        });
+      }
+      if (!hasLobbyLogs) {
+        nextChannels.push(
+          {
+            binding: `${BINDING_LOBBY_LOG_PREFIX}雑談`,
+            ptr: nextChanPtr++,
+            auth: {
+              default: PERM_READ_WRITE,
+              users: uid ? { [uid]: PERM_ALL } : {},
+            },
+          },
+          {
+            binding: `${BINDING_LOBBY_LOG_PREFIX}情報`,
+            ptr: nextChanPtr++,
+            auth: {
+              default: PERM_READ_WRITE,
+              users: uid ? { [uid]: PERM_ALL } : {},
+            },
+          },
+        );
+      }
+
+      const body = serializeManifest({
+        roomAuth: parsed.roomAuth ?? {
+          default: PERM_READ_WRITE,
+          users: uid ? { [uid]: PERM_ALL } : {},
+        },
+        postmask: parsed.postmask ?? {
+          default: POSTMASK_PASSTHROUGH,
+          users: uid ? { [uid]: 0b11111111 } : {},
+        },
+        states: nextStates,
+        channels: nextChannels,
+      });
+      await api.setManifest(roomId, ROOT_MANIFEST_ID, body);
+    }
+
+    if (roomDataPtr > 0) {
+      await api.mutateState(
+        roomId,
+        formatAddress64(ROOT_MANIFEST_ID, roomDataPtr),
+        {
+          name: title,
+          "jargon.presets": JSON.stringify(["coc6", "cccl", "aozora"]),
+          "jargon.custom_tins": JSON.stringify([]),
+        },
+      );
+    }
+    if (tabletopPtr > 0) {
+      await api.mutateState(
+        roomId,
+        formatAddress64(ROOT_MANIFEST_ID, tabletopPtr),
+        {},
+      );
+    }
+  }
+
+  function openCreateDialog(): void {
+    newRoomName = "";
+    createError = null;
+    createDialogOpen = true;
+  }
+
+  async function handleCreateRoom(event?: SubmitEvent): Promise<void> {
+    event?.preventDefault();
+    if (!currentUser || busy) return;
+    busy = true;
+    createError = null;
+    const title = newRoomName.trim() || "新しい部屋";
+    const roomMeta = serializeRoomMeta({ name: title });
+    try {
+      let roomId: string;
+      try {
+        const zipBytes = await buildDefaultRoomZip(currentUser.user_id, title);
+        const res = await api.importRoom(zipBytes, roomMeta);
+        roomId = res.room_id;
+      } catch (wasmOrImportErr) {
+        if (wasmOrImportErr instanceof AlhalteApiError) {
+          throw wasmOrImportErr;
+        }
+        const res = await api.newRoom(roomMeta);
+        roomId = res.room_id;
+        try {
+          await initializeLobbyManifestIfNeeded(
+            roomId,
+            title,
+            currentUser.user_id,
+          );
+        } catch {
+          // Non-fatal in minimal mock
+        }
+      }
+      createDialogOpen = false;
+      navigateToRoom(roomId);
+    } catch (err) {
+      if (err instanceof AlhalteApiError && err.status === 403) {
+        createError = "部屋の作成が許可されていません";
+      } else {
+        createError =
+          err instanceof Error ? err.message : "部屋の作成に失敗しました";
+      }
+    } finally {
+      busy = false;
+    }
+  }
+
+  async function handleZipFileSelected(event: Event): Promise<void> {
+    const input = event.currentTarget as HTMLInputElement;
+    const file = input.files?.[0];
+    input.value = "";
+    if (!file || !currentUser) return;
+    createDialogOpen = false;
+    roomError = null;
+    await zipImportDialog?.startFromFile(file);
+  }
+
+  function openDeleteDialog(room: RoomSummary): void {
+    deleteTargetRoom = room;
+    deleteConfirmInput = "";
+    deleteError = null;
+    deleteDialogOpen = true;
+  }
+
+  async function handleConfirmDelete(): Promise<void> {
+    if (
+      !deleteTargetRoom ||
+      deletingRoom ||
+      !expectedDeleteConfirm ||
+      deleteConfirmInput !== expectedDeleteConfirm
+    ) {
+      return;
+    }
+    const target = deleteTargetRoom;
+    const label = deleteRoomLabel;
+    deletingRoom = true;
+    deleteError = null;
+    try {
+      await api.deleteRoom(target.room_id);
+      ownedRooms = ownedRooms.filter((r) => r.room_id !== target.room_id);
+      deleteDialogOpen = false;
+      deleteTargetRoom = null;
+      deleteConfirmInput = "";
+      showToast(`「${label}」を削除しました`);
+    } catch (err) {
+      if (err instanceof AlhalteApiError) {
+        deleteError = err.body || err.message;
+      } else {
+        deleteError =
+          err instanceof Error ? err.message : "部屋の削除に失敗しました";
+      }
+    } finally {
+      deletingRoom = false;
+    }
   }
 </script>
-
-{#snippet appBarLeading()}
-  <div class="brand-emblem" aria-hidden="true">
-    <Icon>casino</Icon>
-  </div>
-{/snippet}
-
-{#snippet appBarTrailing()}
-  <div class="home-account-controls" data-testid="home-account-controls">
-    <AccountMenu />
-  </div>
-{/snippet}
 
 {#snippet fabAddIcon()}
   <Icon>add</Icon>
 {/snippet}
 
-<div class="home-container" data-testid="home-screen">
-  <AppBar
-    variant="small"
-    headline="Alhalte"
-    subtitle="Self-Hosted TRPG Virtual Tabletop"
-    leading={appBarLeading}
-    trailing={appBarTrailing}
-  />
+{#snippet fabZipIcon()}
+  <Icon>folder_zip</Icon>
+{/snippet}
 
-  <div class="home-content-wrapper">
-    <!-- Expressive Hero Banner -->
-    <section class="hero-banner" data-testid="home-hero-banner">
-      <div class="hero-text-col">
+{#if initializing || !currentUser}
+  <AuthScreen
+    {api}
+    {initializing}
+    {allowRegister}
+    {requirement}
+    onAuthenticated={handleAuthenticated}
+  />
+{:else}
+  <div class="home-container" data-testid="home-screen">
+    <header class="home-topbar">
+      <IconButton
+        bind:element={accountAnchorEl}
+        type="button"
+        variant="text"
+        aria-label="アカウントメニュー"
+        onpointerdown={handleAccountPointerDown}
+        onclick={toggleAccountMenu}
+      >
+        {#if currentUser.icon}
+          <img
+            class="topbar-avatar-img"
+            src={api.downloadUrl(currentUser.icon)}
+            alt={currentUser.dispname}
+          />
+        {:else}
+          <span class="topbar-avatar-fallback" aria-hidden="true">
+            {(currentUser.dispname || currentUser.username)
+              .slice(0, 1)
+              .toUpperCase()}
+          </span>
+        {/if}
+      </IconButton>
+    </header>
+
+    <div class="home-content-wrapper">
+      <!-- Expressive Hero Banner -->
+      <section class="hero-banner" data-testid="home-hero-banner">
         <div class="hero-brand">
           <img class="hero-logo logo-light" src={logoBlack} alt="Alhalte" />
           <img class="hero-logo logo-dark" src={logoWhite} alt="Alhalte" />
           <div class="hero-underline" aria-hidden="true"></div>
         </div>
+      </section>
+
+      <div class="section-header-row">
+        <h2 class="section-heading">所有している部屋</h2>
       </div>
-    </section>
 
-    <div class="section-header-row">
-      <h2 class="section-heading">訪れたことのある部屋</h2>
-    </div>
-
-    <main class="rooms-grid" data-testid="visited-rooms-list">
-      {#if recentRooms.length === 0}
-        <div class="no-rooms-card" data-testid="no-rooms-message">
-          <div class="empty-icon-circle">
-            <Icon>meeting_room</Icon>
-          </div>
-          <p class="empty-title">訪れた部屋の履歴はありません</p>
-          <p class="empty-subtext">
-            招待リンクから部屋にアクセスするか、右下の「部屋の新規作成」ボタンから新しいセッションを開始してください。
-          </p>
+      {#if roomError}
+        <div class="error-banner" role="alert">
+          <Icon>error</Icon>
+          <span>{roomError}</span>
         </div>
-      {:else}
-        {#each recentRooms as room (room.roomId || room.id)}
-          <div
-            class="room-card-wrapper"
-            data-testid="room-card-{room.roomId || room.id}"
-            role="button"
-            tabindex="0"
-            onclick={() => handleSelectRoom(room)}
-            onkeydown={(e) => {
-              if (e.key === 'Enter' || e.key === ' ') {
-                e.preventDefault();
-                handleSelectRoom(room);
-              }
-            }}
-          >
-            <Card variant="elevated">
-              <div class="room-card-body">
-                <div class="room-card-top">
-                  <div class="room-avatar" aria-hidden="true">
-                    {#if room.thumbnailUrl}
-                      <img src={room.thumbnailUrl} alt="" class="room-avatar-img" />
-                    {:else}
-                      <Icon>fort</Icon>
-                    {/if}
-                  </div>
-                  <div class="room-title-group">
-                    <h3 class="room-card-name">{room.roomName || room.name}</h3>
-                    <div class="room-meta-chips">
-                      <span class="room-id-chip">ID: {(room.roomId || room.id || '').slice(0, 8)}</span>
-                      {#if room.ownerAccountId}
-                        <span class="room-owner-chip">Owner: {room.ownerAccountId}</span>
-                      {/if}
-                    </div>
-                  </div>
+      {/if}
+
+      <main class="rooms-grid" data-testid="owned-rooms-list">
+        {#if roomsLoading}
+          <div class="rooms-loading-bar">
+            <LinearProgress indeterminate />
+          </div>
+        {:else if ownedRooms.length === 0}
+          <div class="no-rooms-card" data-testid="no-rooms-message">
+            <div class="empty-icon-circle">
+              <Icon>meeting_room</Icon>
+            </div>
+            <p class="empty-title">まだ作成した部屋がありません</p>
+          </div>
+        {:else}
+          {#each ownedRooms as room (room.room_id)}
+            {@const displayName = roomDisplayName(room)}
+            {@const thumbUrl = roomThumbnailUrl(room)}
+            <Card
+              variant="outlined"
+              class="room-card"
+              data-testid="room-card-{room.room_id}"
+              aria-label={displayName}
+              onclick={() => navigateToRoom(room.room_id)}
+            >
+              {#if thumbUrl}
+                <img
+                  class="room-card-thumb"
+                  src={thumbUrl}
+                  alt=""
+                  loading="lazy"
+                  draggable="false"
+                />
+              {:else}
+                <div class="room-card-placeholder" aria-hidden="true"></div>
+              {/if}
+
+              <div class="room-card-overlay">
+                <h3 class="room-card-name" title={displayName}>{displayName}</h3>
+                <div class="room-card-delete-wrap">
                   <IconButton
-                    variant="text"
-                    size="xs"
-                    aria-label="履歴から削除"
+                    type="button"
+                    variant="filled"
+                    size="s"
+                    width="wide"
+                    aria-label="部屋を削除"
                     onclick={(e) => {
                       e.stopPropagation();
-                      handleRemoveRoom(room.roomId || room.id || '');
+                      openDeleteDialog(room);
                     }}
-                    data-testid="remove-room-{room.roomId || room.id}"
                   >
                     <Icon>delete</Icon>
                   </IconButton>
                 </div>
-
-                <div class="room-meta-row">
-                  <Icon>schedule</Icon>
-                  <p class="room-card-date">
-                    最終アクセス: {new Date(room.visitedAt || room.lastVisited || Date.now()).toLocaleString()}
-                  </p>
-                </div>
-
-                <div class="room-card-actions">
-                  <Button
-                    variant="filled"
-                    size="s"
-                    data-testid="enter-room-{room.roomId || room.id}"
-                    onclick={(e) => {
-                      e.stopPropagation();
-                      handleSelectRoom(room);
-                    }}
-                  >
-                    入室する
-                  </Button>
-                </div>
               </div>
             </Card>
-          </div>
-        {/each}
-      {/if}
-    </main>
-  </div>
+          {/each}
+        {/if}
+      </main>
+    </div>
 
-  <div class="fab-container">
-    <ExtendedFab
-      variant="primary"
-      size="s"
-      icon={fabAddIcon}
-      label="部屋の新規作成"
-      onclick={openCreateDialog}
-      data-testid="create-room-button"
+    <input
+      bind:this={importZipInput}
+      type="file"
+      accept=".zip,application/zip"
+      class="hidden-file-input"
+      onchange={handleZipFileSelected}
     />
-  </div>
 
-  {#if isCreateDialogOpen}
-    <div
-      class="dialog-overlay"
-      data-testid="create-room-overlay"
-      onclick={(e) => {
-        if (e.target === e.currentTarget) closeCreateDialog();
-      }}
+    <div class="fab-container">
+      <FabMenu
+        bind:open={fabMenuOpen}
+        variant="primary"
+        placement="block-start"
+        label="部屋メニュー"
+        icon={fabAddIcon}
+      >
+        <FabMenuItem
+          icon={fabAddIcon}
+          data-testid="create-room-button"
+          onclick={() => {
+            fabMenuOpen = false;
+            openCreateDialog();
+          }}
+        >
+          新規作成
+        </FabMenuItem>
+        <FabMenuItem
+          icon={fabZipIcon}
+          data-testid="import-room-zip-button"
+          onclick={() => {
+            fabMenuOpen = false;
+            importZipInput?.click();
+          }}
+        >
+          zipから読み込み
+        </FabMenuItem>
+      </FabMenu>
+    </div>
+
+    <!-- Account Menu -->
+    <AdaptiveMenu
+      bind:open={accountMenuOpen}
+      anchor={accountAnchorEl}
+      portrait={portrait.current}
+      headline="アカウント"
+      placement="bottom-end"
+      options={{ offset: 6, estimatedWidth: 220, estimatedHeight: 200 }}
     >
-      <div class="dialog-content">
-        <h2 class="dialog-header-centered" data-testid="dialog-title">部屋の作成</h2>
+      <div class="account-menu-header">
+        <span class="account-menu-dispname">{currentUser.dispname}</span>
+        <span class="account-menu-username">@{currentUser.username}</span>
+      </div>
+      <Divider />
+      <MenuItem
+        onclick={() => {
+          accountMenuOpen = false;
+          accountSettingsOpen = true;
+        }}
+      >
+        {#snippet start()}
+          <Icon>manage_accounts</Icon>
+        {/snippet}
+        アカウント設定
+      </MenuItem>
+      <MenuItem onclick={handleLogout}>
+        {#snippet start()}
+          <Icon>logout</Icon>
+        {/snippet}
+        ログアウト
+      </MenuItem>
+    </AdaptiveMenu>
 
+    <!-- Account Settings Dialog -->
+    <AccountSettingsDialog
+      bind:open={accountSettingsOpen}
+      {api}
+      user={currentUser}
+      onUpdated={(updated) => {
+        currentUser = updated;
+        showToast("アカウント設定を保存しました");
+      }}
+    />
+
+    <!-- Create Room Dialog -->
+    <Dialog bind:open={createDialogOpen} headline="部屋の作成">
+      <form class="dialog-form" onsubmit={handleCreateRoom}>
         <TextField
-          id="room-name-input"
           variant="outlined"
-          label="ルーム名"
-          placeholder="ルーム名"
+          label="部屋名"
+          placeholder="新しい部屋"
           bind:value={newRoomName}
-          data-testid="room-name-input"
+          disabled={busy}
           class="dialog-text-field"
         />
 
-        <div class="url-copy-row">
-          <TextField
-            variant="outlined"
-            label="部屋URL"
-            readonly
-            value={generatedUrlData?.roomUrl ?? ''}
-            data-testid="room-url-input"
-            class="url-text-field"
-          />
-          <Button variant="tonal" onclick={handleCopyLink} data-testid="copy-link-button">
-            リンクをコピー
-          </Button>
+        {#if createError}
+          <div class="error-banner" role="alert">
+            <Icon>error</Icon>
+            <span>{createError}</span>
+          </div>
+        {/if}
+      </form>
+      {#snippet actions()}
+        <Button
+          type="button"
+          variant="outlined"
+          disabled={busy}
+          onclick={() => {
+            createDialogOpen = false;
+          }}
+        >
+          キャンセル
+        </Button>
+        <Button
+          type="button"
+          variant="filled"
+          disabled={busy}
+          onclick={() => void handleCreateRoom()}
+        >
+          作成して入室
+        </Button>
+      {/snippet}
+    </Dialog>
+
+    <!-- Safe Room Deletion Dialog -->
+    <Dialog
+      bind:open={deleteDialogOpen}
+      headline="部屋を削除"
+      onclose={() => {
+        if (!deletingRoom) {
+          deleteTargetRoom = null;
+          deleteConfirmInput = "";
+          deleteError = null;
+        }
+      }}
+    >
+      <div class="dialog-form">
+        <div class="error-banner" role="alert">
+          <Icon>warning</Icon>
+          <span> この操作は取り消せません！ </span>
         </div>
 
-        <!-- Issue #221: the loss warning must always sit directly below the room
-             URL row and stay visible regardless of sign-in / error state. -->
-        <p class="dialog-warning-centered" data-testid="dialog-warning">
-          このリンクを紛失した場合、部屋へのアクセスは永久に失われます！
+        <p class="delete-confirm-prompt">
+          削除を確定するには、以下を手動で入力してください：
+          <code class="delete-confirm-target">{expectedDeleteConfirm}</code>
         </p>
 
-        {#if copyNotice}
-          <div class="copy-notice" data-testid="copy-notice">{copyNotice}</div>
-        {/if}
+        <TextField
+          variant="outlined"
+          label="確認入力 (username/部屋名)"
+          placeholder={expectedDeleteConfirm}
+          bind:value={deleteConfirmInput}
+          disabled={deletingRoom}
+          autocomplete="off"
+          class="dialog-text-field"
+        />
 
-        {#if createNeedsSignIn}
-          <div class="create-signin-guidance" data-testid="create-room-signin-guidance">
-            <p class="create-signin-text">
-              部屋を作成するにはサインインが必要です。
-            </p>
-            <Button
-              variant="tonal"
-              onclick={handleCreateSignIn}
-              disabled={isStartingSignIn}
-              data-testid="create-room-signin-button"
-            >
-              サインイン
-            </Button>
+        {#if deleteError}
+          <div class="error-banner" role="alert">
+            <Icon>error</Icon>
+            <span>{deleteError}</span>
           </div>
         {/if}
-
-        {#if createError}
-          <div class="create-error" role="alert" data-testid="create-room-error">
-            {createError}
-          </div>
-        {/if}
-
-        <div class="dialog-actions">
-          <Button variant="text" onclick={closeCreateDialog} disabled={isCreating}>
-            キャンセル
-          </Button>
-          <Button
-            variant="filled"
-            onclick={handleJoinRoom}
-            disabled={isCreating || createNeedsSignIn}
-            aria-busy={isCreating}
-            data-testid="join-created-room-button"
-          >
-            {isCreating ? '作成中…' : '入室する'}
-          </Button>
-        </div>
       </div>
-    </div>
-  {/if}
-</div>
+      {#snippet actions()}
+        <Button
+          type="button"
+          variant="outlined"
+          disabled={deletingRoom}
+          onclick={() => {
+            deleteDialogOpen = false;
+          }}
+        >
+          キャンセル
+        </Button>
+        <Button
+          type="button"
+          variant="filled"
+          class="destructive-confirm-btn"
+          disabled={deletingRoom ||
+            !expectedDeleteConfirm ||
+            deleteConfirmInput !== expectedDeleteConfirm}
+          onclick={() => void handleConfirmDelete()}
+        >
+          削除する
+        </Button>
+      {/snippet}
+    </Dialog>
+
+    <!-- ZIP Import & Account Remapping Dialog -->
+    <HomeZipImportDialog
+      bind:this={zipImportDialog}
+      {api}
+      {currentUser}
+      bind:busy
+      onImported={navigateToRoom}
+      onError={(msg) => {
+        roomError = msg;
+      }}
+    />
+
+    <Snackbar bind:open={toastOpen} label={toastMessage} timeout={3000} />
+  </div>
+{/if}
 
 <style>
+  /* Shared light/dark logo toggle */
+  .logo-dark {
+    display: none;
+  }
+
+  @media (prefers-color-scheme: dark) {
+    :global(:root:not([data-theme="light"])) .logo-light {
+      display: none;
+    }
+    :global(:root:not([data-theme="light"])) .logo-dark {
+      display: block;
+    }
+  }
+
+  :global(:root[data-theme="dark"]) .logo-light {
+    display: none;
+  }
+  :global(:root[data-theme="dark"]) .logo-dark {
+    display: block;
+  }
+  :global(:root[data-theme="light"]) .logo-light {
+    display: block;
+  }
+  :global(:root[data-theme="light"]) .logo-dark {
+    display: none;
+  }
+
+  /* Logged-in M3 Expressive Home screen */
   .home-container {
     position: relative;
-    min-height: 100vh;
+    min-height: 100dvh;
     display: flex;
     flex-direction: column;
     box-sizing: border-box;
     background-color: var(--np-color-background);
     color: var(--np-color-on-background);
-    font-family: Roboto, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
     overflow-y: auto;
   }
-  .brand-emblem {
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    width: 40px;
-    height: 40px;
-    margin-inline-start: 8px;
-    border-radius: var(--np-shape-corner-medium);
-    background: var(--np-color-primary-container);
-    color: var(--np-color-on-primary-container);
-  }
-  .home-account-controls {
+
+  .home-topbar {
     display: flex;
     align-items: center;
     justify-content: flex-end;
-    padding: 8px 16px 0;
+    padding: 12px 20px 0;
   }
+
+  .topbar-avatar-img,
+  .topbar-avatar-fallback {
+    width: 32px;
+    height: 32px;
+    border-radius: var(--np-shape-corner-full);
+    object-fit: cover;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    background: var(--np-color-primary-container);
+    color: var(--np-color-on-primary-container);
+    font-size: 0.9rem;
+    font-weight: 700;
+  }
+
+  .account-menu-header {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    padding: 10px 16px;
+  }
+
+  .account-menu-dispname {
+    font-size: 0.95rem;
+    font-weight: 700;
+    color: var(--np-color-on-surface);
+  }
+
+  .account-menu-username {
+    font-size: 0.8rem;
+    color: var(--np-color-on-surface-variant);
+  }
+
   .home-content-wrapper {
     width: 100%;
     max-width: 1120px;
     margin: 0 auto;
-    padding: 20px 24px 112px;
+    padding: 8px 24px 112px;
     box-sizing: border-box;
     display: flex;
     flex-direction: column;
     gap: 24px;
   }
+
   .hero-banner {
     display: flex;
     flex-wrap: wrap;
@@ -482,13 +878,7 @@
     gap: 20px;
     padding: 16px 8px 8px;
   }
-  .hero-text-col {
-    flex: 1 1 480px;
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    gap: 10px;
-  }
+
   .hero-brand {
     display: flex;
     flex-direction: column;
@@ -496,7 +886,14 @@
     width: fit-content;
     max-width: 100%;
   }
-  /* Gradient underline spanning the logo width (replaces the old banner background). */
+
+  .hero-logo {
+    max-width: 100%;
+    max-height: 144px;
+    width: auto;
+    object-fit: contain;
+  }
+
   .hero-underline {
     height: 7pt;
     border-radius: var(--np-shape-corner-full);
@@ -507,98 +904,32 @@
       var(--np-color-tertiary) 100%
     );
   }
-  .hero-logo {
-    max-width: 100%;
-    max-height: 144px;
-    width: auto;
-    object-fit: contain;
-  }
-  /* Light mode (default): black logo. */
-  .logo-dark {
-    display: none;
-  }
-  /* Dark mode: follow the OS unless the user forced a theme via data-theme. */
-  @media (prefers-color-scheme: dark) {
-    :global(:root:not([data-theme='light'])) .logo-light {
-      display: none;
-    }
-    :global(:root:not([data-theme='light'])) .logo-dark {
-      display: block;
-    }
-  }
-  :global(:root[data-theme='dark']) .logo-light {
-    display: none;
-  }
-  :global(:root[data-theme='dark']) .logo-dark {
-    display: block;
-  }
-  .hero-badge {
-    display: inline-flex;
-    align-items: center;
-    gap: 6px;
-    width: fit-content;
-    padding: 4px 12px;
-    border-radius: var(--np-shape-corner-full);
-    background: var(--np-color-surface-container-lowest);
-    color: var(--np-color-primary);
-    font-size: 0.78rem;
-    font-weight: 600;
-  }
-  .home-title {
-    margin: 0;
-    font-size: 1.85rem;
-    font-weight: 800;
-    letter-spacing: -0.01em;
-    color: var(--np-color-on-primary-container);
-  }
-  .home-subtitle {
-    margin: 0;
-    font-size: 0.95rem;
-    line-height: 1.5;
-    color: var(--np-color-on-secondary-container);
-  }
-  .hero-stats-row {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 10px;
-    margin-top: 4px;
-  }
-  .stat-pill {
-    display: inline-flex;
-    align-items: center;
-    gap: 6px;
-    padding: 6px 12px;
-    border-radius: var(--np-shape-corner-medium);
-    background: color-mix(in srgb, var(--np-color-surface-container-lowest) 75%, transparent);
-    color: var(--np-color-on-surface);
-    font-size: 0.84rem;
-  }
-  .hero-action-col {
-    display: flex;
-    align-items: center;
-  }
+
   .section-header-row {
     display: flex;
-    align-items: baseline;
+    align-items: center;
     justify-content: space-between;
     flex-wrap: wrap;
-    gap: 8px;
+    gap: 12px;
   }
+
   .section-heading {
     margin: 0;
     font-size: 1.3rem;
     font-weight: 700;
     color: var(--np-color-on-surface);
   }
-  .section-caption {
-    font-size: 0.85rem;
-    color: var(--np-color-on-surface-variant);
-  }
+
   .rooms-grid {
     display: grid;
-    grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));
+    grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
     gap: 16px;
   }
+
+  .rooms-loading-bar {
+    grid-column: 1 / -1;
+  }
+
   .no-rooms-card {
     grid-column: 1 / -1;
     padding: 48px 24px;
@@ -612,6 +943,7 @@
     gap: 10px;
     color: var(--np-color-on-surface-variant);
   }
+
   .empty-icon-circle {
     width: 56px;
     height: 56px;
@@ -622,199 +954,179 @@
     align-items: center;
     justify-content: center;
   }
+
   .empty-title {
     margin: 0;
     font-size: 1.1rem;
     font-weight: 600;
     color: var(--np-color-on-surface);
   }
-  .empty-subtext {
-    margin: 0;
-    max-width: 460px;
-    font-size: 0.88rem;
-    line-height: 1.5;
-  }
-  .room-card-wrapper {
-    cursor: pointer;
+
+  :global(.room-card) {
+    aspect-ratio: 4 / 3;
+    width: 100%;
+    overflow: hidden;
+    position: relative;
+    padding: 0;
+    user-select: none;
     transition: transform var(--np-motion-expressive-fast-spatial, 200ms ease);
-    outline: none;
-    border-radius: var(--np-shape-corner-large, 16px);
   }
-  .room-card-wrapper:hover {
+
+  :global(.room-card:hover) {
     transform: translateY(-2px);
   }
-  .room-card-wrapper:focus-visible {
-    box-shadow: 0 0 0 3px var(--np-color-primary);
-  }
-  .room-card-body {
-    padding: 18px;
-    display: flex;
-    flex-direction: column;
-    gap: 12px;
-  }
-  .room-card-top {
-    display: flex;
-    align-items: center;
-    gap: 12px;
-  }
-  .room-avatar {
-    width: 44px;
-    height: 44px;
-    border-radius: var(--np-shape-corner-medium);
-    background: var(--np-color-primary-container);
-    color: var(--np-color-on-primary-container);
+
+  :global(.room-card .np-card-content) {
+    margin: 0;
+    width: 100%;
+    height: 100%;
+    min-width: 100%;
+    min-height: 100%;
+    flex: 1 1 100%;
+    align-self: stretch;
     display: flex;
     align-items: center;
     justify-content: center;
-    flex-shrink: 0;
-    overflow: hidden;
+    position: relative;
+    background: var(--np-color-surface-container-high);
   }
-  .room-avatar-img {
+
+  .room-card-thumb {
     width: 100%;
     height: 100%;
     object-fit: cover;
+    display: block;
+    pointer-events: none;
   }
-  .room-meta-chips {
+
+  .room-card-placeholder {
+    width: 100%;
+    height: 100%;
+    background: linear-gradient(
+      145deg,
+      var(--np-color-surface-container-high) 0%,
+      var(--np-color-surface-container-highest) 100%
+    );
+  }
+
+  .room-card-overlay {
+    position: absolute;
+    inset-inline: 0;
+    bottom: 0;
+    min-height: 48%;
+    pointer-events: none;
     display: flex;
-    align-items: center;
-    gap: 6px;
-    flex-wrap: wrap;
+    align-items: flex-end;
+    justify-content: space-between;
+    gap: 0.5rem;
+    padding: 0.75rem;
+    box-sizing: border-box;
+    background: linear-gradient(
+      to top,
+      color-mix(in srgb, var(--np-color-scrim) 85%, transparent) 0%,
+      color-mix(in srgb, var(--np-color-scrim) 38%, transparent) 58%,
+      transparent 100%
+    );
   }
-  .room-owner-chip {
-    font-size: 0.72rem;
-    padding: 1px 6px;
-    border-radius: var(--np-shape-corner-full);
-    background: var(--np-color-surface-container-high);
-    color: var(--np-color-on-surface-variant);
-    font-family: monospace;
-  }
-  .room-title-group {
-    flex: 1;
-    min-width: 0;
-    display: flex;
-    flex-direction: column;
-    gap: 2px;
-  }
+
   .room-card-name {
     margin: 0;
-    font-size: 1.15rem;
-    font-weight: 700;
-    color: var(--np-color-on-surface);
+    flex: 1;
+    min-width: 0;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
+    font-size: 1rem;
+    font-weight: 600;
+    line-height: 1.3;
+    padding-bottom: 0.25rem;
+    color: light-dark(
+      var(--np-color-surface-container-lowest),
+      var(--np-color-on-surface)
+    );
+    text-shadow: 0 1px 2px
+      color-mix(in srgb, var(--np-color-scrim) 65%, transparent);
   }
-  .room-id-chip {
-    font-size: 0.75rem;
-    color: var(--np-color-on-surface-variant);
-    font-family: monospace;
+
+  .room-card-delete-wrap {
+    flex: none;
+    pointer-events: auto;
   }
-  .room-meta-row {
-    display: flex;
-    align-items: center;
-    gap: 6px;
-    color: var(--np-color-on-surface-variant);
-    font-size: 0.84rem;
-  }
-  .room-card-date {
-    margin: 0;
-  }
-  .room-card-actions {
-    margin-top: 4px;
-    display: flex;
-    justify-content: flex-end;
-  }
+
   .fab-container {
     position: fixed;
-    right: 32px;
-    bottom: 32px;
+    right: 24px;
+    bottom: 24px;
     z-index: 100;
   }
-  .dialog-overlay {
-    position: fixed;
-    inset: 0;
-    background: var(--np-color-scrim, rgba(0, 0, 0, 0.32));
+
+  /* Pin FabMenu popover directly above the fixed FAB so UA [popover] { inset: 0 }
+     and CSS Anchor Positioning never collapse or jump the list to top-left (0, 0). */
+  .fab-container :global(.np-fab-menu-list) {
+    position: fixed !important;
+    inset: unset !important;
+    top: auto !important;
+    left: auto !important;
+    right: 16px !important;
+    bottom: calc(24px + 3.5rem + 4px) !important;
+    margin: 0 !important;
+    width: max-content !important;
+    max-width: calc(100vw - 32px) !important;
+    max-height: calc(100dvh - 7rem) !important;
+    position-area: none !important;
+    position-try-fallbacks: none !important;
+    align-self: unset !important;
+    justify-self: unset !important;
+  }
+
+  .hidden-file-input {
+    display: none;
+  }
+
+  .error-banner {
     display: flex;
     align-items: center;
-    justify-content: center;
-    z-index: 1000;
-  }
-  .dialog-content {
-    background: var(--np-color-surface-container-high);
-    color: var(--np-color-on-surface);
-    padding: 28px;
-    border-radius: var(--np-shape-corner-extra-large);
-    width: 90%;
-    max-width: 520px;
-    box-shadow: var(--np-elevation-3);
-    display: flex;
-    flex-direction: column;
-    gap: 16px;
-  }
-  .dialog-header-centered {
-    margin: 0;
-    text-align: center;
-    font-size: 1.5rem;
-    font-weight: 700;
-    color: var(--np-color-on-surface);
-  }
-  .dialog-content :global(.dialog-text-field) {
-    width: 100%;
-  }
-  .url-copy-row {
-    display: flex;
-    flex-direction: row;
     gap: 8px;
-    align-items: center;
-    width: 100%;
-  }
-  .url-copy-row :global(.url-text-field) {
-    flex: 1;
-  }
-  .copy-notice {
-    font-size: 0.82rem;
-    color: var(--np-color-primary);
-    text-align: right;
-    font-weight: 600;
-  }
-  .create-signin-guidance {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 12px;
-    padding: 10px 14px;
-    border-radius: var(--np-shape-corner-medium);
-    background: var(--np-color-surface-container-highest);
-    color: var(--np-color-on-surface);
-  }
-  .create-signin-text {
-    margin: 0;
-    font-size: 0.86rem;
-    line-height: 1.4;
-  }
-  .create-error {
-    padding: 10px 14px;
+    padding: 12px 14px;
     border-radius: var(--np-shape-corner-medium);
     background: var(--np-color-error-container);
     color: var(--np-color-on-error-container);
-    font-size: 0.86rem;
-    font-weight: 600;
+    font-size: 0.875rem;
     line-height: 1.4;
   }
-  .dialog-warning-centered {
-    margin: 8px 0;
-    padding: 10px 14px;
-    border-radius: var(--np-shape-corner-medium);
-    background: var(--np-color-tertiary-container);
-    color: var(--np-color-on-tertiary-container);
-    text-align: center;
-    font-weight: 600;
-    font-size: 0.92rem;
-  }
-  .dialog-actions {
+
+  .dialog-form {
     display: flex;
-    justify-content: flex-end;
-    gap: 8px;
-    margin-top: 8px;
+    flex-direction: column;
+    gap: 14px;
+    min-width: min(84vw, 28rem);
+  }
+
+  :global(.dialog-text-field) {
+    width: 100%;
+  }
+
+  .delete-confirm-prompt {
+    margin: 0;
+    font-size: 0.9rem;
+    line-height: 1.6;
+    color: var(--np-color-on-surface);
+  }
+
+  .delete-confirm-target {
+    display: inline-block;
+    margin-inline-start: 4px;
+    padding: 2px 8px;
+    border-radius: var(--np-shape-corner-small);
+    background: var(--np-color-surface-container-highest);
+    color: var(--np-color-on-surface);
+    font-family: monospace;
+    font-size: 0.88rem;
+    user-select: all;
+  }
+
+  :global(.destructive-confirm-btn) {
+    --np-button-container-color: var(--np-color-error);
+    --np-button-label-text-color: var(--np-color-on-error);
   }
 </style>

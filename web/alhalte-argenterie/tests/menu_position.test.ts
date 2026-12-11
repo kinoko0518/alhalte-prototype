@@ -4,6 +4,8 @@ import {
   getMenuPositionStyle,
   applyMenuPosition,
   menuPosition,
+  bindManualPopoverDismiss,
+  bindManualSheetDismiss,
 } from '../src/utils/menuPosition.js';
 
 describe('menuPosition utility & actions (Issue #124)', () => {
@@ -472,6 +474,76 @@ describe('menuPosition utility & actions (Issue #124)', () => {
     });
     window.dispatchEvent(new Event('resize'));
     expectPins('246px', '350px');
+
+    cleanup();
+  });
+
+  it('bindManualPopoverDismiss ignores trailing pointerup & inside clicks, dismisses on outside pointerdown or Escape', async () => {
+    const menu = document.createElement('div');
+    const item = document.createElement('button');
+    menu.appendChild(item);
+    const outside = document.createElement('div');
+    document.body.append(menu, outside);
+
+    const onDismiss = vi.fn();
+    const cleanup = bindManualPopoverDismiss(menu, onDismiss);
+
+    // Trailing pointerup (e.g. releasing a long-press or right-click) must NOT dismiss
+    outside.dispatchEvent(new PointerEvent('pointerup', { bubbles: true }));
+    expect(onDismiss).not.toHaveBeenCalled();
+
+    // Wait for arm timer
+    await new Promise((r) => setTimeout(r, 10));
+
+    // Clicking inside menu must NOT dismiss
+    item.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }));
+    expect(onDismiss).not.toHaveBeenCalled();
+
+    // Pressing Escape dismisses
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    expect(onDismiss).toHaveBeenCalledTimes(1);
+
+    // Outside pointerdown dismisses
+    outside.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }));
+    expect(onDismiss).toHaveBeenCalledTimes(2);
+
+    cleanup();
+  });
+
+  it('bindManualSheetDismiss sets closedby="closerequest", blocks trailing backdrop click, allows inner clicks, and dismisses on armed backdrop click', async () => {
+    const dialog = document.createElement('dialog');
+    dialog.setAttribute('closedby', 'any');
+    const innerBtn = document.createElement('button');
+    dialog.appendChild(innerBtn);
+    document.body.appendChild(dialog);
+
+    const onDismiss = vi.fn();
+    const sheetBubbleClick = vi.fn();
+    const innerClick = vi.fn();
+    dialog.addEventListener('click', sheetBubbleClick);
+    innerBtn.addEventListener('click', innerClick);
+
+    const cleanup = bindManualSheetDismiss(dialog, onDismiss);
+    expect(dialog.getAttribute('closedby')).toBe('closerequest');
+
+    // Trailing synthetic click right after long-press release (no prior armed backdrop pointerdown)
+    dialog.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    expect(onDismiss).not.toHaveBeenCalled();
+    expect(sheetBubbleClick).not.toHaveBeenCalled();
+
+    // Wait for arm timer
+    await new Promise((r) => setTimeout(r, 10));
+
+    // Clicking a button inside the sheet works and never dismisses via backdrop
+    innerBtn.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }));
+    innerBtn.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    expect(innerClick).toHaveBeenCalledTimes(1);
+    expect(onDismiss).not.toHaveBeenCalled();
+
+    // Armed backdrop pointerdown followed by backdrop click dismisses cleanly
+    dialog.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }));
+    dialog.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    expect(onDismiss).toHaveBeenCalledTimes(1);
 
     cleanup();
   });
