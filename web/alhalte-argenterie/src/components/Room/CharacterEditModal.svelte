@@ -56,14 +56,14 @@
   interface EditableStatusRow {
     id: number;
     label: string;
-    value: string;
-    max: string;
+    value: string | number | null;
+    max: string | number | null;
   }
 
   interface EditableParamRow {
     id: number;
     label: string;
-    value: string;
+    value: string | number | null;
   }
 
   interface EditableEmotionRow {
@@ -71,6 +71,8 @@
     label: string;
     icon: string;
   }
+
+  const trimStr = (v: unknown): string => String(v ?? "").trim();
 
   let {
     open = $bindable(false),
@@ -94,7 +96,7 @@
   let picture = $state("");
   let icon = $state("");
   let hideStatus = $state(false);
-  let initiativeInput = $state("");
+  let initiativeInput = $state<string | number | null>("");
   let memo = $state("");
   let refUrl = $state("");
   let chatPaletteText = $state("");
@@ -117,6 +119,7 @@
   >(null);
 
   const isEditMode = $derived(Boolean(character));
+  const canUseAssets = $derived(store ? store.canUseAssets : true);
   const pictureUrl = $derived(resolveAssetUrl(picture, api));
 
   function populateFromCharacter(ch: CharacterView | null): void {
@@ -346,18 +349,19 @@
   }
 
   function parseInputPayload(): CreateCharacterInput {
-    const cleanName = name.trim();
-    const parsedInitiative =
-      initiativeInput.trim() === "" ? null : Number(initiativeInput.trim());
+    const cleanName = trimStr(name);
+    const initTrim = trimStr(initiativeInput);
+    const parsedInitiative = initTrim === "" ? null : Number(initTrim);
 
     const statuses: CharacterStatusEntry[] = statusRows
-      .filter((r) => r.label.trim().length > 0)
+      .filter((r) => trimStr(r.label).length > 0)
       .map((r) => {
-        const val = Number(r.value.trim() || "0");
-        const maxTrim = r.max.trim();
+        const valTrim = trimStr(r.value);
+        const val = Number(valTrim || "0");
+        const maxTrim = trimStr(r.max);
         const maxVal = maxTrim === "" ? undefined : Number(maxTrim);
         return {
-          label: r.label.trim(),
+          label: trimStr(r.label),
           value: Number.isFinite(val) ? val : 0,
           ...(maxVal !== undefined && Number.isFinite(maxVal)
             ? { max: maxVal }
@@ -366,9 +370,9 @@
       });
 
     const parameters: CharacterParameterEntry[] = paramRows
-      .filter((r) => r.label.trim().length > 0)
+      .filter((r) => trimStr(r.label).length > 0)
       .map((r) => {
-        const raw = r.value.trim();
+        const raw = trimStr(r.value);
         let typedVal: string | number | boolean = raw;
         if (raw === "true") typedVal = true;
         else if (raw === "false") typedVal = false;
@@ -377,34 +381,40 @@
           if (Number.isFinite(num)) typedVal = num;
         }
         return {
-          label: r.label.trim(),
+          label: trimStr(r.label),
           value: typedVal,
         };
       });
 
     const emotions: CharacterEmotionEntry[] = emotionRows
-      .filter((r) => r.label.trim().length > 0)
-      .map((r) => ({
-        label: r.label.trim(),
-        ...(r.icon.trim() ? { icon: r.icon.trim() } : {}),
-      }));
+      .filter((r) => trimStr(r.label).length > 0)
+      .map((r) => {
+        const iconTrim = trimStr(r.icon);
+        return {
+          label: trimStr(r.label),
+          ...(iconTrim ? { icon: iconTrim } : {}),
+        };
+      });
 
-    const chatPalette = chatPaletteText
+    const chatPalette = String(chatPaletteText ?? "")
       .split(/\r?\n/)
       .map((line) => line.trimEnd())
       .filter((line) => line.length > 0);
 
+    const pictureTrim = trimStr(picture);
+    const iconTrim = trimStr(icon);
+
     return {
       name: cleanName,
-      ...(picture.trim() ? { picture: picture.trim() } : {}),
-      ...(icon.trim() ? { icon: icon.trim() } : {}),
+      ...(pictureTrim ? { picture: pictureTrim } : {}),
+      ...(iconTrim ? { icon: iconTrim } : {}),
       initiative:
         parsedInitiative !== null && Number.isFinite(parsedInitiative)
           ? parsedInitiative
           : null,
       hideStatus,
-      memo,
-      refUrl: refUrl.trim(),
+      memo: String(memo ?? ""),
+      refUrl: trimStr(refUrl),
       chatPalette,
       statuses,
       parameters,
@@ -725,7 +735,9 @@
               variant="outlined"
               class="icon-image-picker-card"
               aria-label="アイコン画像を選択"
-              onclick={() => openAssetPicker({ kind: "icon" })}
+              onclick={() => {
+                if (canUseAssets) openAssetPicker({ kind: "icon" });
+              }}
             >
               {@const iconUrl = resolveAssetUrl(icon, api)}
               {#if iconUrl}
@@ -765,15 +777,17 @@
                 alt="立ち絵プレビュー"
               />
             {/if}
-            <Button
-              type="button"
-              variant="outlined"
-              disabled={busy}
-              onclick={() => openAssetPicker({ kind: "picture" })}
-            >
-              {#snippet start()}<Icon>image</Icon>{/snippet}
-              立ち絵を選択
-            </Button>
+            {#if canUseAssets}
+              <Button
+                type="button"
+                variant="outlined"
+                disabled={busy}
+                onclick={() => openAssetPicker({ kind: "picture" })}
+              >
+                {#snippet start()}<Icon>image</Icon>{/snippet}
+                立ち絵を選択
+              </Button>
+            {/if}
             {#if picture}
               <IconButton
                 type="button"
@@ -964,17 +978,19 @@
                   alt={row.label || "表情アイコン"}
                 />
               {/if}
-              <Button
-                type="button"
-                variant="outlined"
-                size="s"
-                disabled={busy}
-                onclick={() =>
-                  openAssetPicker({ kind: "emotion", rowId: row.id })}
-              >
-                {#snippet start()}<Icon>face</Icon>{/snippet}
-                画像選択
-              </Button>
+              {#if canUseAssets}
+                <Button
+                  type="button"
+                  variant="outlined"
+                  size="s"
+                  disabled={busy}
+                  onclick={() =>
+                    openAssetPicker({ kind: "emotion", rowId: row.id })}
+                >
+                  {#snippet start()}<Icon>face</Icon>{/snippet}
+                  画像選択
+                </Button>
+              {/if}
             </div>
             <IconButton
               type="button"
@@ -1004,7 +1020,7 @@
   </div>
 
   {#snippet actions()}
-    {#if isEditMode && character}
+    {#if isEditMode && character && (!store || store.canDeleteCharacter(character))}
       <IconButton
         type="button"
         variant="text"

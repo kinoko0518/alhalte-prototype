@@ -326,6 +326,13 @@ export class AlhalteApi {
     return { room_id: String(parsed.room_id ?? '') };
   }
 
+  /** `PUT {base}/maitre-d/room/{room}/meta` */
+  async updateRoomMeta(roomId: string, roomMeta: string): Promise<void> {
+    await this.sendToml('PUT', `/maitre-d/room/${encodeURIComponent(roomId)}/meta`, {
+      room_meta: roomMeta,
+    });
+  }
+
   /** `DELETE {base}/maitre-d/room/{room}/delete` */
   async deleteRoom(roomId: string): Promise<void> {
     await this.request('DELETE', `/maitre-d/room/${encodeURIComponent(roomId)}/delete`);
@@ -633,10 +640,20 @@ export class AlhalteApi {
     roomId: string,
     onEvent: (event: BanquetteNotifyEvent) => void,
     onError?: (err: Event) => void,
+    onReconnect?: () => void,
   ): () => void {
     const es = new EventSource(this.url(`/banquette/${encodeURIComponent(roomId)}/notify`), {
       withCredentials: true,
     });
+    let hasOpened = false;
+
+    const handleOpen = () => {
+      if (hasOpened) {
+        onReconnect?.();
+      } else {
+        hasOpened = true;
+      }
+    };
 
     const handleChannelHead = (evt: MessageEvent<string>) => {
       try {
@@ -699,6 +716,7 @@ export class AlhalteApi {
       }
     };
 
+    es.addEventListener('open', handleOpen);
     es.addEventListener('channel_head', handleChannelHead as EventListener);
     es.addEventListener('state_delta', handleStateDelta as EventListener);
     es.addEventListener('manifest_new', handleManifestNew as EventListener);
@@ -709,6 +727,7 @@ export class AlhalteApi {
     }
 
     return () => {
+      es.removeEventListener('open', handleOpen);
       es.removeEventListener('channel_head', handleChannelHead as EventListener);
       es.removeEventListener('state_delta', handleStateDelta as EventListener);
       es.removeEventListener('manifest_new', handleManifestNew as EventListener);

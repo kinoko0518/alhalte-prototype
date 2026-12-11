@@ -36,6 +36,10 @@
     roomUsers?: UserProfile[];
     currentUserId?: string | null;
     isChannelOwner?: boolean;
+    canCreateLocalTab?: boolean;
+    canCreateGlobalTab?: boolean;
+    canUseAssets?: boolean;
+    canSplitScene?: boolean;
     downloadUrl?: (tin: string) => string;
     replyToHead?: string | undefined;
     pendingAttachments?: string[];
@@ -79,6 +83,10 @@
     roomUsers = [],
     currentUserId = null,
     isChannelOwner = false,
+    canCreateLocalTab = true,
+    canCreateGlobalTab = true,
+    canUseAssets = true,
+    canSplitScene = true,
     downloadUrl = (tin: string) => `/cellar/${encodeURIComponent(tin)}/download`,
     replyToHead = $bindable<string | undefined>(undefined),
     pendingAttachments = $bindable<string[]>([]),
@@ -357,6 +365,30 @@
     lastMessageCount = count;
   });
 
+  $effect(() => {
+    if (typeof window === 'undefined' || !open) return;
+    const vv = window.visualViewport;
+    if (!vv) return;
+    let prevHeight = vv.height;
+    const handleVvResize = () => {
+      const nextHeight = vv.height;
+      const el = messageListEl;
+      if (el && nextHeight < prevHeight) {
+        const nearBottom = el.scrollHeight - el.scrollTop - el.clientHeight < 160;
+        if (nearBottom) {
+          requestAnimationFrame(() => {
+            el.scrollTop = el.scrollHeight;
+          });
+        }
+      }
+      prevHeight = nextHeight;
+    };
+    vv.addEventListener('resize', handleVvResize);
+    return () => {
+      vv.removeEventListener('resize', handleVvResize);
+    };
+  });
+
   // Context Menu / Bottom Sheet for messages
   let activeMsgForMenu = $state<ChatMessage | null>(null);
   let msgMenuOpen = $state(false);
@@ -574,16 +606,18 @@
           {tab.name}
         </Button>
       {/each}
-      <IconButton
-        bind:element={localAddBtnEl}
-        size="xs"
-        variant="text"
-        class="tab-add-btn"
-        aria-label="ローカルタブを追加"
-        onclick={() => openCreateTab('local')}
-      >
-        <Icon>add</Icon>
-      </IconButton>
+      {#if canCreateLocalTab}
+        <IconButton
+          bind:element={localAddBtnEl}
+          size="xs"
+          variant="text"
+          class="tab-add-btn"
+          aria-label="ローカルタブを追加"
+          onclick={() => openCreateTab('local')}
+        >
+          <Icon>add</Icon>
+        </IconButton>
+      {/if}
 
       <span class="tab-scope-divider" aria-hidden="true"></span>
 
@@ -598,16 +632,18 @@
           {tab.name}
         </Button>
       {/each}
-      <IconButton
-        bind:element={globalAddBtnEl}
-        size="xs"
-        variant="text"
-        class="tab-add-btn"
-        aria-label="グローバルタブを追加"
-        onclick={() => openCreateTab('global')}
-      >
-        <Icon>add</Icon>
-      </IconButton>
+      {#if canCreateGlobalTab}
+        <IconButton
+          bind:element={globalAddBtnEl}
+          size="xs"
+          variant="text"
+          class="tab-add-btn"
+          aria-label="グローバルタブを追加"
+          onclick={() => openCreateTab('global')}
+        >
+          <Icon>add</Icon>
+        </IconButton>
+      {/if}
     </div>
 
     <Divider />
@@ -625,6 +661,7 @@
             {userProfiles}
             {downloadUrl}
             {attachmentNames}
+            canReply={canWriteActiveTab}
             isEditing={editingHead === msg.head}
             {savingEdit}
             onReply={handleReplyAction}
@@ -637,24 +674,28 @@
       {/if}
     </div>
 
-    <!-- 5. 2-State Discord-Style Composer -->
-    <LogComposer
-      bind:this={composerRef}
-      {activeTabAddr}
-      {canWriteActiveTab}
-      {characters}
-      bind:selectedCharacterId
-      {currentUserProfile}
-      {downloadUrl}
-      {isPortrait}
-      bind:replyToHead
-      {replyTargetMessage}
-      bind:pendingAttachments
-      {attachmentNames}
-      {onSendMessage}
-      {onAttachFile}
-      {onOpenSceneSplit}
-    />
+    <!-- 5. 2-State Discord-Style Composer (hidden when active tab is read-only) -->
+    {#if canWriteActiveTab}
+      <LogComposer
+        bind:this={composerRef}
+        {activeTabAddr}
+        {canWriteActiveTab}
+        {canUseAssets}
+        {canSplitScene}
+        {characters}
+        bind:selectedCharacterId
+        {currentUserProfile}
+        {downloadUrl}
+        {isPortrait}
+        bind:replyToHead
+        {replyTargetMessage}
+        bind:pendingAttachments
+        {attachmentNames}
+        {onSendMessage}
+        {onAttachFile}
+        {onOpenSceneSplit}
+      />
+    {/if}
   </div>
 {/snippet}
 
@@ -756,10 +797,12 @@
   manual={true}
 >
   {#if activeMsgForMenu}
-    <MenuItem onclick={() => handleReplyAction(activeMsgForMenu!)}>
-      {#snippet start()}<Icon>reply</Icon>{/snippet}
-      返信
-    </MenuItem>
+    {#if canWriteActiveTab}
+      <MenuItem onclick={() => handleReplyAction(activeMsgForMenu!)}>
+        {#snippet start()}<Icon>reply</Icon>{/snippet}
+        返信
+      </MenuItem>
+    {/if}
     <MenuItem onclick={() => handleCopyTextAction(activeMsgForMenu!)}>
       {#snippet start()}<Icon>content_copy</Icon>{/snippet}
       テキストをコピー
@@ -835,6 +878,10 @@
   :global(.log-panel-sheet) {
     --np-sheet-size: min(92vw, 26rem);
     --np-sheet-container-color: var(--np-color-surface);
+    top: var(--alht-vv-top, 0px);
+    bottom: auto;
+    height: var(--alht-vv-height, 100dvh);
+    max-height: var(--alht-vv-height, 100dvh);
   }
 
   :global(.log-panel-sheet > .np-sheet-content) {

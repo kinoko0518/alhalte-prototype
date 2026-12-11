@@ -3,6 +3,7 @@
   import { Icon } from 'noph-ui/icons';
   import type { AlhalteApi } from '../../lib/api';
   import { inspectRoomZipAccounts, remapRoomZipAccounts } from '../../lib/orfevre';
+  import { serializeRoomMeta } from '../../lib/resolvers';
   import type { SessionInfo } from '../../lib/types';
 
   interface ZipAccountEntry {
@@ -110,7 +111,10 @@
         currentUser.user_id.toLowerCase(),
       );
       const inferredRoomName = pendingZipName.replace(/\.zip$/i, '').trim();
-      const { room_id } = await api.importRoom(remapped, inferredRoomName || undefined);
+      const serializedMeta = inferredRoomName
+        ? serializeRoomMeta({ name: inferredRoomName })
+        : undefined;
+      const { room_id } = await api.importRoom(remapped, serializedMeta || undefined);
       dialogOpen = false;
       pendingZipBytes = null;
       onImported(room_id);

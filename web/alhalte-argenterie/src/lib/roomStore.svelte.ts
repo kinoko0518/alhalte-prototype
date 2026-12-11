@@ -15,6 +15,7 @@ import {
   type JargonTimelineContext,
 } from './jargonTimeline';
 import { applyMaterialYouFromImageUrl } from './materialYou';
+import { serializeRoomMeta } from './resolvers';
 import {
   convertCcfoliaCharacter,
   exportRoomHtml,
@@ -283,6 +284,74 @@ interface StateCacheEntry {
 // Room Store (Svelte 5 Runes)
 // ============================================================================
 
+/**
+ * Maps Jargon-declared status/parameter keys (e.g. `me.status.HP-current`,
+ * `<charId>.parameter.SAN`, `me.status.*`) to canonical state leaf keys stored
+ * in the character's `argenterie.character.status` state (`argenterie.status.<label>.value`,
+ * `argenterie.status.<label>.max`, `argenterie.parameter.<label>`).
+ */
+export function resolveCharacterStatusSnapshotKeys(
+  declaredKeys: string[],
+  charManifestId: string,
+  allStatusKeys: string[],
+): string[] {
+  const normCharId = formatManifestId(charManifestId);
+  const out = new Set<string>();
+  const allSet = new Set(allStatusKeys);
+
+  for (const raw of declaredKeys) {
+    let key = raw;
+    if (key.startsWith('me.')) {
+      key = key.slice(3);
+    } else if (key.startsWith(`${normCharId}.`)) {
+      key = key.slice(normCharId.length + 1);
+    }
+
+    if (key === 'status.*' || key === '*') {
+      for (const k of allStatusKeys) {
+        if (k.startsWith('argenterie.status.') || key === '*') out.add(k);
+      }
+      continue;
+    }
+    if (key === 'parameter.*') {
+      for (const k of allStatusKeys) {
+        if (k.startsWith('argenterie.parameter.')) out.add(k);
+      }
+      continue;
+    }
+
+    if (key.startsWith('status.')) {
+      const rest = key.slice('status.'.length);
+      if (rest.endsWith('-current')) {
+        const label = rest.slice(0, -'-current'.length);
+        out.add(`argenterie.status.${label}.value`);
+        if (allSet.has(`argenterie.status.${label}`)) {
+          out.add(`argenterie.status.${label}`);
+        }
+      } else if (rest.endsWith('-max')) {
+        const label = rest.slice(0, -'-max'.length);
+        out.add(`argenterie.status.${label}.max`);
+      } else if (rest.endsWith('.value') || rest.endsWith('.max')) {
+        out.add(`argenterie.status.${rest}`);
+      } else {
+        out.add(`argenterie.status.${rest}`);
+        out.add(`argenterie.status.${rest}.value`);
+      }
+      continue;
+    }
+
+    if (key.startsWith('parameter.')) {
+      const label = key.slice('parameter.'.length);
+      out.add(`argenterie.parameter.${label}`);
+      continue;
+    }
+
+    out.add(key);
+  }
+
+  return [...out];
+}
+
 /** Creates a Svelte 5 runes-based reactive room store for a given `roomId`. */
 export function createRoomStore(roomId: string, api: AlhalteApi) {
   let loading = $state(false);
@@ -298,12 +367,19 @@ export function createRoomStore(roomId: string, api: AlhalteApi) {
   let lastAppliedBgiTin = '';
 
   let unsubscribeNotify: (() => void) | null = null;
+  let removeLifecycleListeners: (() => void) | null = null;
+  let disposed = false;
+  let sseNeedsReconnect = false;
+  let resyncPromise: Promise<void> | null = null;
+  let lastResyncAt = 0;
   const panelThrottleMap = new Map<
     string,
     ReturnType<typeof createThrottle<[Record<string, unknown>, string[]]>>
   >();
 
   const currentUserId = $derived(currentUser?.user_id ?? null);
+  const isAuthenticated = $derived(Boolean(currentUser));
+  const canUseAssets = $derived(Boolean(currentUser));
 
   const rootManifest = $derived(manifests.find((m) => m.manifestId === ROOT_MANIFEST_ID));
   const rAuthTable = $derived(rootManifest?.roomAuth);
@@ -316,6 +392,40 @@ export function createRoomStore(roomId: string, api: AlhalteApi) {
   const canWriteRoom = $derived((userRAuthBits & PERM_WRITE) !== 0);
   const isRoomOwner = $derived((userRAuthBits & PERM_OWNERSHIP) !== 0);
   const effectiveRole = $derived(detectRolePreset(userRAuthBits, userPostmaskBits));
+
+  function canOwnManifest(manifestId: string): boolean {
+    const id = formatManifestId(manifestId);
+    if (id === ROOT_MANIFEST_ID) return isRoomOwner;
+    if (!canWriteRoom) return false;
+    const m = manifests.find((item) => item.manifestId === id);
+    if (!m?.metaAuth) return false;
+    return (evalCAuth(m.metaAuth, postmaskTable, currentUserId) & PERM_OWNERSHIP) !== 0;
+  }
+
+  function canWriteState(addrHex: string | undefined): boolean {
+    if (!addrHex || !canWriteRoom) return false;
+    const norm = addrHex.toLowerCase();
+    for (const m of manifests) {
+      const st = m.states.find((s) => s.addrHex === norm);
+      if (st) {
+        return (evalCAuth(st.auth, postmaskTable, currentUserId) & PERM_WRITE) !== 0;
+      }
+    }
+    return false;
+  }
+
+  function canEditCharacter(char: CharacterView): boolean {
+    return (
+      canWriteRoom &&
+      (char.canWriteStatus ||
+        canWriteState(char.profileStateAddr) ||
+        canOwnManifest(char.manifestId))
+    );
+  }
+
+  function canDeleteCharacter(char: CharacterView): boolean {
+    return canWriteRoom && canOwnManifest(char.manifestId);
+  }
 
   const lobbyRoomDataAddr = $derived(
     rootManifest?.states.find((s) => s.binding === BINDING_LOBBY_ROOMDATA)?.addrHex ?? '',
@@ -647,7 +757,105 @@ export function createRoomStore(roomId: string, api: AlhalteApi) {
   // Public Actions
   // -------------------------------------------------------------------------
 
+  const canWriteTabletop = $derived(canWriteState(activeScene?.tabletopStateAddr));
+  const canCreateLocalTab = $derived(
+    Boolean(activeScene) && canOwnManifest(activeScene!.manifestId),
+  );
+  const canCreateGlobalTab = $derived(isRoomOwner);
+  const canSplitScene = $derived(
+    Boolean(activeScene) && canWriteRoom && (isRoomOwner || canOwnManifest(activeScene!.manifestId)),
+  );
+
+  function connectNotify(): void {
+    if (unsubscribeNotify) {
+      unsubscribeNotify();
+      unsubscribeNotify = null;
+    }
+    sseNeedsReconnect = false;
+    unsubscribeNotify = api.subscribeNotify(
+      roomId,
+      handleNotifyEvent,
+      () => {
+        sseNeedsReconnect = true;
+      },
+      () => {
+        sseNeedsReconnect = false;
+        void resyncAfterResume(false);
+      },
+    );
+  }
+
+  async function resyncAfterResume(forceReconnect = false): Promise<void> {
+    if (disposed) return;
+    if (resyncPromise) return resyncPromise;
+    const now = Date.now();
+    if (!forceReconnect && now - lastResyncAt < 500) return;
+
+    const run = (async () => {
+      lastResyncAt = Date.now();
+      if (forceReconnect || sseNeedsReconnect) {
+        connectNotify();
+      }
+      try {
+        await reloadManifests();
+      } catch {
+        // Ignore transient network errors during wake-up; next event/retry will recover
+      }
+      const otherChannels = Object.keys(channelCache).filter((addr) => addr !== activeTabAddr);
+      if (otherChannels.length > 0) {
+        await Promise.allSettled(otherChannels.map((addr) => catchupChannel(addr)));
+      }
+    })();
+
+    resyncPromise = run;
+    try {
+      await run;
+    } finally {
+      if (resyncPromise === run) {
+        resyncPromise = null;
+      }
+    }
+  }
+
+  function attachLifecycleListeners(): void {
+    if (removeLifecycleListeners) {
+      removeLifecycleListeners();
+      removeLifecycleListeners = null;
+    }
+    if (typeof document === 'undefined' || typeof window === 'undefined') return;
+
+    const onVisibilityChange = () => {
+      if (document.visibilityState === 'visible') {
+        void resyncAfterResume(sseNeedsReconnect);
+      }
+    };
+    const onResume = () => {
+      void resyncAfterResume(true);
+    };
+    const onPageShow = (event: PageTransitionEvent) => {
+      if (event.persisted || sseNeedsReconnect) {
+        void resyncAfterResume(true);
+      }
+    };
+    const onOnline = () => {
+      void resyncAfterResume(true);
+    };
+
+    document.addEventListener('visibilitychange', onVisibilityChange);
+    document.addEventListener('resume', onResume);
+    window.addEventListener('pageshow', onPageShow);
+    window.addEventListener('online', onOnline);
+
+    removeLifecycleListeners = () => {
+      document.removeEventListener('visibilitychange', onVisibilityChange);
+      document.removeEventListener('resume', onResume);
+      window.removeEventListener('pageshow', onPageShow);
+      window.removeEventListener('online', onOnline);
+    };
+  }
+
   async function initialize(): Promise<void> {
+    disposed = false;
     loading = true;
     error = null;
     try {
@@ -658,8 +866,8 @@ export function createRoomStore(roomId: string, api: AlhalteApi) {
       }
       await reloadManifests();
 
-      if (unsubscribeNotify) unsubscribeNotify();
-      unsubscribeNotify = api.subscribeNotify(roomId, handleNotifyEvent);
+      connectNotify();
+      attachLifecycleListeners();
     } catch (err) {
       error = err instanceof Error ? err.message : String(err);
       throw err;
@@ -669,6 +877,11 @@ export function createRoomStore(roomId: string, api: AlhalteApi) {
   }
 
   function dispose(): void {
+    disposed = true;
+    if (removeLifecycleListeners) {
+      removeLifecycleListeners();
+      removeLifecycleListeners = null;
+    }
     if (unsubscribeNotify) {
       unsubscribeNotify();
       unsubscribeNotify = null;
@@ -812,6 +1025,20 @@ export function createRoomStore(roomId: string, api: AlhalteApi) {
         pendingDeltas: [],
       },
     };
+    if (
+      addr === lobbyRoomDataAddr &&
+      typeof setMap.name === 'string' &&
+      isRoomOwner &&
+      currentUser &&
+      typeof api.updateRoomMeta === 'function'
+    ) {
+      void api
+        .updateRoomMeta(
+          roomId,
+          serializeRoomMeta({ name: setMap.name, thumbnail: activeBgi?.tin }),
+        )
+        .catch(() => {});
+    }
   }
 
   async function sendMessage(
@@ -859,9 +1086,11 @@ export function createRoomStore(roomId: string, api: AlhalteApi) {
         }
         if (statusKeys.length > 0 && speakerChar.canReadStatus) {
           const allStatusKeys = Object.keys(stateCache[speakerChar.statusStateAddr]?.entries ?? {});
-          const takeKeys = statusKeys.some((k) => k.endsWith('*'))
-            ? allStatusKeys
-            : statusKeys;
+          const takeKeys = resolveCharacterStatusSnapshotKeys(
+            statusKeys,
+            speakerChar.manifestId,
+            allStatusKeys,
+          );
           if (takeKeys.length > 0) {
             const snap = await api.takeSnapshot(roomId, speakerChar.statusStateAddr, takeKeys);
             snapMap[speakerChar.statusStateAddr] = snap.snap;
@@ -1626,6 +1855,11 @@ export function createRoomStore(roomId: string, api: AlhalteApi) {
       if (scene.manifestId === activeScene?.manifestId) {
         applyBgiMaterialYouIfNeeded(undefined);
       }
+      if (isRoomOwner && currentUser && typeof api.updateRoomMeta === 'function') {
+        void api
+          .updateRoomMeta(roomId, serializeRoomMeta({ name: roomName }))
+          .catch(() => {});
+      }
       return;
     }
 
@@ -1637,6 +1871,11 @@ export function createRoomStore(roomId: string, api: AlhalteApi) {
     });
     if (scene.manifestId === activeScene?.manifestId) {
       applyBgiMaterialYouIfNeeded(bgi);
+    }
+    if (isRoomOwner && currentUser && typeof api.updateRoomMeta === 'function') {
+      void api
+        .updateRoomMeta(roomId, serializeRoomMeta({ name: roomName, thumbnail: bgi.tin }))
+        .catch(() => {});
     }
   }
 
@@ -1841,11 +2080,29 @@ export function createRoomStore(roomId: string, api: AlhalteApi) {
     get activeBgi() {
       return activeBgi;
     },
+    get isAuthenticated() {
+      return isAuthenticated;
+    },
+    get canUseAssets() {
+      return canUseAssets;
+    },
     get canReadRoom() {
       return canReadRoom;
     },
     get canWriteRoom() {
       return canWriteRoom;
+    },
+    get canWriteTabletop() {
+      return canWriteTabletop;
+    },
+    get canCreateLocalTab() {
+      return canCreateLocalTab;
+    },
+    get canCreateGlobalTab() {
+      return canCreateGlobalTab;
+    },
+    get canSplitScene() {
+      return canSplitScene;
     },
     get isRoomOwner() {
       return isRoomOwner;
@@ -1853,8 +2110,13 @@ export function createRoomStore(roomId: string, api: AlhalteApi) {
     get effectiveRole() {
       return effectiveRole;
     },
+    canOwnManifest,
+    canWriteState,
+    canEditCharacter,
+    canDeleteCharacter,
     initialize,
     dispose,
+    resyncAfterResume,
     setActiveScene,
     setActiveTab,
     catchupChannel,

@@ -152,6 +152,50 @@ export function serializeTinMeta(meta: TinMeta): string {
   return stringifyToml(clean);
 }
 
+/** Parsed representation of `maitre-d` `room_meta` (TOML with legacy plain-text fallback). */
+export interface RoomMeta {
+  name: string;
+  thumbnail?: string;
+}
+
+/**
+ * Parses `room_meta` from `GET /maitre-d/list`.
+ * Supports TOML (`name = "..."`, `thumbnail = "<tin_id>"`) as well as legacy
+ * plain-text room titles.
+ */
+export function parseRoomMeta(raw: string | undefined | null): RoomMeta {
+  const trimmed = raw?.trim() ?? '';
+  if (!trimmed) return { name: '' };
+  try {
+    const parsed = parseToml(trimmed);
+    if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+      const obj = parsed as Record<string, unknown>;
+      if (typeof obj.name === 'string' || typeof obj.thumbnail === 'string') {
+        const name = typeof obj.name === 'string' ? obj.name.trim() : '';
+        const thumb = typeof obj.thumbnail === 'string' ? obj.thumbnail.trim() : '';
+        return {
+          name,
+          ...(thumb ? { thumbnail: thumb } : {}),
+        };
+      }
+    }
+  } catch {
+    // Plain-text legacy room_meta
+  }
+  return { name: trimmed };
+}
+
+/** Serializes {@link RoomMeta} into a compact TOML string for `room_meta`. */
+export function serializeRoomMeta(meta: RoomMeta): string {
+  const clean: Record<string, string> = {};
+  const name = meta.name?.trim() ?? '';
+  const thumbnail = meta.thumbnail?.trim() ?? '';
+  if (name) clean.name = name;
+  if (thumbnail) clean.thumbnail = thumbnail;
+  if (Object.keys(clean).length === 0) return '';
+  return stringifyToml(clean);
+}
+
 /**
  * Encodes an arbitrary UTF-8 string (such as TOML metadata containing
  * Japanese filenames) into standard Base64 safely in both browsers and Node.

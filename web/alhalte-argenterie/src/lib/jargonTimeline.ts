@@ -50,6 +50,7 @@ export interface JargonTimelineContext {
 export function buildWorldFromLocks(
   locks: Record<string, Record<string, string>>,
   speakerChar: CharacterView | undefined,
+  deniedStateAddrs?: ReadonlySet<string>,
 ): {
   world: Record<string, unknown>;
   deniedKeys: string[];
@@ -74,6 +75,10 @@ export function buildWorldFromLocks(
           if (rest.endsWith('.value')) {
             const label = rest.slice(0, -'.value'.length);
             world[`${manifestId}.status.${label}-current`] = parsedVal;
+            world[`${manifestId}.status.${label}`] = parsedVal;
+          } else if (rest.endsWith('.max')) {
+            const label = rest.slice(0, -'.max'.length);
+            world[`${manifestId}.status.${label}-max`] = parsedVal;
           }
         } else if (k.startsWith('argenterie.parameter.')) {
           world[`${manifestId}.parameter.${k.slice('argenterie.parameter.'.length)}`] = parsedVal;
@@ -94,6 +99,13 @@ export function buildWorldFromLocks(
     if (!hasSecretLock) {
       deniedPrefixes.push(`${speakerChar.manifestId}.secret.`);
       deniedKeys.push(`${speakerChar.manifestId}.secret.pepper`);
+    }
+    const statusDenied =
+      (deniedStateAddrs?.has(speakerChar.statusStateAddr) ?? false) ||
+      (!speakerChar.canReadStatus && !(speakerChar.statusStateAddr in locks));
+    if (statusDenied) {
+      deniedPrefixes.push(`${speakerChar.manifestId}.status.`);
+      deniedPrefixes.push(`${speakerChar.manifestId}.parameter.`);
     }
   }
 
@@ -206,6 +218,7 @@ export async function resolveChannelTimeline(
   }
 
   // Batch-fetch missing snapshots
+  const deniedSnapshotAddrs = new Set<string>();
   for (const [addrHex, snapsSet] of missingByState.entries()) {
     try {
       const fetched = await ctx.api.getSnapshots(ctx.roomId, addrHex, [...snapsSet]);
@@ -215,6 +228,7 @@ export async function resolveChannelTimeline(
     } catch {
       // State snapshot may be unreadable (e.g. secret state denied to current viewer);
       // cache empty denial marker so Jargon treats it as denied.
+      deniedSnapshotAddrs.add(addrHex);
       for (const s of snapsSet) {
         ctx.snapshotCache.set(`${addrHex}:${s}`, {});
       }
@@ -372,7 +386,11 @@ export async function resolveChannelTimeline(
 
     if (jargonScripts.length > 0 && content.length > 0) {
       try {
-        const { world, deniedKeys, deniedPrefixes } = buildWorldFromLocks(e.locks, speakerChar);
+        const { world, deniedKeys, deniedPrefixes } = buildWorldFromLocks(
+          e.locks,
+          speakerChar,
+          deniedSnapshotAddrs,
+        );
         const out = await executeJargon(jargonScripts, {
           input: content,
           entropy: e.entropy,

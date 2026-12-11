@@ -10,6 +10,7 @@
     getScenePieceCharacterIds,
   } from '../../lib/roomStore.svelte';
   import type { BackgroundImage, CharacterView, FieldPanelItem, FieldPieceItem } from '../../lib/types';
+  import { useVisualViewport } from '../../utils/viewport.svelte';
   import AccountSettingsDialog from '../Home/AccountSettingsDialog.svelte';
   import AssetPickerModal from './AssetPickerModal.svelte';
   import CharacterEditModal from './CharacterEditModal.svelte';
@@ -32,6 +33,7 @@
   let { roomId, api = new AlhalteApi(), onNavigateHome }: Props = $props();
 
   const store = $derived(createRoomStore(roomId, api));
+  useVisualViewport();
 
   let isPortrait = $state(false);
   let logOpen = $state(true);
@@ -453,7 +455,7 @@
       >
         <TabletopIsland
           bind:logOpen
-          canWrite={store.canWriteRoom}
+          canWrite={store.canUseAssets && store.canWriteTabletop}
           {isPortrait}
           onZoomIn={() => {
             scale = Math.min(4, +(scale * 1.2).toFixed(3));
@@ -477,7 +479,7 @@
     canRenameScene={Boolean(
       store.activeScene &&
         store.activeScene.manifestId !== ROOT_MANIFEST_ID &&
-        store.canWriteRoom,
+        store.canWriteTabletop,
     )}
     localTabs={store.activeScene?.localTabs ?? []}
     globalTabs={store.globalTabs}
@@ -489,6 +491,10 @@
     {roomUsers}
     currentUserId={store.currentUserId}
     isChannelOwner={store.isRoomOwner}
+    canCreateLocalTab={store.canCreateLocalTab}
+    canCreateGlobalTab={store.canCreateGlobalTab}
+    canUseAssets={store.canUseAssets}
+    canSplitScene={store.canSplitScene}
     downloadUrl={(tin) => api.downloadUrl(tin)}
     bind:replyToHead
     bind:pendingAttachments
@@ -608,41 +614,47 @@
               {char.name}
               {#snippet end()}
                 <div class="roster-item-actions">
-                  <IconButton
-                    variant="text"
-                    size="s"
-                    aria-label="盤面に駒を配置"
-                    onclick={() => {
-                      void handlePlacePiece(char.manifestId);
-                      rosterDialogOpen = false;
-                    }}
-                  >
-                    <Icon>add_location_alt</Icon>
-                  </IconButton>
-                  <IconButton
-                    variant="text"
-                    size="s"
-                    aria-label="キャラクターを編集"
-                    onclick={() => {
-                      rosterDialogOpen = false;
-                      editingCharacter = char;
-                      characterModalOpen = true;
-                    }}
-                  >
-                    <Icon>edit</Icon>
-                  </IconButton>
-                  <IconButton
-                    variant="text"
-                    size="s"
-                    class="roster-delete-btn"
-                    aria-label="キャラクターを削除"
-                    onclick={() => {
-                      deletingCharacter = char;
-                      deleteCharDialogOpen = true;
-                    }}
-                  >
-                    <Icon>delete</Icon>
-                  </IconButton>
+                  {#if store.canWriteTabletop}
+                    <IconButton
+                      variant="text"
+                      size="s"
+                      aria-label="盤面に駒を配置"
+                      onclick={() => {
+                        void handlePlacePiece(char.manifestId);
+                        rosterDialogOpen = false;
+                      }}
+                    >
+                      <Icon>add_location_alt</Icon>
+                    </IconButton>
+                  {/if}
+                  {#if store.canEditCharacter(char)}
+                    <IconButton
+                      variant="text"
+                      size="s"
+                      aria-label="キャラクターを編集"
+                      onclick={() => {
+                        rosterDialogOpen = false;
+                        editingCharacter = char;
+                        characterModalOpen = true;
+                      }}
+                    >
+                      <Icon>edit</Icon>
+                    </IconButton>
+                  {/if}
+                  {#if store.canDeleteCharacter(char)}
+                    <IconButton
+                      variant="text"
+                      size="s"
+                      class="roster-delete-btn"
+                      aria-label="キャラクターを削除"
+                      onclick={() => {
+                        deletingCharacter = char;
+                        deleteCharDialogOpen = true;
+                      }}
+                    >
+                      <Icon>delete</Icon>
+                    </IconButton>
+                  {/if}
                 </div>
               {/snippet}
             </ListItem>
@@ -651,17 +663,19 @@
       {/if}
     </div>
     {#snippet actions()}
-      <Button
-        variant="tonal"
-        onclick={() => {
-          rosterDialogOpen = false;
-          editingCharacter = null;
-          characterModalOpen = true;
-        }}
-      >
-        {#snippet start()}<Icon>add</Icon>{/snippet}
-        新規作成
-      </Button>
+      {#if store.canWriteRoom}
+        <Button
+          variant="tonal"
+          onclick={() => {
+            rosterDialogOpen = false;
+            editingCharacter = null;
+            characterModalOpen = true;
+          }}
+        >
+          {#snippet start()}<Icon>add</Icon>{/snippet}
+          新規作成
+        </Button>
+      {/if}
       <Button
         variant="outlined"
         onclick={() => {
@@ -707,7 +721,7 @@
     position: relative;
     display: flex;
     width: 100%;
-    height: 100dvh;
+    height: var(--alht-vv-height, 100dvh);
     overflow: hidden;
     background: var(--np-color-background);
     color: var(--np-color-on-background);

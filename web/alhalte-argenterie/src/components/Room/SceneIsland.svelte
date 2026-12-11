@@ -160,6 +160,10 @@
     }
   }
 
+  const canWriteTabletop = $derived(store.canWriteTabletop ?? store.canWriteRoom);
+  const canUseAssets = $derived(store.canUseAssets ?? Boolean(store.currentUser));
+  const canPickSceneAsset = $derived(canWriteTabletop && canUseAssets);
+
   const explicitSceneName = $derived(store.activeScene?.name?.trim() ?? '');
   const ownerScenePillLabel = $derived(
     explicitSceneName || store.roomName.trim() || '部屋設定',
@@ -235,18 +239,20 @@
       <Icon>music_note</Icon>
     </IconButton>
 
-    <IconButton
-      variant="text"
-      size="s"
-      aria-label="背景画像"
-      onclick={() => {
-        metroOpen = false;
-        popoverOpen = false;
-        onOpenAssetPicker?.('image');
-      }}
-    >
-      <Icon>image</Icon>
-    </IconButton>
+    {#if canPickSceneAsset}
+      <IconButton
+        variant="text"
+        size="s"
+        aria-label="背景画像"
+        onclick={() => {
+          metroOpen = false;
+          popoverOpen = false;
+          onOpenAssetPicker?.('image');
+        }}
+      >
+        <Icon>image</Icon>
+      </IconButton>
+    {/if}
 
     <IconButton
       bind:element={accountAnchorEl}
@@ -283,26 +289,29 @@
     <!-- svelte-ignore a11y_no_static_element_interactions -->
     <div class="scene-bgm-panel" onkeydown={(e) => e.stopPropagation()}>
       <ButtonGroup variant="connected" size="s">
-        <IconButton
-          variant="tonal"
-          aria-label="音声アセットを選択"
-          disabled={!store.canWriteRoom}
-          onclick={() => {
-            popoverOpen = false;
-            onOpenAssetPicker?.('audio');
-          }}
-        >
-          <Icon>attach_file</Icon>
-        </IconButton>
+        {#if canPickSceneAsset}
+          <IconButton
+            variant="tonal"
+            aria-label="音声アセットを選択"
+            onclick={() => {
+              popoverOpen = false;
+              onOpenAssetPicker?.('audio');
+            }}
+          >
+            <Icon>attach_file</Icon>
+          </IconButton>
+        {/if}
 
-        <IconButton
-          variant="tonal"
-          aria-label="BGMを停止"
-          disabled={!store.canWriteRoom || store.activeBgms.length === 0}
-          onclick={handleStopBgm}
-        >
-          <Icon>stop</Icon>
-        </IconButton>
+        {#if canWriteTabletop}
+          <IconButton
+            variant="tonal"
+            aria-label="BGMを停止"
+            disabled={store.activeBgms.length === 0}
+            onclick={handleStopBgm}
+          >
+            <Icon>stop</Icon>
+          </IconButton>
+        {/if}
 
         <IconButton
           variant="tonal"

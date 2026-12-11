@@ -85,20 +85,21 @@
     </IconButton>
   </div>
 
-  <!-- Detached pencil pill -->
-  <div class="tabletop-pencil-pill">
-    <IconButton
-      bind:element={pencilAnchorEl}
-      variant="text"
-      size="s"
-      aria-label="盤面編集メニュー"
-      disabled={!canWrite}
-      onpointerdown={handlePencilPointerDown}
-      onclick={handlePencilClick}
-    >
-      <Icon>edit</Icon>
-    </IconButton>
-  </div>
+  <!-- Detached pencil pill (only shown when user can add panels) -->
+  {#if canWrite}
+    <div class="tabletop-pencil-pill">
+      <IconButton
+        bind:element={pencilAnchorEl}
+        variant="text"
+        size="s"
+        aria-label="盤面編集メニュー"
+        onpointerdown={handlePencilPointerDown}
+        onclick={handlePencilClick}
+      >
+        <Icon>edit</Icon>
+      </IconButton>
+    </div>
+  {/if}
 </aside>
 
 {#snippet editMenuItems()}

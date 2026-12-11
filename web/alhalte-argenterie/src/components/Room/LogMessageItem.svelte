@@ -96,6 +96,7 @@
     userProfiles?: Record<string, UserProfile>;
     downloadUrl?: (tin: string) => string;
     attachmentNames?: Record<string, string>;
+    canReply?: boolean;
     isEditing?: boolean;
     savingEdit?: boolean;
     onReply?: (msg: ChatMessage) => void;
@@ -112,6 +113,7 @@
     userProfiles = {},
     downloadUrl = (tin: string) => `/cellar/${encodeURIComponent(tin)}/download`,
     attachmentNames = {},
+    canReply = true,
     isEditing = false,
     savingEdit = false,
     onReply,
@@ -209,14 +211,16 @@
 >
   <!-- Hover toolbar -->
   <div class="message-hover-toolbar">
-    <IconButton
-      size="xs"
-      variant="text"
-      aria-label="返信"
-      onclick={() => onReply?.(msg)}
-    >
-      <Icon>reply</Icon>
-    </IconButton>
+    {#if canReply}
+      <IconButton
+        size="xs"
+        variant="text"
+        aria-label="返信"
+        onclick={() => onReply?.(msg)}
+      >
+        <Icon>reply</Icon>
+      </IconButton>
+    {/if}
     <IconButton
       size="xs"
       variant="text"

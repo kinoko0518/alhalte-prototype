@@ -158,25 +158,25 @@
   {/if}
 
   <aside class="character-actions-pill" aria-label="キャラクター操作">
-    <IconButton
-      variant="text"
-      size="s"
-      aria-label="キャラクターを作成"
-      disabled={!store.canWriteRoom}
-      onclick={() => onCreateCharacter?.()}
-    >
-      <Icon>add</Icon>
-    </IconButton>
+    {#if store.canWriteRoom}
+      <IconButton
+        variant="text"
+        size="s"
+        aria-label="キャラクターを作成"
+        onclick={() => onCreateCharacter?.()}
+      >
+        <Icon>add</Icon>
+      </IconButton>
 
-    <IconButton
-      variant="text"
-      size="s"
-      aria-label="ccfolia駒を貼り付け"
-      disabled={!store.canWriteRoom}
-      onclick={() => onPasteCharacter?.()}
-    >
-      <Icon>content_paste</Icon>
-    </IconButton>
+      <IconButton
+        variant="text"
+        size="s"
+        aria-label="ccfolia駒を貼り付け"
+        onclick={() => onPasteCharacter?.()}
+      >
+        <Icon>content_paste</Icon>
+      </IconButton>
+    {/if}
 
     <IconButton
       variant="text"
@@ -199,19 +199,21 @@
           イニシアチブ: {char.initiative !== null ? char.initiative : '-'}
         </span>
       </div>
-      <Button
-        variant="tonal"
-        size="xs"
-        onclick={() => {
-          menuOpen = false;
-          onEditCharacter?.(char);
-        }}
-      >
-        {#snippet start()}
-          <Icon>edit</Icon>
-        {/snippet}
-        編集
-      </Button>
+      {#if store.canEditCharacter ? store.canEditCharacter(char) : store.canWriteRoom}
+        <Button
+          variant="tonal"
+          size="xs"
+          onclick={() => {
+            menuOpen = false;
+            onEditCharacter?.(char);
+          }}
+        >
+          {#snippet start()}
+            <Icon>edit</Icon>
+          {/snippet}
+          編集
+        </Button>
+      {/if}
     </div>
 
     <Divider />

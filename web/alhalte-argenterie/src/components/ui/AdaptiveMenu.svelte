@@ -4,6 +4,7 @@
   import {
     applyMenuPosition,
     bindManualPopoverDismiss,
+    bindManualSheetDismiss,
     getMenuPositionStyle,
     type MenuPlacement,
     type MenuPositionOptions,
@@ -47,12 +48,38 @@
   }: Props = $props();
 
   let menuEl = $state<HTMLDivElement | undefined>(undefined);
+  let sheetEl = $state<HTMLDialogElement | undefined>(undefined);
   // Keep persistent inline style across close so exit animation never jumps to (0, 0).
   let menuStyle = $state('');
 
   const resolvedOptions = $derived<MenuPositionOptions>({
     placement,
     ...options,
+  });
+
+  // Override Sheet's closedby="any" BEFORE Sheet's syncOpenEffect calls showModal()
+  // so long-press / contextmenu pointerup never triggers native light-dismiss.
+  $effect.pre(() => {
+    if (portrait && manual && sheetEl) {
+      sheetEl.setAttribute('closedby', 'closerequest');
+      const dlg = sheetEl as HTMLDialogElement & { closedBy?: string };
+      if ('closedBy' in dlg) {
+        try {
+          dlg.closedBy = 'closerequest';
+        } catch {
+          // Ignore read-only implementations
+        }
+      }
+    }
+  });
+
+  $effect(() => {
+    if (portrait && open && manual && sheetEl) {
+      return bindManualSheetDismiss(sheetEl, () => {
+        open = false;
+        onClose?.();
+      });
+    }
   });
 
   $effect(() => {
@@ -89,6 +116,7 @@
 {#if portrait}
   <Sheet
     bind:open
+    bind:element={sheetEl}
     placement="bottom"
     {headline}
     class={sheetClass}

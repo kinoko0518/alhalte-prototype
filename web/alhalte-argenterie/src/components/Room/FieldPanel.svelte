@@ -185,7 +185,10 @@
   let contextAnchorEl = $state<HTMLElement | undefined>(undefined);
   let contextMenuOpen = $state(false);
 
+  const canWriteField = $derived(store.canWriteTabletop ?? store.canWriteRoom);
+
   function openContextMenu(item: RenderableItem, anchor: HTMLElement): void {
+    if (!canWriteField) return;
     contextItem = item;
     contextAnchorEl = anchor;
     contextMenuOpen = true;
@@ -245,20 +248,29 @@
     if (boardPointers.size > 0) return;
 
     const anchorEl = event.currentTarget;
+    const pointerId = event.pointerId;
     clearLongPress();
-    longPressTimer = setTimeout(() => {
-      longPressTimer = null;
-      if (itemDragSession && !itemDragSession.moved) {
-        itemDragSession = null;
-        draggingItemKey = null;
-        dragPreviewPos = null;
-        openContextMenu(item, anchorEl);
-      }
-    }, LONG_PRESS_MS);
+    if (canWriteField) {
+      longPressTimer = setTimeout(() => {
+        longPressTimer = null;
+        if (itemDragSession && !itemDragSession.moved) {
+          itemDragSession = null;
+          draggingItemKey = null;
+          dragPreviewPos = null;
+          boardPointers.delete(pointerId);
+          try {
+            viewportEl?.releasePointerCapture(pointerId);
+          } catch {
+            // Ignore if pointer capture is already released
+          }
+          openContextMenu(item, anchorEl);
+        }
+      }, LONG_PRESS_MS);
+    }
 
     if (activeScene) {
       itemDragSession = {
-        pointerId: event.pointerId,
+        pointerId,
         sceneId: activeScene.manifestId,
         item,
         startClientX: event.clientX,
@@ -266,7 +278,7 @@
         startPosX: item.pos.x,
         startPosY: item.pos.y,
         moved: false,
-        canDrag: !item.locked && store.canWriteRoom,
+        canDrag: !item.locked && canWriteField,
         anchorEl,
       };
     }
@@ -352,14 +364,14 @@
   }
 
   async function handleToggleLock(): Promise<void> {
-    if (!contextItem || !activeScene || !store.canWriteRoom) return;
+    if (!contextItem || !activeScene || !canWriteField) return;
     const item = contextItem;
     contextMenuOpen = false;
     emitPatch(activeScene.manifestId, item.kind, item.id, { locked: !item.locked }, true);
   }
 
   async function handleDeleteContextItem(): Promise<void> {
-    if (!contextItem || !activeScene || !store.canWriteRoom) return;
+    if (!contextItem || !activeScene || !canWriteField) return;
     const item = contextItem;
     contextMenuOpen = false;
     if (onDeleteItem) {
@@ -440,12 +452,14 @@
         style="left: {pos.x}px; top: {pos.y}px; width: {item.size.x}px; height: {item.size.y}px; z-index: {item.pos.z};"
         onpointerdown={(e) => handleItemPointerDown(e, item)}
         oncontextmenu={(e) => {
+          if (!canWriteField) return;
           e.preventDefault();
           e.stopPropagation();
           clearLongPress();
           openContextMenu(item, e.currentTarget);
         }}
         onkeydown={(e) => {
+          if (!canWriteField) return;
           if (e.key === 'ContextMenu' || (e.shiftKey && e.key === 'F10')) {
             e.preventDefault();
             openContextMenu(item, e.currentTarget);
@@ -561,7 +575,7 @@
   .field-item {
     position: absolute;
     transform: translate(-50%, -50%);
-    border-radius: var(--np-shape-corner-medium);
+    border-radius: 0;
     overflow: hidden;
     cursor: move;
     outline: none;

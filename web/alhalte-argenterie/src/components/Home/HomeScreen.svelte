@@ -5,7 +5,8 @@
     Card,
     Dialog,
     Divider,
-    ExtendedFab,
+    FabMenu,
+    FabMenuItem,
     IconButton,
     LinearProgress,
     MenuItem,
@@ -17,6 +18,11 @@
   import logoWhite from "../../../assets/logo-white.png";
   import { AlhalteApi, AlhalteApiError } from "../../lib/api";
   import { buildDefaultRoomZip } from "../../lib/orfevre";
+  import {
+    parseRoomMeta,
+    resolveAssetUrl,
+    serializeRoomMeta,
+  } from "../../lib/resolvers";
   import {
     BINDING_LOBBY_LOG_PREFIX,
     BINDING_LOBBY_ROOMDATA,
@@ -68,7 +74,8 @@
   let wasAccountMenuOpenOnDown = false;
   let accountSettingsOpen = $state(false);
 
-  // Create room dialog state
+  // Create room FAB menu & dialog state
+  let fabMenuOpen = $state(false);
   let createDialogOpen = $state(false);
   let newRoomName = $state("");
   let createError = $state<string | null>(null);
@@ -90,7 +97,7 @@
 
   const deleteRoomLabel = $derived(
     deleteTargetRoom
-      ? deleteTargetRoom.room_meta.trim() || deleteTargetRoom.room_id
+      ? parseRoomMeta(deleteTargetRoom.room_meta).name || deleteTargetRoom.room_id
       : "",
   );
 
@@ -106,7 +113,12 @@
   }
 
   function roomDisplayName(room: RoomSummary): string {
-    return room.room_meta.trim() || "名称未設定の部屋";
+    return parseRoomMeta(room.room_meta).name || "名称未設定の部屋";
+  }
+
+  function roomThumbnailUrl(room: RoomSummary): string {
+    const thumb = parseRoomMeta(room.room_meta).thumbnail;
+    return thumb ? resolveAssetUrl(thumb, api) : "";
   }
 
   function extractRoomId(raw: string): string {
@@ -352,17 +364,18 @@
     busy = true;
     createError = null;
     const title = newRoomName.trim() || "新しい部屋";
+    const roomMeta = serializeRoomMeta({ name: title });
     try {
       let roomId: string;
       try {
         const zipBytes = await buildDefaultRoomZip(currentUser.user_id, title);
-        const res = await api.importRoom(zipBytes, title);
+        const res = await api.importRoom(zipBytes, roomMeta);
         roomId = res.room_id;
       } catch (wasmOrImportErr) {
         if (wasmOrImportErr instanceof AlhalteApiError) {
           throw wasmOrImportErr;
         }
-        const res = await api.newRoom(title);
+        const res = await api.newRoom(roomMeta);
         roomId = res.room_id;
         try {
           await initializeLobbyManifestIfNeeded(
@@ -442,6 +455,10 @@
   <Icon>add</Icon>
 {/snippet}
 
+{#snippet fabZipIcon()}
+  <Icon>folder_zip</Icon>
+{/snippet}
+
 {#if initializing || !currentUser}
   <AuthScreen
     {api}
@@ -512,80 +529,88 @@
           </div>
         {:else}
           {#each ownedRooms as room (room.room_id)}
-            <div
-              class="room-card-wrapper"
+            {@const displayName = roomDisplayName(room)}
+            {@const thumbUrl = roomThumbnailUrl(room)}
+            <Card
+              variant="outlined"
+              class="room-card"
               data-testid="room-card-{room.room_id}"
-              role="button"
-              tabindex="0"
+              aria-label={displayName}
               onclick={() => navigateToRoom(room.room_id)}
-              onkeydown={(e) => {
-                if (e.key === "Enter" || e.key === " ") {
-                  e.preventDefault();
-                  navigateToRoom(room.room_id);
-                }
-              }}
             >
-              <Card variant="elevated">
-                <div class="room-card-body">
-                  <div class="room-card-top">
-                    <div class="room-avatar" aria-hidden="true">
-                      <Icon>fort</Icon>
-                    </div>
-                    <div class="room-title-group">
-                      <h3 class="room-card-name">{roomDisplayName(room)}</h3>
-                      <div class="room-meta-chips">
-                        <span class="room-id-chip">
-                          ID: {room.room_id}
-                        </span>
-                        <span class="room-owner-chip">
-                          @{currentUser.username}
-                        </span>
-                      </div>
-                    </div>
-                    <IconButton
-                      type="button"
-                      variant="text"
-                      size="xs"
-                      aria-label="部屋を削除"
-                      onclick={(e) => {
-                        e.stopPropagation();
-                        openDeleteDialog(room);
-                      }}
-                    >
-                      <Icon>delete</Icon>
-                    </IconButton>
-                  </div>
+              {#if thumbUrl}
+                <img
+                  class="room-card-thumb"
+                  src={thumbUrl}
+                  alt=""
+                  loading="lazy"
+                  draggable="false"
+                />
+              {:else}
+                <div class="room-card-placeholder" aria-hidden="true"></div>
+              {/if}
 
-                  <div class="room-card-actions">
-                    <Button
-                      type="button"
-                      variant="filled"
-                      size="s"
-                      onclick={(e) => {
-                        e.stopPropagation();
-                        navigateToRoom(room.room_id);
-                      }}
-                    >
-                      入室する
-                    </Button>
-                  </div>
+              <div class="room-card-overlay">
+                <h3 class="room-card-name" title={displayName}>{displayName}</h3>
+                <div class="room-card-delete-wrap">
+                  <IconButton
+                    type="button"
+                    variant="filled"
+                    size="s"
+                    width="wide"
+                    aria-label="部屋を削除"
+                    onclick={(e) => {
+                      e.stopPropagation();
+                      openDeleteDialog(room);
+                    }}
+                  >
+                    <Icon>delete</Icon>
+                  </IconButton>
                 </div>
-              </Card>
-            </div>
+              </div>
+            </Card>
           {/each}
         {/if}
       </main>
     </div>
 
+    <input
+      bind:this={importZipInput}
+      type="file"
+      accept=".zip,application/zip"
+      class="hidden-file-input"
+      onchange={handleZipFileSelected}
+    />
+
     <div class="fab-container">
-      <ExtendedFab
+      <FabMenu
+        bind:open={fabMenuOpen}
         variant="primary"
-        size="s"
+        placement="block-start"
+        label="部屋メニュー"
         icon={fabAddIcon}
-        label="部屋の新規作成"
-        onclick={openCreateDialog}
-        data-testid="create-room-button"
-      />
+      >
+        <FabMenuItem
+          icon={fabAddIcon}
+          data-testid="create-room-button"
+          onclick={() => {
+            fabMenuOpen = false;
+            openCreateDialog();
+          }}
+        >
+          新規作成
+        </FabMenuItem>
+        <FabMenuItem
+          icon={fabZipIcon}
+          data-testid="import-room-zip-button"
+          onclick={() => {
+            fabMenuOpen = false;
+            importZipInput?.click();
+          }}
+        >
+          zipから読み込み
+        </FabMenuItem>
+      </FabMenu>
     </div>
 
     <!-- Account Menu -->
@@ -643,30 +668,6 @@
           disabled={busy}
           class="dialog-text-field"
         />
-
-        <Divider />
-
-        <div class="zip-import-row">
-          <span class="zip-import-label">
-            バックアップやテンプレート ZIP から作成・移管
-          </span>
-          <input
-            bind:this={importZipInput}
-            type="file"
-            accept=".zip,application/zip"
-            class="hidden-file-input"
-            onchange={handleZipFileSelected}
-          />
-          <Button
-            type="button"
-            variant="tonal"
-            disabled={busy}
-            onclick={() => importZipInput?.click()}
-          >
-            {#snippet start()}<Icon>folder_zip</Icon>{/snippet}
-            部屋 ZIP から作成・移管
-          </Button>
-        </div>
 
         {#if createError}
           <div class="error-banner" role="alert">
@@ -921,7 +922,7 @@
 
   .rooms-grid {
     display: grid;
-    grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));
+    grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
     gap: 16px;
   }
 
@@ -961,97 +962,109 @@
     color: var(--np-color-on-surface);
   }
 
-  .room-card-wrapper {
-    cursor: pointer;
+  :global(.room-card) {
+    aspect-ratio: 4 / 3;
+    width: 100%;
+    overflow: hidden;
+    position: relative;
+    padding: 0;
+    user-select: none;
     transition: transform var(--np-motion-expressive-fast-spatial, 200ms ease);
-    outline: none;
-    border-radius: var(--np-shape-corner-large, 16px);
   }
 
-  .room-card-wrapper:hover {
+  :global(.room-card:hover) {
     transform: translateY(-2px);
   }
 
-  .room-card-wrapper:focus-visible {
-    box-shadow: 0 0 0 3px var(--np-color-primary);
-  }
-
-  .room-card-body {
-    padding: 18px;
-    display: flex;
-    flex-direction: column;
-    gap: 12px;
-  }
-
-  .room-card-top {
-    display: flex;
-    align-items: center;
-    gap: 12px;
-  }
-
-  .room-avatar {
-    width: 44px;
-    height: 44px;
-    border-radius: var(--np-shape-corner-medium);
-    background: var(--np-color-primary-container);
-    color: var(--np-color-on-primary-container);
+  :global(.room-card .np-card-content) {
+    margin: 0;
+    width: 100%;
+    height: 100%;
+    min-width: 100%;
+    min-height: 100%;
+    flex: 1 1 100%;
+    align-self: stretch;
     display: flex;
     align-items: center;
     justify-content: center;
-    flex-shrink: 0;
+    position: relative;
+    background: var(--np-color-surface-container-high);
   }
 
-  .room-title-group {
-    flex: 1;
-    min-width: 0;
+  .room-card-thumb {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    display: block;
+    pointer-events: none;
+  }
+
+  .room-card-placeholder {
+    width: 100%;
+    height: 100%;
+    background: linear-gradient(
+      145deg,
+      var(--np-color-surface-container-high) 0%,
+      var(--np-color-surface-container-highest) 100%
+    );
+  }
+
+  .room-card-overlay {
+    position: absolute;
+    inset-inline: 0;
+    bottom: 0;
+    min-height: 48%;
+    pointer-events: none;
     display: flex;
-    flex-direction: column;
-    gap: 4px;
+    align-items: flex-end;
+    justify-content: space-between;
+    gap: 0.5rem;
+    padding: 0.75rem;
+    box-sizing: border-box;
+    background: linear-gradient(
+      to top,
+      color-mix(in srgb, var(--np-color-scrim) 85%, transparent) 0%,
+      color-mix(in srgb, var(--np-color-scrim) 38%, transparent) 58%,
+      transparent 100%
+    );
   }
 
   .room-card-name {
     margin: 0;
-    font-size: 1.15rem;
-    font-weight: 700;
-    color: var(--np-color-on-surface);
+    flex: 1;
+    min-width: 0;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
+    font-size: 1rem;
+    font-weight: 600;
+    line-height: 1.3;
+    padding-bottom: 0.25rem;
+    color: light-dark(
+      var(--np-color-surface-container-lowest),
+      var(--np-color-on-surface)
+    );
+    text-shadow: 0 1px 2px
+      color-mix(in srgb, var(--np-color-scrim) 65%, transparent);
   }
 
-  .room-meta-chips {
-    display: flex;
-    align-items: center;
-    gap: 6px;
-    flex-wrap: wrap;
-  }
-
-  .room-id-chip {
-    font-size: 0.75rem;
-    color: var(--np-color-on-surface-variant);
-    font-family: monospace;
-  }
-
-  .room-owner-chip {
-    font-size: 0.72rem;
-    padding: 1px 6px;
-    border-radius: var(--np-shape-corner-full);
-    background: var(--np-color-surface-container-high);
-    color: var(--np-color-on-surface-variant);
-    font-family: monospace;
-  }
-
-  .room-card-actions {
-    margin-top: 4px;
-    display: flex;
-    justify-content: flex-end;
+  .room-card-delete-wrap {
+    flex: none;
+    pointer-events: auto;
   }
 
   .fab-container {
     position: fixed;
-    right: 32px;
-    bottom: 32px;
+    right: 24px;
+    bottom: 24px;
     z-index: 100;
+  }
+
+  @supports not (position-area: top) {
+    .fab-container :global(.np-fab-menu-list) {
+      position: fixed;
+      inset: auto 24px 92px auto;
+    }
   }
 
   .hidden-file-input {
@@ -1079,19 +1092,6 @@
 
   :global(.dialog-text-field) {
     width: 100%;
-  }
-
-  .zip-import-row {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 12px;
-    flex-wrap: wrap;
-  }
-
-  .zip-import-label {
-    font-size: 0.85rem;
-    color: var(--np-color-on-surface-variant);
   }
 
   .delete-confirm-prompt {

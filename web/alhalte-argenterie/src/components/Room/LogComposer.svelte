@@ -15,6 +15,8 @@
   interface Props {
     activeTabAddr?: string;
     canWriteActiveTab?: boolean;
+    canUseAssets?: boolean;
+    canSplitScene?: boolean;
     characters?: CharacterView[];
     selectedCharacterId?: string | null;
     currentUserProfile?: UserProfile;
@@ -32,6 +34,8 @@
   let {
     activeTabAddr = '',
     canWriteActiveTab = true,
+    canUseAssets = true,
+    canSplitScene = true,
     characters = [],
     selectedCharacterId = $bindable<string | null>(null),
     currentUserProfile,
@@ -94,6 +98,8 @@
       charMenuOpen ||
       plusMenuOpen,
   );
+
+  const hasPlusActions = $derived(canUseAssets || canSplitScene);
 
   const canSend = $derived(
     !sendingMessage &&
@@ -519,20 +525,22 @@
       </div>
 
       <!-- Plus action button -->
-      <div class="composer-plus-area" bind:this={composerPlusAreaEl}>
-        <IconButton
-          bind:element={plusBtnEl}
-          width="default"
-          size="s"
-          variant="text"
-          disabled={!canWriteActiveTab}
-          aria-label="アクションメニュー"
-          aria-expanded={plusMenuOpen}
-          onclick={() => (plusMenuOpen = !plusMenuOpen)}
-        >
-          <Icon>add</Icon>
-        </IconButton>
-      </div>
+      {#if hasPlusActions}
+        <div class="composer-plus-area" bind:this={composerPlusAreaEl}>
+          <IconButton
+            bind:element={plusBtnEl}
+            width="default"
+            size="s"
+            variant="text"
+            disabled={!canWriteActiveTab}
+            aria-label="アクションメニュー"
+            aria-expanded={plusMenuOpen}
+            onclick={() => (plusMenuOpen = !plusMenuOpen)}
+          >
+            <Icon>add</Icon>
+          </IconButton>
+        </div>
+      {/if}
 
       <!-- Character icon / expandable speaker pill -->
       <div
@@ -607,23 +615,29 @@
 </div>
 
 <!-- Composer + Action Menu -->
-<AdaptiveMenu
-  bind:open={plusMenuOpen}
-  anchor={plusBtnEl ?? null}
-  portrait={isPortrait}
-  headline="アクション"
-  ariaLabel="アクションメニュー"
-  placement="top-start"
->
-  <MenuItem onclick={handleAttachFile}>
-    {#snippet start()}<Icon>attach_file</Icon>{/snippet}
-    ファイル添付
-  </MenuItem>
-  <MenuItem onclick={handleSceneSplit}>
-    {#snippet start()}<Icon>call_split</Icon>{/snippet}
-    シーンを切る
-  </MenuItem>
-</AdaptiveMenu>
+{#if hasPlusActions}
+  <AdaptiveMenu
+    bind:open={plusMenuOpen}
+    anchor={plusBtnEl ?? null}
+    portrait={isPortrait}
+    headline="アクション"
+    ariaLabel="アクションメニュー"
+    placement="top-start"
+  >
+    {#if canUseAssets}
+      <MenuItem onclick={handleAttachFile}>
+        {#snippet start()}<Icon>attach_file</Icon>{/snippet}
+        ファイル添付
+      </MenuItem>
+    {/if}
+    {#if canSplitScene}
+      <MenuItem onclick={handleSceneSplit}>
+        {#snippet start()}<Icon>call_split</Icon>{/snippet}
+        シーンを切る
+      </MenuItem>
+    {/if}
+  </AdaptiveMenu>
+{/if}
 
 <!-- Composer Character Selector Menu (characters ONLY; baseSpeakerName falls back to account name) -->
 <AdaptiveMenu

@@ -27,15 +27,18 @@ import {
 import {
   encodeUtf8Base64,
   formatBytes,
+  parseRoomMeta,
   parseTinMeta,
   resolveAssetUrl,
   resolveCharacterIconUrl,
   resolveCharacterPictureUrl,
   resolveInitial,
   resolveUserDisplayName,
+  serializeRoomMeta,
   serializeTinMeta,
 } from '../src/lib/resolvers';
 import {
+  resolveCharacterStatusSnapshotKeys,
   PERM_ALL,
   PERM_OWNERSHIP,
   PERM_READ,
@@ -1576,5 +1579,81 @@ default = 0b0000
     expect(store.characters).toHaveLength(0);
 
     store.dispose();
+  });
+
+  it('parses and serializes room_meta TOML with legacy plain-text fallback', () => {
+    const thumb = 'a'.repeat(64);
+    const serialized = serializeRoomMeta({ name: 'CoC 第6版', thumbnail: thumb });
+    expect(parseRoomMeta(serialized)).toEqual({ name: 'CoC 第6版', thumbnail: thumb });
+    expect(parseRoomMeta('旧形式の部屋名')).toEqual({ name: '旧形式の部屋名' });
+    expect(parseRoomMeta('')).toEqual({ name: '' });
+  });
+
+  it('maps Jargon status declarations to canonical state keys and evaluates :HP-1 and CCB<={SAN} via jargon.wasm', async () => {
+    const allKeys = [
+      'argenterie.status.HP.value',
+      'argenterie.status.HP.max',
+      'argenterie.status.SAN.value',
+      'argenterie.parameter.DEX',
+    ];
+    expect(
+      resolveCharacterStatusSnapshotKeys(
+        ['00000002.status.HP-current', '00000002.parameter.DEX'],
+        '00000002',
+        allKeys,
+      ),
+    ).toEqual(
+      expect.arrayContaining(['argenterie.status.HP.value', 'argenterie.parameter.DEX']),
+    );
+    expect(
+      resolveCharacterStatusSnapshotKeys(['00000002.status.*'], '00000002', allKeys),
+    ).toEqual(
+      expect.arrayContaining([
+        'argenterie.status.HP.value',
+        'argenterie.status.HP.max',
+        'argenterie.status.SAN.value',
+      ]),
+    );
+
+    const fs = await import('node:fs');
+    const path = await import('node:path');
+    const ccclCode = fs.readFileSync(
+      path.resolve(process.cwd(), 'public/jargon/official/cccl.luau'),
+      'utf8',
+    );
+    const coc6Code = fs.readFileSync(
+      path.resolve(process.cwd(), 'public/jargon/official/coc6.luau'),
+      'utf8',
+    );
+
+    const outHp = await executeJargon([{ name: 'cccl', code: ccclCode }], {
+      input: ':HP-1',
+      entropy: 'test-entropy',
+      speaker_state_prefix: '00000002',
+      world: {
+        '00000002.status.HP-current': 12,
+      },
+    });
+    expect(outHp.ok).toBe(true);
+    expect(outHp.deltas['00000002.status.HP-current']).toBe(11);
+    const hpHtml = await renderGenerastHtml(outHp.ast);
+    expect(hpHtml).toContain('HP: 12 → 11');
+
+    const declSan = await declareJargon([{ name: 'coc6', code: coc6Code }], 'CCB<={SAN} 【SAN】', {
+      speaker_state_prefix: '00000002',
+    });
+    expect(declSan.length).toBeGreaterThan(0);
+
+    const outSan = await executeJargon([{ name: 'coc6', code: coc6Code }], {
+      input: 'CCB<={SAN} 【SAN】',
+      entropy: 'test-entropy',
+      speaker_state_prefix: '00000002',
+      world: {
+        '00000002.status.SAN-current': 65,
+      },
+    });
+    expect(outSan.ok).toBe(true);
+    const sanHtml = await renderGenerastHtml(outSan.ast);
+    expect(sanHtml).toContain('CCB&lt;=65 【SAN】');
   });
 });

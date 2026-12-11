@@ -175,16 +175,18 @@
       <p class="metro-empty">シーンがありません</p>
     {/if}
 
-    <div class="metro-footer">
-      <IconButton
-        variant="tonal"
-        size="s"
-        aria-label="シーンを切る"
-        onclick={handleOpenSplit}
-      >
-        <Icon>call_split</Icon>
-      </IconButton>
-    </div>
+    {#if store.canSplitScene ?? store.canWriteRoom}
+      <div class="metro-footer">
+        <IconButton
+          variant="tonal"
+          size="s"
+          aria-label="シーンを切る"
+          onclick={handleOpenSplit}
+        >
+          <Icon>call_split</Icon>
+        </IconButton>
+      </div>
+    {/if}
   </div>
 {/snippet}
 

@@ -426,3 +426,69 @@ export function bindManualPopoverDismiss(
     document.removeEventListener('keydown', handleKeyDown, true);
   };
 }
+
+/**
+ * Prevents premature dismissal on modal `<dialog>` bottom sheets opened during
+ * a long-press or `contextmenu` gesture.
+ *
+ * `noph-ui`'s `<Sheet>` sets `closedby="any"` and closes on backdrop `click`
+ * (`event.target === dialog`). When opened mid-press, the trailing `pointerup`
+ * triggers native `closedby="any"` light-dismiss and/or a synthetic backdrop
+ * `click`. Switching `closedby` to `"closerequest"` disables native `pointerup`
+ * light-dismiss (while keeping Escape / Back dismissal) and gating backdrop
+ * clicks on an armed post-open `pointerdown` ensures inner buttons remain fully
+ * clickable while genuine outside taps dismiss cleanly.
+ */
+export function bindManualSheetDismiss(
+  sheet: HTMLDialogElement | null | undefined,
+  onDismiss: () => void,
+): () => void {
+  if (!sheet || typeof document === 'undefined') return () => {};
+
+  const applyCloseRequest = () => {
+    sheet.setAttribute('closedby', 'closerequest');
+    const dlg = sheet as HTMLDialogElement & { closedBy?: string };
+    if ('closedBy' in dlg) {
+      try {
+        dlg.closedBy = 'closerequest';
+      } catch {
+        // Ignore read-only implementations
+      }
+    }
+  };
+  applyCloseRequest();
+
+  let armed = false;
+  let armedBackdropDown = false;
+  const armTimer = setTimeout(() => {
+    armed = true;
+  }, 0);
+
+  const handlePointerDown = (event: PointerEvent) => {
+    if (!armed) {
+      armedBackdropDown = false;
+      return;
+    }
+    armedBackdropDown = event.target === sheet;
+  };
+
+  const handleClick = (event: MouseEvent) => {
+    if (event.target !== sheet) return;
+    if (!armed || !armedBackdropDown) {
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      return;
+    }
+    armedBackdropDown = false;
+    onDismiss();
+  };
+
+  sheet.addEventListener('pointerdown', handlePointerDown, true);
+  sheet.addEventListener('click', handleClick, true);
+
+  return () => {
+    clearTimeout(armTimer);
+    sheet.removeEventListener('pointerdown', handlePointerDown, true);
+    sheet.removeEventListener('click', handleClick, true);
+  };
+}
