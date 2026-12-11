@@ -522,6 +522,96 @@ test("pipeline: coc6 followed by aozora preserves coc6 Freeze", function()
 	assert_true(found_ruby, "expected aozora Ruby on second line")
 end)
 
+test("abcd & official jargons: {STAT} reference syntax in eval, evald, cccl, coc6, coc7, emoklore", function()
+	-- Direct abcd Ref parse, refs(), eval, evald
+	local ast = abcd.parse("{SAN} - 10")
+	assert_eq(abcd.has_dice(ast), false)
+	local refs = abcd.refs(ast)
+	assert_eq(#refs, 1)
+	assert_eq(refs[1], "SAN")
+	assert_eq(abcd.eval(ast, { SAN = 65 }), 55)
+	assert_eq(abcd.eval("｛DEX｝*5", { DEX = 12 }), 60)
+
+	-- Dice with parameter formula (e.g. DB = "+1d4") and dice count from Ref
+	local rng_seq = { 2, 3 }
+	local r_idx = 0
+	local function rng()
+		r_idx += 1
+		return rng_seq[r_idx] or 1
+	end
+	local dmg = abcd.evald("1d3+{DB}", rng, { DB = "+1d4" })
+	assert_eq(dmg.value, 5)
+	assert_eq(#dmg.rolls, 2)
+
+	-- CoC6 declare & run with {SAN}
+	local decl6 = coc6.declare("CCB<={SAN} 【SANチェック】")
+	assert_true(#decl6 > 0, "coc6.declare must recognize {SAN}")
+	local ctx6 = make_mock_ctx({
+		world = { ["me.status.SAN-current"] = 60 },
+		rolls = { 42 },
+	})
+	local out6 = coc6.run({ generast.Text("CCB<={SAN} 【SANチェック】") }, ctx6)
+	local txt6 = generast.to_plain_text(out6)
+	assert_true(string.find(txt6, "CCB<=60", 1, true) ~= nil, txt6)
+	assert_true(string.find(txt6, "成功", 1, true) ~= nil, txt6)
+
+	-- CoC7 with {DEX}*5
+	local ctx7 = make_mock_ctx({
+		world = { ["me.parameter.DEX"] = 14 },
+		rolls = { 30 },
+	})
+	local out7 = coc7.run({ generast.Text("CC<={DEX}*5 【DEX】") }, ctx7)
+	local txt7 = generast.to_plain_text(out7)
+	assert_true(string.find(txt7, "CC<=70", 1, true) ~= nil, txt7)
+	assert_true(string.find(txt7, "ハード成功", 1, true) ~= nil, txt7)
+
+	-- Emoklore with {知覚}
+	local ctxe = make_mock_ctx({
+		world = { ["me.parameter.知覚"] = 6 },
+		rolls = { 4, 8 },
+	})
+	local oute = emoklore.run({ generast.Text("2DM<={知覚} 〈知覚〉") }, ctxe)
+	local txte = generast.to_plain_text(oute)
+	assert_true(string.find(txte, "2DM<=6", 1, true) ~= nil, txte)
+	assert_true(string.find(txte, "シングル", 1, true) ~= nil, txte)
+
+	-- cccl status mutation referencing another stat/parameter & generic dice with {DB}
+	local decl_c = cccl.declare(":HP-{DMG}\n1d6+{DB}")
+	local has_hp, has_dmg, has_db = false, false, false
+	for _, k in ipairs(decl_c) do
+		if k == "me.status.HP-current" then
+			has_hp = true
+		elseif k == "me.parameter.DMG" then
+			has_dmg = true
+		elseif k == "me.parameter.DB" then
+			has_db = true
+		end
+	end
+	assert_true(has_hp and has_dmg and has_db, "cccl.declare must declare referenced stats/params")
+
+	local ctx_c = make_mock_ctx({
+		world = {
+			["me.status.HP-current"] = 12,
+			["me.parameter.DMG"] = 3,
+			["me.parameter.DB"] = "1d4",
+		},
+		rolls = { 5, 2 },
+	})
+	local out_c = cccl.run({ generast.Text(":HP-{DMG}\n1d6+{DB}") }, ctx_c)
+	local txt_c = generast.to_plain_text(out_c)
+	assert_true(string.find(txt_c, "HP: 12 → 9", 1, true) ~= nil, txt_c)
+	assert_eq(ctx_c.deltas["me.status.HP-current"], 9)
+	assert_true(string.find(txt_c, "＞ 7", 1, true) ~= nil, txt_c)
+
+	-- Denied status reference renders denied pill in coc6
+	local ctx_denied = make_mock_ctx({
+		denied = { ["me.status.SAN-current"] = true },
+		rolls = { 10 },
+	})
+	local out_denied = coc6.run({ generast.Text("CCB<={SAN}") }, ctx_denied)
+	assert_true(string.find(generast.to_plain_text(out_denied), "ステータス非公開", 1, true) ~= nil)
+end)
+
 print(string.format("\nSummary: %d passed, %d failed", passed, failed))
 if failed > 0 then
 	error("Some tests failed")

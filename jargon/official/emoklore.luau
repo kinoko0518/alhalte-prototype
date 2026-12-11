@@ -38,6 +38,14 @@ local function normalize_line(line)
 	s = string.gsub(s, "＜＝", "<=")
 	s = string.gsub(s, "＝", "=")
 	s = string.gsub(s, "＜", "<")
+	s = string.gsub(s, "＋", "+")
+	s = string.gsub(s, "－", "-")
+	s = string.gsub(s, "＊", "*")
+	s = string.gsub(s, "／", "/")
+	s = string.gsub(s, "（", "(")
+	s = string.gsub(s, "）", ")")
+	s = string.gsub(s, "｛", "{")
+	s = string.gsub(s, "｝", "}")
 	return s
 end
 
@@ -118,15 +126,15 @@ local function parse_emoklore_line(line)
 		end
 	end
 
-	local ok_eval, target = pcall(abcd.eval, target_expr)
-	if not ok_eval or type(target) ~= "number" then
+	local ok_parse, target_ast = pcall(abcd.parse, target_expr)
+	if not ok_parse or abcd.has_dice(target_ast) then
 		return nil
 	end
 
 	return {
 		secret = secret,
 		count = count,
-		target = math.floor(target),
+		target_ast = target_ast,
 		skill = skill,
 	}
 end
@@ -175,6 +183,7 @@ function emoklore.run(ast, ctx)
 	local fn_read = (ctx and ctx.read) or read
 	local fn_attribute = (ctx and ctx.attribute) or attribute
 	local fn_random = (ctx and ctx.random) or random or math.random
+	local resolver = abcd.from_read(fn_read)
 
 	return generast.walk(ast, function(text)
 		local lines = split_lines(text)
@@ -189,64 +198,73 @@ function emoklore.run(ast, ctx)
 			if parsed == nil then
 				table.insert(out_nodes, generast.Text(line))
 			else
-				any_matched = true
-				if type(fn_attribute) == "function" then
-					fn_attribute("staging.diceroll", "diceroll")
-				end
+				local ok_target, target_val = pcall(abcd.eval, parsed.target_ast, resolver)
+				local target_denied = not ok_target
+					and string.find(tostring(target_val), "denied reference", 1, true) ~= nil
+				if not ok_target and not target_denied then
+					table.insert(out_nodes, generast.Text(line))
+				else
+					any_matched = true
+					if type(fn_attribute) == "function" then
+						fn_attribute("staging.diceroll", "diceroll")
+					end
 
-				local salt = nil
-				local denied = false
-				if parsed.secret then
-					if type(fn_read) == "function" then
-						local pepper, status = fn_read("me.secret.pepper")
-						if status == "denied" then
-							denied = true
-						elseif status == "ok" and pepper ~= nil then
-							salt = tostring(pepper)
+					local salt = nil
+					local denied = target_denied
+					if parsed.secret and not denied then
+						if type(fn_read) == "function" then
+							local pepper, status = fn_read("me.secret.pepper")
+							if status == "denied" then
+								denied = true
+							elseif status == "ok" and pepper ~= nil then
+								salt = tostring(pepper)
+							end
 						end
 					end
-				end
 
-				if denied then
-					table.insert(
-						out_nodes,
-						generast.Freeze({
-							generast.Pill(0x787878ff, { generast.Text("シークレットダイス") }),
-						})
-					)
-				else
-					local rolls = {}
-					local roll_strs = {}
-					local total_score = 0
-					for _ = 1, parsed.count do
-						local d = if salt ~= nil then fn_random(1, 10, salt) else fn_random(1, 10)
-						table.insert(rolls, d)
-						table.insert(roll_strs, tostring(d))
-						total_score += score_die(d, parsed.target)
-					end
-
-					local degree, color = judge_emoklore(total_score)
-					local skill_part = if parsed.skill ~= nil then " 〈" .. parsed.skill .. "〉" else ""
-					local cmd_str = tostring(parsed.count) .. "DM<=" .. tostring(parsed.target) .. skill_part
-
-					local inner = {}
-					if parsed.secret then
-						table.insert(inner, generast.Pill(0x787878ff, { generast.Text("シークレット") }))
-						table.insert(inner, generast.Text(" "))
-					end
-					table.insert(
-						inner,
-						generast.Text(
-							cmd_str
-								.. " ＞ ["
-								.. table.concat(roll_strs, ", ")
-								.. "] ＞ 成功値"
-								.. tostring(total_score)
-								.. " ＞ "
+					if denied then
+						local pill_text = if parsed.secret then "シークレットダイス" else "ステータス非公開"
+						table.insert(
+							out_nodes,
+							generast.Freeze({
+								generast.Pill(0x787878ff, { generast.Text(pill_text) }),
+							})
 						)
-					)
-					table.insert(inner, generast.TextColor(color, { generast.Text(degree) }))
-					table.insert(out_nodes, generast.Freeze(inner))
+					else
+						local target = math.floor(target_val)
+						local rolls = {}
+						local roll_strs = {}
+						local total_score = 0
+						for _ = 1, parsed.count do
+							local d = if salt ~= nil then fn_random(1, 10, salt) else fn_random(1, 10)
+							table.insert(rolls, d)
+							table.insert(roll_strs, tostring(d))
+							total_score += score_die(d, target)
+						end
+
+						local degree, color = judge_emoklore(total_score)
+						local skill_part = if parsed.skill ~= nil then " 〈" .. parsed.skill .. "〉" else ""
+						local cmd_str = tostring(parsed.count) .. "DM<=" .. tostring(target) .. skill_part
+
+						local inner = {}
+						if parsed.secret then
+							table.insert(inner, generast.Pill(0x787878ff, { generast.Text("シークレット") }))
+							table.insert(inner, generast.Text(" "))
+						end
+						table.insert(
+							inner,
+							generast.Text(
+								cmd_str
+									.. " ＞ ["
+									.. table.concat(roll_strs, ", ")
+									.. "] ＞ 成功値"
+									.. tostring(total_score)
+									.. " ＞ "
+							)
+						)
+						table.insert(inner, generast.TextColor(color, { generast.Text(degree) }))
+						table.insert(out_nodes, generast.Freeze(inner))
+					end
 				end
 			end
 		end

@@ -64,6 +64,10 @@ function abcd.LessEq(l, r)
 	return { type = "LessEq", left = l, right = r }
 end
 
+function abcd.Ref(name)
+	return { type = "Ref", name = name }
+end
+
 abcd.ast = {
 	Literal = abcd.Literal,
 	SumDice = abcd.SumDice,
@@ -80,6 +84,7 @@ abcd.ast = {
 	GreaterEq = abcd.GreaterEq,
 	Less = abcd.Less,
 	LessEq = abcd.LessEq,
+	Ref = abcd.Ref,
 }
 
 local function trim(s)
@@ -91,6 +96,9 @@ function abcd.parse(formula)
 	if type(formula) ~= "string" then
 		error("abcd.parse: formula must be a string")
 	end
+
+	formula = string.gsub(formula, "｛", "{")
+	formula = string.gsub(formula, "｝", "}")
 
 	local len = #formula
 	local pos = 1
@@ -218,6 +226,24 @@ function abcd.parse(formula)
 		return abcd.Choice(items, count)
 	end
 
+	local function parse_ref()
+		pos += 1 -- consume '{'
+		local close_pos = string.find(formula, "}", pos, true)
+		if close_pos == nil then
+			error("abcd.parse: unterminated '{' reference")
+		end
+		local raw_name = string.sub(formula, pos, close_pos - 1)
+		if string.find(raw_name, "{", 1, true) ~= nil then
+			error("abcd.parse: nested '{' is not allowed in reference")
+		end
+		local name = trim(raw_name)
+		if name == "" then
+			error("abcd.parse: empty '{}' reference")
+		end
+		pos = close_pos + 1
+		return abcd.Ref(name)
+	end
+
 	local function parse_dice_sides()
 		if pos <= len and string.sub(formula, pos, pos) == "(" then
 			pos += 1
@@ -228,6 +254,8 @@ function abcd.parse(formula)
 			end
 			pos += 1
 			return inner
+		elseif pos <= len and string.sub(formula, pos, pos) == "{" then
+			return parse_ref()
 		elseif pos <= len then
 			local b = string.byte(formula, pos)
 			if b >= 48 and b <= 57 then
@@ -280,6 +308,15 @@ function abcd.parse(formula)
 		end
 
 		local ch = string.sub(formula, pos, pos)
+		if ch == "{" then
+			local ref_node = parse_ref()
+			local dice_node = maybe_parse_dice_suffix(ref_node)
+			if dice_node ~= nil then
+				return dice_node
+			end
+			return ref_node
+		end
+
 		if ch == "(" then
 			pos += 1
 			local expr = parse_comparison()
@@ -413,7 +450,7 @@ function abcd.has_dice(formula_or_ast)
 	local t = node.type
 	if t == "SumDice" or t == "EachDice" or t == "TallyDice" or t == "Choice" then
 		return true
-	elseif t == "Literal" then
+	elseif t == "Literal" or t == "Ref" then
 		return false
 	elseif t == "Neg" or t == "Not" then
 		return abcd.has_dice(node.expr)
@@ -421,6 +458,101 @@ function abcd.has_dice(formula_or_ast)
 		return abcd.has_dice(node.left) or abcd.has_dice(node.right)
 	end
 end
+
+-- Collect unique variable reference names ({NAME}) from a formula or AST in appearance order.
+function abcd.refs(formula_or_ast)
+	local root = ensure_ast(formula_or_ast)
+	local out = {}
+	local seen = {}
+
+	local function visit(node)
+		if type(node) ~= "table" or node.type == nil then
+			return
+		end
+		local t = node.type
+		if t == "Ref" then
+			if not seen[node.name] then
+				seen[node.name] = true
+				table.insert(out, node.name)
+			end
+		elseif t == "SumDice" or t == "EachDice" or t == "TallyDice" then
+			visit(node.count)
+			visit(node.sides)
+		elseif t == "Choice" then
+			visit(node.count)
+		elseif t == "Neg" or t == "Not" then
+			visit(node.expr)
+		elseif t ~= "Literal" then
+			visit(node.left)
+			visit(node.right)
+		end
+	end
+
+	visit(root)
+	return out
+end
+
+-- Build a variable resolver from a Jargon `read(key) -> (value, status)` function.
+function abcd.from_read(fn_read)
+	if type(fn_read) ~= "function" then
+		return nil
+	end
+	return function(name)
+		local keys = {}
+		local max_base = string.match(name, "^(.+)[%.%-]max$")
+		if max_base ~= nil and max_base ~= "" then
+			table.insert(keys, "me.status." .. max_base .. "-max")
+			table.insert(keys, "me.status." .. max_base .. ".max")
+		end
+		table.insert(keys, "me.status." .. name .. "-current")
+		table.insert(keys, "me.parameter." .. name)
+		table.insert(keys, "me.status." .. name)
+
+		local saw_denied = false
+		for _, k in ipairs(keys) do
+			local val, status = fn_read(k)
+			if status == "ok" and val ~= nil then
+				return val, "ok"
+			elseif status == "denied" then
+				saw_denied = true
+			elseif status == nil and val ~= nil then
+				return val, "ok"
+			end
+		end
+		if saw_denied then
+			return nil, "denied"
+		end
+		return nil, "missing"
+	end
+end
+
+local function make_resolver(resolver)
+	if type(resolver) == "function" then
+		return function(name)
+			local val, status = resolver(name)
+			if status ~= nil then
+				return val, status
+			end
+			if val ~= nil then
+				return val, "ok"
+			end
+			return nil, "missing"
+		end
+	elseif type(resolver) == "table" then
+		return function(name)
+			local val = resolver[name]
+			if val ~= nil then
+				return val, "ok"
+			end
+			return nil, "missing"
+		end
+	elseif type(read) == "function" then
+		return abcd.from_read(read)
+	end
+	return nil
+end
+
+local MAX_REF_DEPTH = 8
 
 local function to_bool(v)
 	if type(v) == "boolean" then
@@ -435,49 +567,76 @@ local function to_bool(v)
 	return false
 end
 
-local function eval_nodice(node, int_mode)
+local function eval_nodice(node, int_mode, resolve_fn, depth)
+	depth = depth or 0
 	local t = node.type
 	if t == "Literal" then
 		return if int_mode then math.floor(node.value) else node.value
+	elseif t == "Ref" then
+		if depth >= MAX_REF_DEPTH then
+			error("abcd: reference recursion limit exceeded for '" .. node.name .. "'")
+		end
+		if resolve_fn == nil then
+			error("abcd: undefined reference '" .. node.name .. "'")
+		end
+		local val, status = resolve_fn(node.name)
+		if status == "denied" then
+			error("abcd: denied reference '" .. node.name .. "'")
+		end
+		if val == nil then
+			error("abcd: undefined reference '" .. node.name .. "'")
+		end
+		if type(val) == "number" then
+			return if int_mode then math.floor(val) else val
+		elseif type(val) == "string" then
+			local num = tonumber(val)
+			if num ~= nil then
+				return if int_mode then math.floor(num) else num
+			end
+			local sub_ast = abcd.parse(val)
+			return eval_nodice(sub_ast, int_mode, resolve_fn, depth + 1)
+		end
+		error("abcd: reference '" .. node.name .. "' is not numeric")
 	elseif t == "SumDice" or t == "EachDice" or t == "TallyDice" or t == "Choice" then
 		error("abcd: dice node '" .. t .. "' is not allowed in eval/evalf")
 	elseif t == "Neg" then
-		return -eval_nodice(node.expr, int_mode)
+		return -eval_nodice(node.expr, int_mode, resolve_fn, depth)
 	elseif t == "Not" then
-		return not to_bool(eval_nodice(node.expr, int_mode))
+		return not to_bool(eval_nodice(node.expr, int_mode, resolve_fn, depth))
 	elseif t == "Add" then
-		return eval_nodice(node.left, int_mode) + eval_nodice(node.right, int_mode)
+		return eval_nodice(node.left, int_mode, resolve_fn, depth) + eval_nodice(node.right, int_mode, resolve_fn, depth)
 	elseif t == "Mul" then
-		return eval_nodice(node.left, int_mode) * eval_nodice(node.right, int_mode)
+		return eval_nodice(node.left, int_mode, resolve_fn, depth) * eval_nodice(node.right, int_mode, resolve_fn, depth)
 	elseif t == "Div" then
-		local r = eval_nodice(node.right, int_mode)
+		local r = eval_nodice(node.right, int_mode, resolve_fn, depth)
 		if r == 0 then
 			error("abcd: division by zero")
 		end
-		local l = eval_nodice(node.left, int_mode)
+		local l = eval_nodice(node.left, int_mode, resolve_fn, depth)
 		if int_mode then
 			return math.floor(l / r)
 		else
 			return l / r
 		end
 	elseif t == "Eq" then
-		return eval_nodice(node.left, int_mode) == eval_nodice(node.right, int_mode)
+		return eval_nodice(node.left, int_mode, resolve_fn, depth) == eval_nodice(node.right, int_mode, resolve_fn, depth)
 	elseif t == "Greater" then
-		return eval_nodice(node.left, int_mode) > eval_nodice(node.right, int_mode)
+		return eval_nodice(node.left, int_mode, resolve_fn, depth) > eval_nodice(node.right, int_mode, resolve_fn, depth)
 	elseif t == "GreaterEq" then
-		return eval_nodice(node.left, int_mode) >= eval_nodice(node.right, int_mode)
+		return eval_nodice(node.left, int_mode, resolve_fn, depth) >= eval_nodice(node.right, int_mode, resolve_fn, depth)
 	elseif t == "Less" then
-		return eval_nodice(node.left, int_mode) < eval_nodice(node.right, int_mode)
+		return eval_nodice(node.left, int_mode, resolve_fn, depth) < eval_nodice(node.right, int_mode, resolve_fn, depth)
 	elseif t == "LessEq" then
-		return eval_nodice(node.left, int_mode) <= eval_nodice(node.right, int_mode)
+		return eval_nodice(node.left, int_mode, resolve_fn, depth) <= eval_nodice(node.right, int_mode, resolve_fn, depth)
 	end
 	error("abcd: unknown AST node type '" .. tostring(t) .. "'")
 end
 
 -- Evaluate formula/AST without dice, returning an integer
-function abcd.eval(formula_or_ast)
+function abcd.eval(formula_or_ast, resolver)
 	local ast = ensure_ast(formula_or_ast)
-	local v = eval_nodice(ast, true)
+	local resolve_fn = make_resolver(resolver)
+	local v = eval_nodice(ast, true, resolve_fn, 0)
 	if type(v) == "boolean" then
 		return if v then 1 else 0
 	end
@@ -485,9 +644,10 @@ function abcd.eval(formula_or_ast)
 end
 
 -- Evaluate formula/AST without dice, returning a float
-function abcd.evalf(formula_or_ast)
+function abcd.evalf(formula_or_ast, resolver)
 	local ast = ensure_ast(formula_or_ast)
-	local v = eval_nodice(ast, false)
+	local resolve_fn = make_resolver(resolver)
+	local v = eval_nodice(ast, false, resolve_fn, 0)
 	if type(v) == "boolean" then
 		return if v then 1.0 else 0.0
 	end
@@ -538,16 +698,19 @@ local function op_symbol(op)
 end
 
 -- Evaluate formula/AST with dice using rng(1, sides)
-function abcd.evald(formula_or_ast, rng)
+function abcd.evald(formula_or_ast, rng, resolver)
 	local ast = ensure_ast(formula_or_ast)
 	local roll_fn = resolve_rng(rng)
+	local resolve_fn = make_resolver(resolver)
 	local all_rolls = {}
 
-	local function resolve_param(p)
+	local eval_node
+
+	local function resolve_param(p, depth)
 		if type(p) == "number" then
 			return math.floor(p)
 		elseif type(p) == "table" then
-			local v, _ = eval_node(p)
+			local v, _ = eval_node(p, depth)
 			if type(v) ~= "number" then
 				error("abcd: dice parameter must evaluate to a number")
 			end
@@ -556,13 +719,39 @@ function abcd.evald(formula_or_ast, rng)
 		error("abcd: invalid dice parameter")
 	end
 
-	function eval_node(node)
+	eval_node = function(node, depth)
+		depth = depth or 0
 		local t = node.type
 		if t == "Literal" then
 			return node.value, tostring(node.value)
+		elseif t == "Ref" then
+			if depth >= MAX_REF_DEPTH then
+				error("abcd: reference recursion limit exceeded for '" .. node.name .. "'")
+			end
+			if resolve_fn == nil then
+				error("abcd: undefined reference '" .. node.name .. "'")
+			end
+			local val, status = resolve_fn(node.name)
+			if status == "denied" then
+				error("abcd: denied reference '" .. node.name .. "'")
+			end
+			if val == nil then
+				error("abcd: undefined reference '" .. node.name .. "'")
+			end
+			if type(val) == "number" then
+				return val, tostring(val)
+			elseif type(val) == "string" then
+				local num = tonumber(val)
+				if num ~= nil then
+					return num, tostring(num)
+				end
+				local sub_ast = abcd.parse(val)
+				return eval_node(sub_ast, depth + 1)
+			end
+			error("abcd: reference '" .. node.name .. "' is not numeric")
 		elseif t == "SumDice" then
-			local count = resolve_param(node.count)
-			local sides = resolve_param(node.sides)
+			local count = resolve_param(node.count, depth)
+			local sides = resolve_param(node.sides, depth)
 			if count < 0 or count > MAX_DICE_COUNT then
 				error("abcd: dice count out of range")
 			end
@@ -579,8 +768,8 @@ function abcd.evald(formula_or_ast, rng)
 			end
 			return sum, tostring(sum) .. "[" .. table.concat(dice_strs, ",") .. "]"
 		elseif t == "EachDice" then
-			local count = resolve_param(node.count)
-			local sides = resolve_param(node.sides)
+			local count = resolve_param(node.count, depth)
+			local sides = resolve_param(node.sides, depth)
 			if count < 0 or count > MAX_DICE_COUNT then
 				error("abcd: dice count out of range")
 			end
@@ -597,8 +786,8 @@ function abcd.evald(formula_or_ast, rng)
 			end
 			return dice, table.concat(dice_strs, ",")
 		elseif t == "TallyDice" then
-			local count = resolve_param(node.count)
-			local sides = resolve_param(node.sides)
+			local count = resolve_param(node.count, depth)
+			local sides = resolve_param(node.sides, depth)
 			if count < 0 or count > MAX_DICE_COUNT then
 				error("abcd: dice count out of range")
 			end
@@ -643,7 +832,7 @@ function abcd.evald(formula_or_ast, rng)
 			end
 			local count = node.count or 1
 			if type(count) == "table" then
-				count = resolve_param(count)
+				count = resolve_param(count, depth)
 			end
 			if count < 1 then
 				error("abcd: Choice count must be >= 1")
@@ -672,7 +861,7 @@ function abcd.evald(formula_or_ast, rng)
 			end
 			return selected, table.concat(selected, ", ")
 		elseif t == "Neg" then
-			local v, txt = eval_node(node.expr)
+			local v, txt = eval_node(node.expr, depth)
 			if type(v) ~= "number" then
 				error("abcd: unary '-' requires a number")
 			end
@@ -680,8 +869,8 @@ function abcd.evald(formula_or_ast, rng)
 		elseif t == "Not" then
 			-- Handle !(3B6=1) as negated each-dice check if inner is Eq on EachDice
 			if node.expr.type == "Eq" and node.expr.left.type == "EachDice" then
-				local dice, dtxt = eval_node(node.expr.left)
-				local target, ttxt = eval_node(node.expr.right)
+				local dice, dtxt = eval_node(node.expr.left, depth)
+				local target, ttxt = eval_node(node.expr.right, depth)
 				local successes = 0
 				for _, r in ipairs(dice) do
 					if r ~= target then
@@ -690,29 +879,29 @@ function abcd.evald(formula_or_ast, rng)
 				end
 				return successes, dtxt .. " (!=" .. ttxt .. ") ＞ 成功数" .. tostring(successes)
 			end
-			local v, txt = eval_node(node.expr)
+			local v, txt = eval_node(node.expr, depth)
 			return not to_bool(v), "!" .. txt
 		elseif t == "Add" then
-			local lv, ltxt = eval_node(node.left)
-			local rv, rtxt = eval_node(node.right)
+			local lv, ltxt = eval_node(node.left, depth)
+			local rv, rtxt = eval_node(node.right, depth)
 			if type(lv) ~= "number" or type(rv) ~= "number" then
 				error("abcd: '+' requires numbers")
 			end
 			local sum = lv + rv
-			if node.right.type == "Neg" then
+			if node.right.type == "Neg" or string.sub(rtxt, 1, 1) == "-" then
 				return sum, ltxt .. rtxt
 			end
 			return sum, ltxt .. "+" .. rtxt
 		elseif t == "Mul" then
-			local lv, ltxt = eval_node(node.left)
-			local rv, rtxt = eval_node(node.right)
+			local lv, ltxt = eval_node(node.left, depth)
+			local rv, rtxt = eval_node(node.right, depth)
 			if type(lv) ~= "number" or type(rv) ~= "number" then
 				error("abcd: '*' requires numbers")
 			end
 			return lv * rv, ltxt .. "*" .. rtxt
 		elseif t == "Div" then
-			local lv, ltxt = eval_node(node.left)
-			local rv, rtxt = eval_node(node.right)
+			local lv, ltxt = eval_node(node.left, depth)
+			local rv, rtxt = eval_node(node.right, depth)
 			if type(lv) ~= "number" or type(rv) ~= "number" then
 				error("abcd: '/' requires numbers")
 			end
@@ -722,8 +911,8 @@ function abcd.evald(formula_or_ast, rng)
 			return math.floor(lv / rv), ltxt .. "/" .. rtxt
 		elseif t == "Eq" or t == "Greater" or t == "GreaterEq" or t == "Less" or t == "LessEq" then
 			if node.left.type == "EachDice" then
-				local dice, dtxt = eval_node(node.left)
-				local target, ttxt = eval_node(node.right)
+				local dice, dtxt = eval_node(node.left, depth)
+				local target, ttxt = eval_node(node.right, depth)
 				if type(target) ~= "number" then
 					error("abcd: EachDice comparison target must be a number")
 				end
@@ -735,8 +924,8 @@ function abcd.evald(formula_or_ast, rng)
 				end
 				return successes, dtxt .. " (" .. op_symbol(t) .. ttxt .. ") ＞ 成功数" .. tostring(successes)
 			end
-			local lv, ltxt = eval_node(node.left)
-			local rv, rtxt = eval_node(node.right)
+			local lv, ltxt = eval_node(node.left, depth)
+			local rv, rtxt = eval_node(node.right, depth)
 			local ok = compare_op(t, lv, rv)
 			local label = if ok then "成功" else "失敗"
 			return ok, ltxt .. op_symbol(t) .. rtxt .. " ＞ " .. label
@@ -744,7 +933,7 @@ function abcd.evald(formula_or_ast, rng)
 		error("abcd: unknown AST node type '" .. tostring(t) .. "'")
 	end
 
-	local val, txt = eval_node(ast)
+	local val, txt = eval_node(ast, 0)
 	if type(val) == "number" and (ast.type == "Add" or ast.type == "Mul" or ast.type == "Div" or ast.type == "Neg") then
 		txt = txt .. " ＞ " .. tostring(val)
 	end
@@ -758,8 +947,8 @@ function abcd.evald(formula_or_ast, rng)
 end
 
 -- Evaluate formula/AST with dice, returning boolean value
-function abcd.evalb(formula_or_ast, rng)
-	local res = abcd.evald(formula_or_ast, rng)
+function abcd.evalb(formula_or_ast, rng, resolver)
+	local res = abcd.evald(formula_or_ast, rng, resolver)
 	return {
 		value = to_bool(res.value),
 		rolls = res.rolls,

@@ -40,6 +40,12 @@ local function normalize_line(line)
 	s = string.gsub(s, "＜", "<")
 	s = string.gsub(s, "＋", "+")
 	s = string.gsub(s, "－", "-")
+	s = string.gsub(s, "＊", "*")
+	s = string.gsub(s, "／", "/")
+	s = string.gsub(s, "（", "(")
+	s = string.gsub(s, "）", ")")
+	s = string.gsub(s, "｛", "{")
+	s = string.gsub(s, "｝", "}")
 	return s
 end
 
@@ -152,8 +158,8 @@ local function parse_coc7_line(line)
 		end
 	end
 
-	local ok_eval, target = pcall(abcd.eval, target_expr)
-	if not ok_eval or type(target) ~= "number" then
+	local ok_parse, target_ast = pcall(abcd.parse, target_expr)
+	if not ok_parse or abcd.has_dice(target_ast) then
 		return nil
 	end
 
@@ -161,7 +167,7 @@ local function parse_coc7_line(line)
 		secret = secret,
 		cmd = cmd_label,
 		bp = bp,
-		target = math.floor(target),
+		target_ast = target_ast,
 		skill = skill,
 	}
 end
@@ -236,6 +242,7 @@ function coc7.run(ast, ctx)
 	local fn_read = (ctx and ctx.read) or read
 	local fn_attribute = (ctx and ctx.attribute) or attribute
 	local fn_random = (ctx and ctx.random) or random or math.random
+	local resolver = abcd.from_read(fn_read)
 
 	return generast.walk(ast, function(text)
 		local lines = split_lines(text)
@@ -250,54 +257,63 @@ function coc7.run(ast, ctx)
 			if parsed == nil then
 				table.insert(out_nodes, generast.Text(line))
 			else
-				any_matched = true
-				if type(fn_attribute) == "function" then
-					fn_attribute("staging.diceroll", "diceroll")
-				end
-
-				local salt = nil
-				local denied = false
-				if parsed.secret then
-					if type(fn_read) == "function" then
-						local pepper, status = fn_read("me.secret.pepper")
-						if status == "denied" then
-							denied = true
-						elseif status == "ok" and pepper ~= nil then
-							salt = tostring(pepper)
-						end
-					end
-				end
-
-				if denied then
-					table.insert(
-						out_nodes,
-						generast.Freeze({
-							generast.Pill(0x787878ff, { generast.Text("シークレットダイス") }),
-						})
-					)
+				local ok_target, target_val = pcall(abcd.eval, parsed.target_ast, resolver)
+				local target_denied = not ok_target
+					and string.find(tostring(target_val), "denied reference", 1, true) ~= nil
+				if not ok_target and not target_denied then
+					table.insert(out_nodes, generast.Text(line))
 				else
-					local r, candidates = roll_coc7(parsed.bp, fn_random, salt)
-					local judgement, color = judge_coc7(r, parsed.target)
-					local skill_part = if parsed.skill ~= nil then " 【" .. parsed.skill .. "】" else ""
-					local cmd_str = parsed.cmd .. "<=" .. tostring(parsed.target) .. skill_part
+					any_matched = true
+					if type(fn_attribute) == "function" then
+						fn_attribute("staging.diceroll", "diceroll")
+					end
 
-					local roll_detail = tostring(r)
-					if candidates ~= nil then
-						local strs = {}
-						for _, c in ipairs(candidates) do
-							table.insert(strs, tostring(c))
+					local salt = nil
+					local denied = target_denied
+					if parsed.secret and not denied then
+						if type(fn_read) == "function" then
+							local pepper, status = fn_read("me.secret.pepper")
+							if status == "denied" then
+								denied = true
+							elseif status == "ok" and pepper ~= nil then
+								salt = tostring(pepper)
+							end
 						end
-						roll_detail = "[" .. table.concat(strs, ", ") .. "] → " .. tostring(r)
 					end
 
-					local inner = {}
-					if parsed.secret then
-						table.insert(inner, generast.Pill(0x787878ff, { generast.Text("シークレット") }))
-						table.insert(inner, generast.Text(" "))
+					if denied then
+						local pill_text = if parsed.secret then "シークレットダイス" else "ステータス非公開"
+						table.insert(
+							out_nodes,
+							generast.Freeze({
+								generast.Pill(0x787878ff, { generast.Text(pill_text) }),
+							})
+						)
+					else
+						local target = math.floor(target_val)
+						local r, candidates = roll_coc7(parsed.bp, fn_random, salt)
+						local judgement, color = judge_coc7(r, target)
+						local skill_part = if parsed.skill ~= nil then " 【" .. parsed.skill .. "】" else ""
+						local cmd_str = parsed.cmd .. "<=" .. tostring(target) .. skill_part
+
+						local roll_detail = tostring(r)
+						if candidates ~= nil then
+							local strs = {}
+							for _, c in ipairs(candidates) do
+								table.insert(strs, tostring(c))
+							end
+							roll_detail = "[" .. table.concat(strs, ", ") .. "] → " .. tostring(r)
+						end
+
+						local inner = {}
+						if parsed.secret then
+							table.insert(inner, generast.Pill(0x787878ff, { generast.Text("シークレット") }))
+							table.insert(inner, generast.Text(" "))
+						end
+						table.insert(inner, generast.Text(cmd_str .. " ＞ " .. roll_detail .. " ＞ "))
+						table.insert(inner, generast.TextColor(color, { generast.Text(judgement) }))
+						table.insert(out_nodes, generast.Freeze(inner))
 					end
-					table.insert(inner, generast.Text(cmd_str .. " ＞ " .. roll_detail .. " ＞ "))
-					table.insert(inner, generast.TextColor(color, { generast.Text(judgement) }))
-					table.insert(out_nodes, generast.Freeze(inner))
 				end
 			end
 		end

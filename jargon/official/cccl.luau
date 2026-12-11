@@ -45,19 +45,21 @@ local function normalize_expr(s)
 	s = string.gsub(s, "＝", "=")
 	s = string.gsub(s, "＜", "<")
 	s = string.gsub(s, "＞", ">")
+	s = string.gsub(s, "｛", "{")
+	s = string.gsub(s, "｝", "}")
 	return s
 end
 
--- Extract leading expression token (allowing spaces inside (...) or [...]), plus optional trailing comment.
+-- Extract leading expression token (allowing spaces inside (...), [...], or {...}), plus optional trailing comment.
 local function split_expr_and_comment(s)
 	local len = #s
 	local depth = 0
 	local i = 1
 	while i <= len do
 		local ch = string.sub(s, i, i)
-		if ch == "(" or ch == "[" then
+		if ch == "(" or ch == "[" or ch == "{" then
 			depth += 1
-		elseif ch == ")" or ch == "]" then
+		elseif ch == ")" or ch == "]" or ch == "}" then
 			if depth > 0 then
 				depth -= 1
 			end
@@ -135,13 +137,31 @@ function cccl.declare(input)
 	local text = if type(input) == "string" then input else generast.to_plain_text(input)
 	local keys = {}
 	local seen = {}
+	local function add_key(k)
+		if not seen[k] then
+			seen[k] = true
+			table.insert(keys, k)
+		end
+	end
+	local function add_refs(ast)
+		for _, ref in ipairs(abcd.refs(ast)) do
+			local max_base = string.match(ref, "^(.+)[%.%-]max$")
+			if max_base ~= nil and max_base ~= "" then
+				add_key("me.status." .. max_base .. "-max")
+			end
+			add_key("me.status." .. ref .. "-current")
+			add_key("me.parameter." .. ref)
+		end
+	end
 	for _, line in ipairs(split_lines(text)) do
 		local st = parse_status_line(line)
 		if st ~= nil then
-			local k = "me.status." .. st.key .. "-current"
-			if not seen[k] then
-				seen[k] = true
-				table.insert(keys, k)
+			add_key("me.status." .. st.key .. "-current")
+			add_refs(st.ast)
+		else
+			local dice = parse_generic_dice_line(line)
+			if dice ~= nil then
+				add_refs(dice.ast)
 			end
 		end
 	end
@@ -153,6 +173,7 @@ function cccl.run(ast, ctx)
 	local fn_delta = (ctx and ctx.delta) or delta
 	local fn_attribute = (ctx and ctx.attribute) or attribute
 	local fn_random = (ctx and ctx.random) or random or math.random
+	local resolver = abcd.from_read(fn_read)
 
 	return generast.walk(ast, function(text)
 		local lines = split_lines(text)
@@ -166,69 +187,99 @@ function cccl.run(ast, ctx)
 
 			local status_cmd = parse_status_line(line)
 			if status_cmd ~= nil then
-				any_matched = true
-				local res = abcd.evald(status_cmd.ast, fn_random)
-				local amount = math.floor(tonumber(res.value) or 0)
-				if #res.rolls > 0 and type(fn_attribute) == "function" then
-					fn_attribute("staging.diceroll", "diceroll")
-				end
-
-				local state_key = "me.status." .. status_cmd.key .. "-current"
-				local cur_val, cur_status = nil, "missing"
-				if type(fn_read) == "function" then
-					cur_val, cur_status = fn_read(state_key)
-				end
-
-				if cur_status == "denied" then
-					table.insert(
-						out_nodes,
-						generast.Freeze({
-							generast.Pill(0x787878ff, { generast.Text(status_cmd.key .. ": 権限がありません") }),
-						})
-					)
-				else
-					local old_num = tonumber(cur_val) or 0
-					local new_num
-					if status_cmd.op == "+" then
-						new_num = old_num + amount
-					elseif status_cmd.op == "-" then
-						new_num = old_num - amount
+				local ok_eval, res = pcall(abcd.evald, status_cmd.ast, fn_random, resolver)
+				if not ok_eval then
+					local err_s = tostring(res)
+					if string.find(err_s, "denied reference", 1, true) ~= nil then
+						any_matched = true
+						table.insert(
+							out_nodes,
+							generast.Freeze({
+								generast.Pill(0x787878ff, { generast.Text(status_cmd.key .. ": 権限がありません") }),
+							})
+						)
 					else
-						new_num = amount
+						table.insert(out_nodes, generast.Text(line))
+					end
+				else
+					any_matched = true
+					local amount = math.floor(tonumber(res.value) or 0)
+					if #res.rolls > 0 and type(fn_attribute) == "function" then
+						fn_attribute("staging.diceroll", "diceroll")
 					end
 
-					if type(fn_delta) == "function" then
-						local write_val = if type(cur_val) == "string" then tostring(new_num) else new_num
-						fn_delta(state_key, write_val)
+					local state_key = "me.status." .. status_cmd.key .. "-current"
+					local cur_val, cur_status = nil, "missing"
+					if type(fn_read) == "function" then
+						cur_val, cur_status = fn_read(state_key)
 					end
 
-					local old_label = if cur_status == "missing" and status_cmd.op == "="
-						then "(未設定)"
-						else tostring(old_num)
-					local comment_part = if status_cmd.comment ~= nil then " " .. status_cmd.comment else ""
-					local dice_part = if #res.rolls > 0 then " ＞ " .. res.text else ""
-					local rendered = status_cmd.raw_cmd
-						.. comment_part
-						.. dice_part
-						.. " ＞ "
-						.. status_cmd.key
-						.. ": "
-						.. old_label
-						.. " → "
-						.. tostring(new_num)
-					table.insert(out_nodes, generast.Freeze({ generast.Text(rendered) }))
+					if cur_status == "denied" then
+						table.insert(
+							out_nodes,
+							generast.Freeze({
+								generast.Pill(0x787878ff, { generast.Text(status_cmd.key .. ": 権限がありません") }),
+							})
+						)
+					else
+						local old_num = tonumber(cur_val) or 0
+						local new_num
+						if status_cmd.op == "+" then
+							new_num = old_num + amount
+						elseif status_cmd.op == "-" then
+							new_num = old_num - amount
+						else
+							new_num = amount
+						end
+
+						if type(fn_delta) == "function" then
+							local write_val = if type(cur_val) == "string" then tostring(new_num) else new_num
+							fn_delta(state_key, write_val)
+						end
+
+						local old_label = if cur_status == "missing" and status_cmd.op == "="
+							then "(未設定)"
+							else tostring(old_num)
+						local comment_part = if status_cmd.comment ~= nil then " " .. status_cmd.comment else ""
+						local dice_part = if #res.rolls > 0 then " ＞ " .. res.text else ""
+						local rendered = status_cmd.raw_cmd
+							.. comment_part
+							.. dice_part
+							.. " ＞ "
+							.. status_cmd.key
+							.. ": "
+							.. old_label
+							.. " → "
+							.. tostring(new_num)
+						table.insert(out_nodes, generast.Freeze({ generast.Text(rendered) }))
+					end
 				end
 			else
 				local dice_cmd = parse_generic_dice_line(line)
 				if dice_cmd ~= nil then
-					any_matched = true
-					if type(fn_attribute) == "function" then
-						fn_attribute("staging.diceroll", "diceroll")
+					local ok_eval, res = pcall(abcd.evald, dice_cmd.ast, fn_random, resolver)
+					if not ok_eval then
+						local err_s = tostring(res)
+						if string.find(err_s, "denied reference", 1, true) ~= nil then
+							any_matched = true
+							table.insert(
+								out_nodes,
+								generast.Freeze({
+									generast.Pill(0x787878ff, { generast.Text("ステータス非公開") }),
+								})
+							)
+						else
+							table.insert(out_nodes, generast.Text(line))
+						end
+					else
+						any_matched = true
+						if type(fn_attribute) == "function" then
+							fn_attribute("staging.diceroll", "diceroll")
+						end
+						local comment_part = if dice_cmd.comment ~= nil then " " .. dice_cmd.comment else ""
+						local rendered = dice_cmd.expr .. comment_part .. " ＞ " .. res.text
+						table.insert(out_nodes, generast.Freeze({ generast.Text(rendered) }))
 					end
-					local res = abcd.evald(dice_cmd.ast, fn_random)
-					local comment_part = if dice_cmd.comment ~= nil then " " .. dice_cmd.comment else ""
-					local rendered = dice_cmd.expr .. comment_part .. " ＞ " .. res.text
-					table.insert(out_nodes, generast.Freeze({ generast.Text(rendered) }))
 				else
 					table.insert(out_nodes, generast.Text(line))
 				end
