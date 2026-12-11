@@ -660,31 +660,149 @@
       </div>
     {/if}
 
-    <!-- CCFOLIA Import Section -->
-    <div class="ccfolia-bar">
-      <div class="ccfolia-actions">
-        <Button
-          type="button"
-          variant="tonal"
-          disabled={busy}
-          onclick={handleImportFromClipboard}
+    <!-- Hero 2-column profile layout (sketch right) -->
+    <div class="hero-profile-grid">
+      <!-- Left: Tall standing picture picker -->
+      <div class="standing-picker-wrap">
+        <Card
+          variant="outlined"
+          class="standing-picture-card"
+          aria-label="立ち絵を選択"
+          onclick={() => {
+            if (!busy && canUseAssets) openAssetPicker({ kind: "picture" });
+          }}
         >
-          {#snippet start()}<Icon>content_paste_go</Icon>{/snippet}
-          ccfolia 駒取り込み
-        </Button>
-        <Button
-          type="button"
-          variant="text"
-          size="s"
-          disabled={busy}
-          onclick={() => (showCcfoliaPaste = !showCcfoliaPaste)}
-        >
-          {showCcfoliaPaste ? "貼り付け欄を閉じる" : "JSON を貼り付け"}
-        </Button>
+          {#if pictureUrl}
+            <img
+              class="standing-preview-img"
+              src={pictureUrl}
+              alt="立ち絵プレビュー"
+            />
+          {:else}
+            <div class="standing-placeholder">
+              <Icon>person</Icon>
+              <span>立ち絵を選択</span>
+            </div>
+          {/if}
+        </Card>
+        {#if picture}
+          <IconButton
+            type="button"
+            variant="tonal"
+            size="s"
+            class="picker-clear-btn"
+            aria-label="立ち絵を削除"
+            disabled={busy}
+            onclick={(e) => {
+              e.stopPropagation();
+              picture = "";
+            }}
+          >
+            <Icon>close</Icon>
+          </IconButton>
+        {/if}
       </div>
-      {#if ccfoliaStatus}
-        <span class="ccfolia-ok">{ccfoliaStatus}</span>
-      {/if}
+
+      <!-- Right: Name + Icon, Hide Status, Ref URL, Initiative, ccfolia import -->
+      <div class="hero-fields-col">
+        <div class="name-icon-row">
+          <div class="name-field-wrap">
+            <TextField
+              label="キャラ名"
+              variant="outlined"
+              bind:value={name}
+              required
+              disabled={busy}
+            />
+          </div>
+          <div class="icon-picker-wrap">
+            <Card
+              variant="outlined"
+              class="icon-image-picker-card"
+              aria-label="アイコン画像を選択"
+              onclick={() => {
+                if (!busy && canUseAssets) openAssetPicker({ kind: "icon" });
+              }}
+            >
+              {@const iconUrl = resolveAssetUrl(icon, api)}
+              {#if iconUrl}
+                <img
+                  class="icon-picker-img"
+                  src={iconUrl}
+                  alt="キャラクターアイコン"
+                />
+              {:else}
+                <div class="picker-placeholder">
+                  <span>アイコン</span>
+                </div>
+              {/if}
+            </Card>
+            {#if icon}
+              <IconButton
+                type="button"
+                variant="tonal"
+                size="s"
+                class="icon-clear-btn"
+                aria-label="アイコンを削除"
+                disabled={busy}
+                onclick={(e) => {
+                  e.stopPropagation();
+                  icon = "";
+                }}
+              >
+                <Icon>close</Icon>
+              </IconButton>
+            {/if}
+          </div>
+        </div>
+
+        <div class="hero-inline-row">
+          <span class="hero-row-label">ステータスを秘匿</span>
+          <Switch
+            bind:selected={hideStatus}
+            icons="both"
+            aria-label="ステータスを秘匿"
+            disabled={busy}
+          />
+        </div>
+
+        <TextField
+          label="参照URL"
+          type="url"
+          variant="outlined"
+          bind:value={refUrl}
+          placeholder="https://..."
+          disabled={busy}
+        />
+
+        <div class="hero-inline-row">
+          <span class="hero-row-label">イニシアチブ</span>
+          <div class="initiative-field-wrap">
+            <TextField
+              aria-label="イニシアチブ"
+              type="number"
+              variant="outlined"
+              bind:value={initiativeInput}
+              disabled={busy}
+            />
+          </div>
+        </div>
+
+        <div class="ccfolia-row">
+          {#if ccfoliaStatus}
+            <span class="ccfolia-ok">{ccfoliaStatus}</span>
+          {/if}
+          <Button
+            type="button"
+            variant="tonal"
+            size="s"
+            disabled={busy}
+            onclick={handleImportFromClipboard}
+          >
+            ccfolia駒取り込み
+          </Button>
+        </div>
+      </div>
     </div>
 
     {#if showCcfoliaPaste}
@@ -701,6 +819,14 @@
         <div class="paste-confirm-row">
           <Button
             type="button"
+            variant="text"
+            size="s"
+            onclick={() => (showCcfoliaPaste = false)}
+          >
+            閉じる
+          </Button>
+          <Button
+            type="button"
             variant="filled"
             size="s"
             disabled={!ccfoliaJsonText.trim()}
@@ -712,145 +838,21 @@
       </div>
     {/if}
 
-    <Divider />
-
-    <!-- Profile Fields -->
-    <section class="form-section">
-      <h3 class="section-title">プロフィール</h3>
-
-      <TextField
-        label="キャラクター名"
-        variant="outlined"
-        bind:value={name}
-        required
-        disabled={busy}
-      />
-
-      <div class="visual-pickers-row">
-        <!-- IconImagePicker -->
-        <div class="picker-block">
-          <span class="field-label">アイコン</span>
-          <div class="picker-control-row">
-            <Card
-              variant="outlined"
-              class="icon-image-picker-card"
-              aria-label="アイコン画像を選択"
-              onclick={() => {
-                if (canUseAssets) openAssetPicker({ kind: "icon" });
-              }}
-            >
-              {@const iconUrl = resolveAssetUrl(icon, api)}
-              {#if iconUrl}
-                <img
-                  class="icon-picker-img"
-                  src={iconUrl}
-                  alt="キャラクターアイコン"
-                />
-              {:else}
-                <div class="picker-placeholder">
-                  <Icon>add_photo_alternate</Icon>
-                </div>
-              {/if}
-            </Card>
-            {#if icon}
-              <IconButton
-                type="button"
-                variant="text"
-                size="s"
-                aria-label="アイコンを削除"
-                onclick={() => (icon = "")}
-              >
-                <Icon>close</Icon>
-              </IconButton>
-            {/if}
-          </div>
-        </div>
-
-        <!-- Picture tin picker -->
-        <div class="picker-block grow-block">
-          <span class="field-label">立ち絵（Picture）</span>
-          <div class="picker-control-row">
-            {#if pictureUrl}
-              <img
-                class="picture-preview-img"
-                src={pictureUrl}
-                alt="立ち絵プレビュー"
-              />
-            {/if}
-            {#if canUseAssets}
-              <Button
-                type="button"
-                variant="outlined"
-                disabled={busy}
-                onclick={() => openAssetPicker({ kind: "picture" })}
-              >
-                {#snippet start()}<Icon>image</Icon>{/snippet}
-                立ち絵を選択
-              </Button>
-            {/if}
-            {#if picture}
-              <IconButton
-                type="button"
-                variant="text"
-                size="s"
-                aria-label="立ち絵を削除"
-                onclick={() => (picture = "")}
-              >
-                <Icon>close</Icon>
-              </IconButton>
-            {/if}
-          </div>
-        </div>
-      </div>
-
-      <div class="switch-row">
-        <div class="switch-label-group">
-          <span class="switch-title">キャラクター情報を秘匿</span>
-          <span class="switch-desc"> 所有者以外からステータスを隠します </span>
-        </div>
-        <Switch
-          bind:selected={hideStatus}
-          icons="both"
-          aria-label="キャラクター情報を秘匿"
-          disabled={busy}
-        />
-      </div>
-    </section>
+    <!-- Memo -->
+    <TextField
+      label="メモ"
+      type="textarea"
+      variant="outlined"
+      minLines={3}
+      maxLines={6}
+      bind:value={memo}
+      disabled={busy}
+    />
 
     <Divider />
 
-    <!-- Status & Parameters -->
+    <!-- Status, Parameters, Emotions & Chat Palette -->
     <section class="form-section">
-      <h3 class="section-title">ステータス・パラメータ</h3>
-
-      <div class="two-col-fields">
-        <TextField
-          label="イニシアチブ"
-          type="number"
-          variant="outlined"
-          bind:value={initiativeInput}
-          disabled={busy}
-        />
-        <TextField
-          label="参照 URL"
-          type="url"
-          variant="outlined"
-          bind:value={refUrl}
-          placeholder="https://..."
-          disabled={busy}
-        />
-      </div>
-
-      <TextField
-        label="メモ"
-        type="textarea"
-        variant="outlined"
-        minLines={2}
-        maxLines={5}
-        bind:value={memo}
-        disabled={busy}
-      />
-
       <!-- Dynamic Status Rows -->
       <div class="dynamic-group">
         <div class="dynamic-group-header">
@@ -1013,7 +1015,6 @@
         minLines={3}
         maxLines={8}
         bind:value={chatPaletteText}
-        supportingText="1行につき1コマンドを入力します"
         disabled={busy}
       />
     </section>
@@ -1142,25 +1143,180 @@
     font-size: 0.875rem;
   }
 
-  .ccfolia-bar {
+  .hero-profile-grid {
+    display: grid;
+    grid-template-columns: minmax(7.5rem, 11rem) minmax(0, 1fr);
+    gap: 1rem;
+    align-items: stretch;
+    min-width: 0;
+  }
+
+  .standing-picker-wrap {
+    position: relative;
+    display: flex;
+    min-width: 0;
+  }
+
+  :global(.standing-picture-card) {
+    width: 100%;
+    height: 100%;
+    min-height: 14rem;
+    overflow: hidden;
+    border-radius: var(--np-shape-corner-large, 16px);
+    background: var(--np-color-surface-container-low);
+    --np-outlined-card-container-shape: var(--np-shape-corner-large, 16px);
+    --np-outlined-card-container-color: var(--np-color-surface-container-low);
+  }
+
+  :global(.standing-picture-card .np-card-content) {
+    margin: 0;
+    width: 100%;
+    height: 100%;
+    min-width: 100%;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+  }
+
+  .standing-preview-img {
+    width: 100%;
+    height: 100%;
+    max-height: 18rem;
+    object-fit: contain;
+    display: block;
+  }
+
+  .standing-placeholder {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 0.375rem;
+    padding: 0.75rem;
+    color: var(--np-color-on-surface-variant);
+    font-size: 0.75rem;
+    font-weight: 500;
+    text-align: center;
+  }
+
+  :global(.picker-clear-btn) {
+    position: absolute;
+    top: 0.375rem;
+    right: 0.375rem;
+    z-index: 2;
+  }
+
+  .hero-fields-col {
+    display: flex;
+    flex-direction: column;
+    gap: 0.75rem;
+    min-width: 0;
+  }
+
+  .name-icon-row {
+    display: flex;
+    align-items: stretch;
+    gap: 0.625rem;
+    min-width: 0;
+  }
+
+  .name-field-wrap {
+    flex: 1 1 auto;
+    min-width: 0;
+  }
+
+  .icon-picker-wrap {
+    position: relative;
+    flex: none;
+    display: flex;
+    align-items: center;
+  }
+
+  :global(.icon-image-picker-card) {
+    width: 3.5rem;
+    height: 3.5rem;
+    overflow: hidden;
+    border-radius: var(--np-shape-corner-medium);
+    background: var(--np-color-surface-container-low);
+  }
+
+  :global(.icon-image-picker-card .np-card-content) {
+    margin: 0;
+    width: 100%;
+    height: 100%;
+    min-width: 100%;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+  }
+
+  .icon-picker-img {
+    width: 3.5rem;
+    height: 3.5rem;
+    object-fit: cover;
+    transition: transform var(--np-motion-expressive-fast-spatial, 200ms ease);
+  }
+
+  :global(.icon-image-picker-card:hover) .icon-picker-img {
+    transform: scale(1.08);
+  }
+
+  .picker-placeholder {
+    width: 100%;
+    height: 100%;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    color: var(--np-color-on-surface-variant);
+    font-size: 0.6875rem;
+    font-weight: 500;
+    text-align: center;
+    line-height: 1.15;
+    padding: 0.25rem;
+    box-sizing: border-box;
+  }
+
+  :global(.icon-clear-btn) {
+    position: absolute;
+    top: -0.375rem;
+    right: -0.375rem;
+    z-index: 2;
+    transform: scale(0.75);
+  }
+
+  .hero-inline-row {
     display: flex;
     align-items: center;
     justify-content: space-between;
     gap: 0.75rem;
-    flex-wrap: wrap;
+    min-width: 0;
   }
 
-  .ccfolia-actions {
+  .hero-row-label {
+    font-size: 0.9375rem;
+    font-weight: 500;
+    color: var(--np-color-on-surface);
+  }
+
+  .initiative-field-wrap {
+    width: 6.5rem;
+    flex: none;
+  }
+
+  .ccfolia-row {
     display: flex;
     align-items: center;
+    justify-content: flex-end;
     gap: 0.5rem;
     flex-wrap: wrap;
+    margin-top: auto;
   }
 
   .ccfolia-ok {
-    font-size: 0.8125rem;
+    font-size: 0.75rem;
     color: var(--np-color-primary);
     font-weight: 500;
+    margin-inline-end: auto;
   }
 
   .ccfolia-paste-panel {
@@ -1175,6 +1331,7 @@
   .paste-confirm-row {
     display: flex;
     justify-content: flex-end;
+    gap: 0.5rem;
   }
 
   .form-section {
@@ -1183,119 +1340,10 @@
     gap: 0.875rem;
   }
 
-  .section-title {
-    margin: 0;
-    font-size: 1rem;
-    font-weight: 600;
-    color: var(--np-color-on-surface);
-  }
-
-  .visual-pickers-row {
-    display: flex;
-    align-items: flex-start;
-    gap: 1.25rem;
-    flex-wrap: wrap;
-  }
-
-  .picker-block {
-    display: flex;
-    flex-direction: column;
-    gap: 0.375rem;
-  }
-
-  .grow-block {
-    flex: 1 1 14rem;
-  }
-
   .field-label {
     font-size: 0.8125rem;
     font-weight: 600;
     color: var(--np-color-on-surface-variant);
-  }
-
-  .picker-control-row {
-    display: flex;
-    align-items: center;
-    gap: 0.5rem;
-    flex-wrap: wrap;
-  }
-
-  :global(.icon-image-picker-card) {
-    width: 4.5rem;
-    height: 4.5rem;
-    overflow: hidden;
-    border-radius: var(--np-shape-corner-medium);
-  }
-
-  :global(.icon-image-picker-card .np-card-content) {
-    margin: 0;
-    width: 100%;
-    height: 100%;
-    min-width: 100%;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-  }
-
-  .icon-picker-img {
-    width: 4.5rem;
-    height: 4.5rem;
-    object-fit: cover;
-    transition: transform var(--np-motion-expressive-fast-spatial, 200ms ease);
-  }
-
-  :global(.icon-image-picker-card:hover) .icon-picker-img {
-    transform: scale(1.1);
-  }
-
-  .picker-placeholder {
-    width: 4.5rem;
-    height: 4.5rem;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    color: var(--np-color-on-surface-variant);
-  }
-
-  .picture-preview-img {
-    width: 3.5rem;
-    height: 3.5rem;
-    border-radius: var(--np-shape-corner-small);
-    object-fit: contain;
-    background: var(--np-color-surface-container-highest);
-  }
-
-  .switch-row {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 1rem;
-    padding: 0.75rem 1rem;
-    border-radius: var(--np-shape-corner-medium);
-    background: var(--np-color-surface-container-low);
-  }
-
-  .switch-label-group {
-    display: flex;
-    flex-direction: column;
-    gap: 0.125rem;
-  }
-
-  .switch-title {
-    font-size: 0.9375rem;
-    font-weight: 500;
-    color: var(--np-color-on-surface);
-  }
-
-  .switch-desc {
-    font-size: 0.75rem;
-    color: var(--np-color-on-surface-variant);
-  }
-
-  .two-col-fields {
-    display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(min(12rem, 100%), 1fr));
-    gap: 0.75rem;
   }
 
   .dynamic-group {
@@ -1345,6 +1393,16 @@
   }
 
   @media (width < 600px) {
+    .hero-profile-grid {
+      grid-template-columns: 1fr;
+    }
+    :global(.standing-picture-card) {
+      min-height: 9rem;
+      max-height: 12rem;
+    }
+    .standing-preview-img {
+      max-height: 11rem;
+    }
     .status-row,
     .param-row,
     .emotion-row {

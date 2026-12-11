@@ -85,11 +85,21 @@ export interface JargonExecuteOutput {
   error?: string;
 }
 
+/** Metadata self-introduced by a Jargon Luau module (`name`, `label`, `description`, SVG `iconUrl`). */
+export interface JargonScriptMeta {
+  name: string;
+  label?: string;
+  description?: string;
+  /** `data:image/svg+xml` URL for safe rendering inside an `<img>` element. */
+  iconUrl?: string;
+}
+
 interface EmscriptenJargonModule {
   _malloc: (size: number) => number;
   _free: (ptr: number) => void;
   _jargon_declare: (reqPtr: number) => number;
   _jargon_execute: (reqPtr: number) => number;
+  _jargon_inspect?: (reqPtr: number) => number;
   lengthBytesUTF8: (str: string) => number;
   stringToUTF8: (str: string, outPtr: number, maxBytesToWrite: number) => void;
   UTF8ToString: (ptr: number) => string;
@@ -98,6 +108,7 @@ interface EmscriptenJargonModule {
 let jargonModulePromise: Promise<EmscriptenJargonModule> | null = null;
 const officialCache = new Map<OfficialJargonId, JargonScript>();
 const cellarCache = new Map<string, JargonScript>();
+const metaCache = new Map<string, JargonScriptMeta>();
 
 async function getJargonModule(): Promise<EmscriptenJargonModule> {
   if (!jargonModulePromise) {
@@ -251,6 +262,93 @@ export async function loadCellarJargon(
   const script: JargonScript = { name: name ?? `tin_${tinId.slice(0, 8)}`, code };
   cellarCache.set(tinId, script);
   return script;
+}
+
+/** Converts a raw `<svg ...>...</svg>` string into a `data:image/svg+xml` URL for `<img>`. */
+export function svgToDataUrl(raw: string | undefined | null): string | undefined {
+  const trimmed = raw?.trim();
+  if (!trimmed || !/^<svg[\s>]/i.test(trimmed)) return undefined;
+  const withNs = /\bxmlns\s*=/i.test(trimmed)
+    ? trimmed
+    : trimmed.replace(/^<svg/i, '<svg xmlns="http://www.w3.org/2000/svg"');
+  return `data:image/svg+xml;charset=utf-8,${encodeURIComponent(withNs)}`;
+}
+
+/**
+ * Inspects Jargon scripts (`_jargon_inspect`) to extract self-introduced metadata
+ * (`name`, `label`, `description`, and `iconUrl` for `<img>`).
+ */
+export async function inspectJargon(
+  scripts: (string | JargonScript)[],
+): Promise<JargonScriptMeta[]> {
+  if (scripts.length === 0) return [];
+  const normalized = normalizeScripts(scripts);
+  const mod = await getJargonModule();
+  if (typeof mod._jargon_inspect !== 'function') {
+    return normalized.map((s) => ({ name: s.name }));
+  }
+  const res = callWasmFn<{
+    ok: boolean;
+    scripts?: Array<{ name?: string; label?: string; description?: string; icon?: string }>;
+    error?: string;
+  }>(mod, mod._jargon_inspect, {
+    scripts: normalized,
+  });
+  if (!res.ok || !Array.isArray(res.scripts)) {
+    return normalized.map((s) => ({ name: s.name }));
+  }
+  return res.scripts.map((entry, idx) => {
+    const iconUrl = svgToDataUrl(entry.icon);
+    return {
+      name: entry.name || normalized[idx]?.name || `script_${idx}`,
+      ...(entry.label ? { label: entry.label } : {}),
+      ...(entry.description ? { description: entry.description } : {}),
+      ...(iconUrl ? { iconUrl } : {}),
+    };
+  });
+}
+
+/** Loads and inspects an official Jargon preset's self-introduced metadata with caching. */
+export async function inspectOfficialJargon(
+  preset: OfficialJargonId,
+  fetchImpl: typeof fetch = globalThis.fetch,
+): Promise<JargonScriptMeta> {
+  const cacheKey = `official:${preset}`;
+  const cached = metaCache.get(cacheKey);
+  if (cached) return cached;
+
+  const script = await loadOfficialJargon(preset, fetchImpl);
+  const [meta] = await inspectJargon([script]);
+  const resolved: JargonScriptMeta = {
+    name: meta?.name ?? preset,
+    label: meta?.label ?? OFFICIAL_JARGON_PRESETS[preset].label,
+    description: meta?.description ?? OFFICIAL_JARGON_PRESETS[preset].description,
+    ...(meta?.iconUrl ? { iconUrl: meta.iconUrl } : {}),
+  };
+  metaCache.set(cacheKey, resolved);
+  return resolved;
+}
+
+/** Loads and inspects a custom Cellar Jargon script's self-introduced metadata with caching. */
+export async function inspectCellarJargon(
+  tinId: string,
+  api: AlhalteApi,
+  fallbackName?: string,
+): Promise<JargonScriptMeta> {
+  const cacheKey = `cellar:${tinId}`;
+  const cached = metaCache.get(cacheKey);
+  if (cached) return cached;
+
+  const script = await loadCellarJargon(tinId, api, fallbackName);
+  const [meta] = await inspectJargon([script]);
+  const resolved: JargonScriptMeta = {
+    name: meta?.name ?? fallbackName ?? `tin_${tinId.slice(0, 8)}`,
+    ...(meta?.label ? { label: meta.label } : {}),
+    ...(meta?.description ? { description: meta.description } : {}),
+    ...(meta?.iconUrl ? { iconUrl: meta.iconUrl } : {}),
+  };
+  metaCache.set(cacheKey, resolved);
+  return resolved;
 }
 
 /** Loads multiple official Jargon presets in pipeline order. */

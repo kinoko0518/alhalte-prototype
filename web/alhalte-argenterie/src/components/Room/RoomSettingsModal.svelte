@@ -12,7 +12,13 @@
   } from 'noph-ui';
   import { Icon } from 'noph-ui/icons';
   import { AlhalteApiError, type AlhalteApi } from '../../lib/api';
-  import { OFFICIAL_JARGON_PRESETS, type OfficialJargonId } from '../../lib/jargon';
+  import {
+    OFFICIAL_JARGON_PRESETS,
+    inspectCellarJargon,
+    inspectOfficialJargon,
+    type JargonScriptMeta,
+    type OfficialJargonId,
+  } from '../../lib/jargon';
   import {
     BINDING_LOBBY_ROOMDATA,
     PERM_ALL,
@@ -47,19 +53,17 @@
     custom: 'カスタム',
   };
 
+  const DEFAULT_ROLE_TARGET = '__default__';
+
   let { open = $bindable(false), store, api, onClose }: Props = $props();
 
   let busy = $state(false);
   let errorMessage = $state<string | null>(null);
 
-  // Default role menu state
-  let defaultRoleAnchor = $state<HTMLElement | undefined>(undefined);
-  let defaultRoleMenuOpen = $state(false);
-
-  // Per-user role menu state
-  let activeUserMenuId = $state<string | null>(null);
-  let userMenuAnchor = $state<HTMLElement | undefined>(undefined);
-  let userMenuOpen = $state(false);
+  // Unified role selector menu state ('__default__' or userId)
+  let activeRoleTarget = $state<string | null>(null);
+  let roleMenuAnchor = $state<HTMLElement | undefined>(undefined);
+  let roleMenuOpen = $state(false);
   let resolvedUsers = $state<Record<string, UserProfile>>({});
 
   // Add user nested dialog state
@@ -75,6 +79,7 @@
   let officialJargonMenuOpen = $state(false);
   let luauFileInput = $state<HTMLInputElement | undefined>(undefined);
   let customTinNames = $state<Record<string, string>>({});
+  let jargonMetas = $state<Record<string, JargonScriptMeta>>({});
   let draggingJargonKey = $state<string | null>(null);
 
   const rootManifest = $derived(store.rootManifest);
@@ -195,8 +200,41 @@
       });
   });
 
+  $effect(() => {
+    if (!open) return;
+    // Load self-introduced metadata (including SVG icons) for official presets & active custom scripts
+    for (const id of OFFICIAL_IDS) {
+      const key = `preset:${id}`;
+      if (key in jargonMetas) continue;
+      void inspectOfficialJargon(id)
+        .then((meta) => {
+          jargonMetas = { ...jargonMetas, [key]: meta };
+        })
+        .catch(() => {
+          // Non-fatal; fallback to registry label & generic icon
+        });
+    }
+    for (const item of jargonItems) {
+      if (item.kind !== 'custom') continue;
+      if (item.key in jargonMetas) continue;
+      void inspectCellarJargon(item.tin, api, item.name)
+        .then((meta) => {
+          jargonMetas = { ...jargonMetas, [item.key]: meta };
+        })
+        .catch(() => {
+          // Non-fatal
+        });
+    }
+  });
+
+  function openRoleMenu(target: string, anchorEl: HTMLElement): void {
+    activeRoleTarget = target;
+    roleMenuAnchor = anchorEl;
+    roleMenuOpen = true;
+  }
+
   async function handleSelectDefaultRole(preset: RoomRolePreset): Promise<void> {
-    defaultRoleMenuOpen = false;
+    roleMenuOpen = false;
     busy = true;
     errorMessage = null;
     try {
@@ -220,14 +258,8 @@
     }
   }
 
-  function openUserRoleMenu(userId: string, anchorEl: HTMLElement): void {
-    activeUserMenuId = userId;
-    userMenuAnchor = anchorEl;
-    userMenuOpen = true;
-  }
-
   async function handleSetUserRole(userId: string, preset: RoomRolePreset): Promise<void> {
-    userMenuOpen = false;
+    roleMenuOpen = false;
     const target = userPermissionEntries.find((u) => u.userId === userId);
     if (target?.isOwner && preset !== 'gm' && ownerCount <= 1) {
       errorMessage = '部屋のオーナー権限（GM）を0人にすることはできません';
@@ -244,6 +276,21 @@
       busy = false;
     }
   }
+
+  async function handleSelectRole(preset: RoomRolePreset): Promise<void> {
+    if (!activeRoleTarget) return;
+    if (activeRoleTarget === DEFAULT_ROLE_TARGET) {
+      await handleSelectDefaultRole(preset);
+    } else {
+      await handleSetUserRole(activeRoleTarget, preset);
+    }
+  }
+
+  const activeRolePreset = $derived.by<RoomRolePreset | 'custom' | null>(() => {
+    if (!activeRoleTarget) return null;
+    if (activeRoleTarget === DEFAULT_ROLE_TARGET) return defaultRolePreset;
+    return userPermissionEntries.find((u) => u.userId === activeRoleTarget)?.preset ?? null;
+  });
 
   async function handleRemoveUser(userId: string): Promise<void> {
     const target = userPermissionEntries.find((u) => u.userId === userId);
@@ -373,15 +420,6 @@
     ]);
   }
 
-  async function handleMoveJargon(index: number, delta: -1 | 1): Promise<void> {
-    const targetIndex = index + delta;
-    if (targetIndex < 0 || targetIndex >= jargonItems.length) return;
-    const copy = [...jargonItems];
-    const [moved] = copy.splice(index, 1);
-    copy.splice(targetIndex, 0, moved);
-    await persistJargonItems(copy);
-  }
-
   async function handleDeleteJargon(index: number): Promise<void> {
     const copy = [...jargonItems];
     copy.splice(index, 1);
@@ -452,144 +490,98 @@
       </div>
     {/if}
 
-    <!-- 1. デフォルトの権限 -->
-    <section class="settings-section">
-      <div class="section-header">
-        <h3 class="section-title">デフォルトの権限</h3>
-        <span class="section-subtitle">未登録ユーザ・既定のルーム権限と postmask</span>
-      </div>
-
-      <div class="role-selector-row">
-        <Button
-          type="button"
-          variant="outlined"
-          bind:element={defaultRoleAnchor}
-          disabled={busy}
-          onclick={() => {
-            defaultRoleMenuOpen = !defaultRoleMenuOpen;
-          }}
-        >
-          {#snippet start()}<Icon>admin_panel_settings</Icon>{/snippet}
-          デフォルト: {ROLE_LABELS[defaultRolePreset]}
-          {#snippet end()}<Icon>arrow_drop_down</Icon>{/snippet}
-        </Button>
-
-        <AdaptiveMenu
-          bind:open={defaultRoleMenuOpen}
-          anchor={defaultRoleAnchor}
-          portrait={false}
-          placement="bottom-start"
-        >
-          <MenuItem
-            role="menuitemradio"
-            selected={defaultRolePreset === 'gm'}
-            onclick={() => handleSelectDefaultRole('gm')}
-          >
-            GM
-            {#snippet supportingText()}全権限（0b111 / 0b11111111）{/snippet}
-          </MenuItem>
-          <MenuItem
-            role="menuitemradio"
-            selected={defaultRolePreset === 'pl'}
-            onclick={() => handleSelectDefaultRole('pl')}
-          >
-            PL
-            {#snippet supportingText()}通常参加者（0b110 / 0b00001111）{/snippet}
-          </MenuItem>
-          <Divider />
-          <MenuItem
-            role="menuitemradio"
-            selected={defaultRolePreset === 'spectator'}
-            onclick={() => handleSelectDefaultRole('spectator')}
-          >
-            観戦
-            {#snippet supportingText()}閲覧のみ（0b100 / 0b00000100）{/snippet}
-          </MenuItem>
-          <MenuItem
-            role="menuitemradio"
-            selected={defaultRolePreset === 'omniscient'}
-            onclick={() => handleSelectDefaultRole('omniscient')}
-          >
-            神視点観戦
-            {#snippet supportingText()}秘匿含め閲覧のみ（0b100 / 0b01000100）{/snippet}
-          </MenuItem>
-        </AdaptiveMenu>
-      </div>
-    </section>
-
-    <Divider />
-
-    <!-- 2. ユーザごとの権限 -->
+    <!-- 1. 権限（デフォルトを仮想ユーザとして統合） -->
     <section class="settings-section">
       <div class="section-header-inline">
-        <div>
-          <h3 class="section-title">ユーザごとの権限</h3>
-          <span class="section-subtitle">個別ユーザの権限プリセットを管理</span>
-        </div>
+        <h3 class="section-title">権限</h3>
         <Button type="button" variant="tonal" disabled={busy} onclick={openAddUserDialog}>
           {#snippet start()}<Icon>person_add</Icon>{/snippet}
           ユーザの追加
         </Button>
       </div>
 
-      {#if userPermissionEntries.length === 0}
-        <p class="empty-note">個別設定されたユーザはいません。</p>
-      {:else}
-        <List class="settings-list">
-          {#each userPermissionEntries as entry (entry.userId)}
-            <ListItem>
-              {#snippet avatar()}
-                {#if entry.profile?.icon}
-                  <img
-                    class="user-avatar-img"
-                    src={api.downloadUrl(entry.profile.icon)}
-                    alt={entry.profile.dispname}
-                  />
-                {:else}
-                  <span>
-                    {(entry.profile?.dispname || entry.profile?.username || entry.userId)
-                      .slice(0, 1)
-                      .toUpperCase()}
-                  </span>
-                {/if}
-              {/snippet}
-              {entry.profile?.dispname || entry.profile?.username || entry.userId}
-              {#snippet supportingText()}
-                {entry.profile?.username ? `@${entry.profile.username}` : entry.userId}
-              {/snippet}
-              {#snippet end()}
-                <div class="user-row-actions">
-                  <Button
-                    type="button"
-                    variant="outlined"
-                    size="s"
-                    disabled={busy}
-                    onclick={(e) =>
-                      openUserRoleMenu(entry.userId, e.currentTarget as HTMLElement)}
-                  >
-                    {ROLE_LABELS[entry.preset]}
-                    {#snippet end()}<Icon>arrow_drop_down</Icon>{/snippet}
-                  </Button>
-                  <IconButton
-                    type="button"
-                    variant="text"
-                    aria-label="ユーザ権限を削除"
-                    disabled={busy || (entry.isOwner && ownerCount <= 1)}
-                    onclick={() => handleRemoveUser(entry.userId)}
-                  >
-                    <Icon>delete</Icon>
-                  </IconButton>
-                </div>
-              {/snippet}
-            </ListItem>
-          {/each}
-        </List>
-      {/if}
+      <List class="m3e-segmented-list">
+        <!-- Virtual default user row (no delete icon) -->
+        <ListItem>
+          {#snippet avatar()}
+            <span class="default-role-avatar" aria-hidden="true">
+              <Icon>public</Icon>
+            </span>
+          {/snippet}
+          デフォルト
+          {#snippet supportingText()}
+            既定の権限
+          {/snippet}
+          {#snippet end()}
+            <div class="user-row-actions">
+              <Button
+                type="button"
+                variant="outlined"
+                size="s"
+                disabled={busy}
+                onclick={(e) =>
+                  openRoleMenu(DEFAULT_ROLE_TARGET, e.currentTarget as HTMLElement)}
+              >
+                {ROLE_LABELS[defaultRolePreset]}
+                {#snippet end()}<Icon>arrow_drop_down</Icon>{/snippet}
+              </Button>
+            </div>
+          {/snippet}
+        </ListItem>
+
+        {#each userPermissionEntries as entry (entry.userId)}
+          <ListItem>
+            {#snippet avatar()}
+              {#if entry.profile?.icon}
+                <img
+                  class="user-avatar-img"
+                  src={api.downloadUrl(entry.profile.icon)}
+                  alt={entry.profile.dispname}
+                />
+              {:else}
+                <span class="user-avatar-fallback">
+                  {(entry.profile?.dispname || entry.profile?.username || entry.userId)
+                    .slice(0, 1)
+                    .toUpperCase()}
+                </span>
+              {/if}
+            {/snippet}
+            {entry.profile?.dispname || entry.profile?.username || entry.userId}
+            {#snippet supportingText()}
+              {entry.profile?.username ? `@${entry.profile.username}` : entry.userId}
+            {/snippet}
+            {#snippet end()}
+              <div class="user-row-actions">
+                <Button
+                  type="button"
+                  variant="outlined"
+                  size="s"
+                  disabled={busy}
+                  onclick={(e) =>
+                    openRoleMenu(entry.userId, e.currentTarget as HTMLElement)}
+                >
+                  {ROLE_LABELS[entry.preset]}
+                  {#snippet end()}<Icon>arrow_drop_down</Icon>{/snippet}
+                </Button>
+                <IconButton
+                  type="button"
+                  variant="text"
+                  aria-label="ユーザ権限を削除"
+                  disabled={busy || (entry.isOwner && ownerCount <= 1)}
+                  onclick={() => handleRemoveUser(entry.userId)}
+                >
+                  <Icon>delete</Icon>
+                </IconButton>
+              </div>
+            {/snippet}
+          </ListItem>
+        {/each}
+      </List>
     </section>
 
     <Divider />
 
-    <!-- 3. Jargon -->
+    <!-- 2. Jargon -->
     <section class="settings-section">
       <div class="section-header-inline">
         <div>
@@ -632,17 +624,24 @@
         bind:open={officialJargonMenuOpen}
         anchor={officialJargonAnchor}
         portrait={false}
-        placement="bottom-end"
+        placement="top-start"
       >
         {#each OFFICIAL_IDS as id (id)}
           {@const presetInfo = OFFICIAL_JARGON_PRESETS[id]}
+          {@const meta = jargonMetas[`preset:${id}`]}
           {@const alreadyAdded = jargonItems.some((item) => item.kind === 'preset' && item.id === id)}
           <MenuItem
             disabled={alreadyAdded}
             onclick={() => handleAddOfficialJargon(id)}
           >
-            {presetInfo.label}
-            {#snippet supportingText()}{presetInfo.description}{/snippet}
+            {#snippet start()}
+              {#if meta?.iconUrl}
+                <img class="jargon-menu-icon" src={meta.iconUrl} alt="" />
+              {:else}
+                <Icon>extension</Icon>
+              {/if}
+            {/snippet}
+            {meta?.label ?? presetInfo.label}
           </MenuItem>
         {/each}
       </AdaptiveMenu>
@@ -650,12 +649,12 @@
       {#if jargonItems.length === 0}
         <p class="empty-note">有効な Jargon スクリプトはありません。</p>
       {:else}
-        <List class="settings-list">
+        <List class="m3e-segmented-list">
           {#each jargonItems as item, idx (item.key)}
-            <div
-              class="jargon-drag-row"
-              draggable="true"
-              role="listitem"
+            {@const meta = jargonMetas[item.key]}
+            <ListItem
+              class="jargon-drag-item"
+              draggable={true}
               ondragstart={() => (draggingJargonKey = item.key)}
               ondragover={(e) => e.preventDefault()}
               ondrop={(e) => {
@@ -663,58 +662,45 @@
                 void handleDropJargon(idx);
               }}
             >
-              <ListItem>
-                {#snippet start()}
-                  <Icon>drag_indicator</Icon>
-                {/snippet}
+              {#snippet start()}
+                <div class="jargon-leading-group">
+                  <span class="jargon-drag-handle" aria-hidden="true">
+                    <Icon>drag_indicator</Icon>
+                  </span>
+                  <span class="jargon-icon-badge" aria-hidden="true">
+                    {#if meta?.iconUrl}
+                      <img class="jargon-icon-img" src={meta.iconUrl} alt="" />
+                    {:else}
+                      <Icon>extension</Icon>
+                    {/if}
+                  </span>
+                </div>
+              {/snippet}
+              {#if item.kind === 'preset'}
+                {meta?.label ?? OFFICIAL_JARGON_PRESETS[item.id].label}
+              {:else}
+                {meta?.label ?? item.name ?? meta?.name ?? `カスタム Jargon (${item.tin.slice(0, 10)}...)`}
+              {/if}
+              {#snippet supportingText()}
                 {#if item.kind === 'preset'}
-                  {OFFICIAL_JARGON_PRESETS[item.id].label}
+                  {meta?.description ?? OFFICIAL_JARGON_PRESETS[item.id].description}
                 {:else}
-                  {item.name ?? `カスタム Jargon (${item.tin.slice(0, 10)}...)`}
+                  {meta?.description ?? `tin: ${item.tin}`}
                 {/if}
-                {#snippet supportingText()}
-                  {#if item.kind === 'preset'}
-                    {OFFICIAL_JARGON_PRESETS[item.id].description}
-                  {:else}
-                    tin: {item.tin}
-                  {/if}
-                {/snippet}
-                {#snippet end()}
-                  <div class="jargon-row-controls">
-                    <IconButton
-                      type="button"
-                      variant="text"
-                      size="s"
-                      aria-label="上へ移動"
-                      disabled={busy || idx === 0}
-                      onclick={() => handleMoveJargon(idx, -1)}
-                    >
-                      <Icon>arrow_upward</Icon>
-                    </IconButton>
-                    <IconButton
-                      type="button"
-                      variant="text"
-                      size="s"
-                      aria-label="下へ移動"
-                      disabled={busy || idx === jargonItems.length - 1}
-                      onclick={() => handleMoveJargon(idx, 1)}
-                    >
-                      <Icon>arrow_downward</Icon>
-                    </IconButton>
-                    <IconButton
-                      type="button"
-                      variant="text"
-                      size="s"
-                      aria-label="削除"
-                      disabled={busy}
-                      onclick={() => handleDeleteJargon(idx)}
-                    >
-                      <Icon>delete</Icon>
-                    </IconButton>
-                  </div>
-                {/snippet}
-              </ListItem>
-            </div>
+              {/snippet}
+              {#snippet end()}
+                <IconButton
+                  type="button"
+                  variant="text"
+                  size="s"
+                  aria-label="削除"
+                  disabled={busy}
+                  onclick={() => handleDeleteJargon(idx)}
+                >
+                  <Icon>delete</Icon>
+                </IconButton>
+              {/snippet}
+            </ListItem>
           {/each}
         </List>
       {/if}
@@ -725,41 +711,40 @@
     <Button type="button" variant="filled" onclick={closeModal}>閉じる</Button>
   {/snippet}
 
-  <!-- Shared per-user role selector menu inside Dialog so showModal() does not mark it inert -->
+  <!-- Shared role selector menu inside Dialog so showModal() does not mark it inert -->
   <AdaptiveMenu
-    bind:open={userMenuOpen}
-    anchor={userMenuAnchor}
+    bind:open={roleMenuOpen}
+    anchor={roleMenuAnchor}
     portrait={false}
     placement="bottom-end"
   >
-    {#if activeUserMenuId}
-      {@const activeEntry = userPermissionEntries.find((u) => u.userId === activeUserMenuId)}
+    {#if activeRoleTarget}
       <MenuItem
         role="menuitemradio"
-        selected={activeEntry?.preset === 'gm'}
-        onclick={() => activeUserMenuId && handleSetUserRole(activeUserMenuId, 'gm')}
+        selected={activeRolePreset === 'gm'}
+        onclick={() => handleSelectRole('gm')}
       >
         GM
       </MenuItem>
       <MenuItem
         role="menuitemradio"
-        selected={activeEntry?.preset === 'pl'}
-        onclick={() => activeUserMenuId && handleSetUserRole(activeUserMenuId, 'pl')}
+        selected={activeRolePreset === 'pl'}
+        onclick={() => handleSelectRole('pl')}
       >
         PL
       </MenuItem>
       <Divider />
       <MenuItem
         role="menuitemradio"
-        selected={activeEntry?.preset === 'spectator'}
-        onclick={() => activeUserMenuId && handleSetUserRole(activeUserMenuId, 'spectator')}
+        selected={activeRolePreset === 'spectator'}
+        onclick={() => handleSelectRole('spectator')}
       >
         観戦
       </MenuItem>
       <MenuItem
         role="menuitemradio"
-        selected={activeEntry?.preset === 'omniscient'}
-        onclick={() => activeUserMenuId && handleSetUserRole(activeUserMenuId, 'omniscient')}
+        selected={activeRolePreset === 'omniscient'}
+        onclick={() => handleSelectRole('omniscient')}
       >
         神視点観戦
       </MenuItem>
@@ -859,12 +844,6 @@
     gap: 0.75rem;
   }
 
-  .section-header {
-    display: flex;
-    flex-direction: column;
-    gap: 0.125rem;
-  }
-
   .section-header-inline {
     display: flex;
     align-items: center;
@@ -887,16 +866,37 @@
     color: var(--np-color-on-surface-variant);
   }
 
-  .role-selector-row {
+  :global(.m3e-segmented-list) {
     display: flex;
-    align-items: center;
-    gap: 0.75rem;
+    flex-direction: column;
+    gap: 2px;
   }
 
-  :global(.settings-list) {
-    border-radius: var(--np-shape-corner-medium);
+  :global(.m3e-segmented-list > li > .np-item) {
     background: var(--np-color-surface-container-low);
+    border-radius: var(--np-shape-corner-extra-small, 4px);
     overflow: hidden;
+  }
+
+  :global(.m3e-segmented-list > li:first-child > .np-item) {
+    border-top-left-radius: var(--np-shape-corner-large, 16px);
+    border-top-right-radius: var(--np-shape-corner-large, 16px);
+  }
+
+  :global(.m3e-segmented-list > li:last-child > .np-item) {
+    border-bottom-left-radius: var(--np-shape-corner-large, 16px);
+    border-bottom-right-radius: var(--np-shape-corner-large, 16px);
+  }
+
+  .default-role-avatar {
+    width: 2.5rem;
+    height: 2.5rem;
+    border-radius: var(--np-shape-corner-full);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    background: var(--np-color-secondary-container);
+    color: var(--np-color-on-secondary-container);
   }
 
   .user-avatar-img,
@@ -914,7 +914,6 @@
   }
 
   .user-row-actions,
-  .jargon-row-controls,
   .jargon-add-actions {
     display: flex;
     align-items: center;
@@ -922,12 +921,51 @@
     flex-wrap: wrap;
   }
 
-  .jargon-drag-row {
+  :global(.jargon-drag-item) {
     cursor: grab;
   }
 
-  .jargon-drag-row:active {
+  :global(.jargon-drag-item:active) {
     cursor: grabbing;
+  }
+
+  .jargon-leading-group {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+  }
+
+  .jargon-drag-handle {
+    display: inline-flex;
+    align-items: center;
+    color: var(--np-color-on-surface-variant);
+    opacity: 0.7;
+  }
+
+  .jargon-icon-badge {
+    width: 2.25rem;
+    height: 2.25rem;
+    border-radius: var(--np-shape-corner-medium);
+    background: var(--np-color-surface-container-highest);
+    color: var(--np-color-on-surface-variant);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex: none;
+  }
+
+  .jargon-icon-img {
+    width: 1.375rem;
+    height: 1.375rem;
+    object-fit: contain;
+    display: block;
+  }
+
+  .jargon-menu-icon {
+    width: 1.25rem;
+    height: 1.25rem;
+    object-fit: contain;
+    display: block;
   }
 
   .hidden-file-input {

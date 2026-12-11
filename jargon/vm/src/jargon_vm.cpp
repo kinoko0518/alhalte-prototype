@@ -760,4 +760,76 @@ JARGON_EXPORT const char* jargon_execute(const char* request_json) {
     return result_buf.c_str();
 }
 
+JARGON_EXPORT const char* jargon_inspect(const char* request_json) {
+    static thread_local std::string result_buf;
+    try {
+        if (!request_json) {
+            throw std::runtime_error("null request_json");
+        }
+        JsonValue req_val = parse(request_json);
+        if (!req_val.is_object()) {
+            throw std::runtime_error("request must be a JSON object");
+        }
+        const auto& req = req_val.as_object();
+
+        VmContext ctx;
+        configure_vm_context(ctx, req);
+        auto scripts = parse_scripts(req);
+
+        auto state = create_vm(ctx);
+        lua_State* L = state.get();
+
+        JsonArray out_scripts;
+        for (const auto& script : scripts) {
+            load_script_module(L, script); // stack: [mod]
+
+            JsonObject meta;
+            std::string mod_name = script.name;
+            lua_getfield(L, -1, "name");
+            if (lua_isstring(L, -1)) {
+                mod_name = lua_tostring(L, -1);
+            }
+            lua_pop(L, 1);
+            meta["name"] = JsonValue(mod_name);
+
+            lua_getfield(L, -1, "label");
+            if (lua_isstring(L, -1)) {
+                size_t len = 0;
+                const char* s = lua_tolstring(L, -1, &len);
+                meta["label"] = JsonValue(std::string(s, len));
+            }
+            lua_pop(L, 1);
+
+            lua_getfield(L, -1, "description");
+            if (lua_isstring(L, -1)) {
+                size_t len = 0;
+                const char* s = lua_tolstring(L, -1, &len);
+                meta["description"] = JsonValue(std::string(s, len));
+            }
+            lua_pop(L, 1);
+
+            lua_getfield(L, -1, "icon");
+            if (lua_isstring(L, -1)) {
+                size_t len = 0;
+                const char* s = lua_tolstring(L, -1, &len);
+                meta["icon"] = JsonValue(std::string(s, len));
+            }
+            lua_pop(L, 1);
+
+            lua_pop(L, 1); // pop mod
+            out_scripts.push_back(JsonValue(std::move(meta)));
+        }
+
+        JsonObject resp;
+        resp["ok"] = JsonValue(true);
+        resp["scripts"] = JsonValue(std::move(out_scripts));
+        result_buf = dump(JsonValue(std::move(resp)));
+    } catch (const std::exception& e) {
+        result_buf = make_error_response(e.what());
+    } catch (...) {
+        result_buf = make_error_response("unknown internal error");
+    }
+    return result_buf.c_str();
+}
+
 } // extern "C"

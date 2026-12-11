@@ -193,12 +193,19 @@
 
     originSceneByUser = origins;
     currentSceneByUser = currents;
-    newScenes = [];
     selectedUserIds = [];
     draggingUserIds = [];
     shakingSceneId = null;
     errorMessage = null;
     nextNewSceneSeq = 1;
+    newScenes = [
+      {
+        id: `new_scene_${nextNewSceneSeq++}_${Date.now().toString(36)}`,
+        name: '',
+        templateSceneId: fallbackSceneId || null,
+        isSecret: false,
+      },
+    ];
   }
 
   let wasOpen = false;
@@ -431,48 +438,43 @@
   }
 </script>
 
-{#snippet userChipList(sceneUsers: UserProfile[], emptyText: string)}
+{#snippet userChipList(sceneUsers: UserProfile[])}
   <div class="scene-user-list" role="list">
-    {#if sceneUsers.length === 0}
-      <span class="empty-user-hint">{emptyText}</span>
-    {:else}
-      {#each sceneUsers as user (user.user_id)}
-        {@const iconUrl = resolveUserIconUrl(user.icon)}
-        <div
-          class="draggable-user-wrap"
-          role="listitem"
-          draggable="true"
-          ondragstart={(e) => handleUserDragStart(user.user_id, e)}
+    {#each sceneUsers as user (user.user_id)}
+      {@const iconUrl = resolveUserIconUrl(user.icon)}
+      <div
+        class="draggable-user-wrap"
+        role="listitem"
+        draggable="true"
+        ondragstart={(e) => handleUserDragStart(user.user_id, e)}
+      >
+        <InputChip
+          label={formatUserChipLabel(user)}
+          selected={selectedUserIds.includes(user.user_id)}
+          onclick={(e) => toggleUserSelection(user.user_id, e)}
         >
-          <InputChip
-            label={formatUserChipLabel(user)}
-            selected={selectedUserIds.includes(user.user_id)}
-            onclick={(e) => toggleUserSelection(user.user_id, e)}
-          >
-            {#snippet avatar()}
-              {#if iconUrl}
-                <img
-                  src={iconUrl}
-                  alt={user.dispname || user.username}
-                  class="chip-avatar-img"
-                />
-              {:else}
-                <span class="chip-avatar-initial" aria-hidden="true">
-                  {userInitial(user)}
-                </span>
-              {/if}
-            {/snippet}
-          </InputChip>
-        </div>
-      {/each}
-    {/if}
+          {#snippet avatar()}
+            {#if iconUrl}
+              <img
+                src={iconUrl}
+                alt={user.dispname || user.username}
+                class="chip-avatar-img"
+              />
+            {:else}
+              <span class="chip-avatar-initial" aria-hidden="true">
+                {userInitial(user)}
+              </span>
+            {/if}
+          {/snippet}
+        </InputChip>
+      </div>
+    {/each}
   </div>
 {/snippet}
 
 <Dialog
   bind:open
   headline="シーンの振り分け"
-  supportingText="ユーザーをドラッグまたは選択して移動し、新しいシーンへ分割します。"
   divider
   class="scene-split-dialog"
   onclose={() => onCancel?.()}
@@ -487,16 +489,10 @@
 
     <!-- Top Panel: DAG Head Scenes -->
     <section class="split-section-panel" aria-label="既存のシーン">
-      <div class="panel-header">
-        <span class="panel-title">既存のシーン</span>
-        {#if selectedUserIds.length > 0}
-          <span class="selection-badge">{selectedUserIds.length} 人選択中（移動先をクリック）</span>
-        {/if}
-      </div>
-
       <div class="existing-scenes-grid">
         {#each headScenes as scene (scene.manifestId)}
           {@const sceneUsers = usersInScene(scene.manifestId)}
+          {@const trimmedName = scene.name.trim()}
           <!-- svelte-ignore a11y_click_events_have_key_events -->
           <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
           <div
@@ -507,18 +503,19 @@
               selectedUserIds.length > 0 && 'scene-clickable-target',
             ]}
             role="region"
-            aria-label={scene.name || `Scene ${scene.manifestId}`}
+            aria-label={trimmedName || '既存シーン'}
             data-scene-id={scene.manifestId}
             onclick={() => handleScenePanelClick(scene.manifestId)}
             ondragover={(e) => e.preventDefault()}
             ondrop={(e) => handleSceneDrop(scene.manifestId, e)}
           >
-            <div class="scene-card-head">
-              <span class="scene-card-name">{scene.name.trim() || `Scene ${scene.manifestId}`}</span>
-              <span class="scene-count-pill">{sceneUsers.length}</span>
-            </div>
+            {#if trimmedName}
+              <div class="scene-card-head">
+                <span class="scene-card-name">{trimmedName}</span>
+              </div>
+            {/if}
 
-            {@render userChipList(sceneUsers, 'ユーザーなし')}
+            {@render userChipList(sceneUsers)}
           </div>
         {/each}
       </div>
@@ -526,18 +523,15 @@
 
     <!-- Bottom Panel: New Split Scenes (nameless) + `+` Pill -->
     <section class="split-section-panel split-bottom-panel" aria-label="新規シーン">
-      <div class="panel-header">
-        <span class="panel-title">分岐先の新規シーン</span>
-        <span class="panel-hint">長押し / 右クリック / ⋮ で詳細設定</span>
-      </div>
-
-      <p class="split-helper-caption">振り分けたユーザーの駒は新シーンへ自動でコピーされます</p>
-
       <div class="new-scenes-rows">
         {#each newSceneRows as row, rowIdx (rowIdx)}
           <div class="new-scene-flex-row">
             {#each row.scenes as ns (ns.id)}
               {@const nsUsers = usersInScene(ns.id)}
+              {@const tpl = ns.templateSceneId
+                ? resolvedScenes.find((s) => s.manifestId === ns.templateSceneId)
+                : null}
+              {@const tplName = tpl?.name.trim() ?? ''}
               <!-- svelte-ignore a11y_click_events_have_key_events -->
               <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
               <div
@@ -557,42 +551,36 @@
                 onpointercancel={cancelLongPress}
                 oncontextmenu={(e) => handleSceneContextMenu(ns.id, e)}
               >
-                <div class="new-scene-head">
+                <div class="new-scene-menu-trigger">
+                  <IconButton
+                    type="button"
+                    variant="text"
+                    size="s"
+                    aria-label="シーン設定"
+                    onclick={(e) => {
+                      e.stopPropagation();
+                      openSceneOptions(ns.id, e.currentTarget as HTMLElement);
+                    }}
+                  >
+                    <Icon>more_vert</Icon>
+                  </IconButton>
+                </div>
+
+                {#if ns.isSecret || tplName}
                   <div class="new-scene-badges">
                     {#if ns.isSecret}
                       <span class="meta-badge secret-badge">
                         <Icon>lock</Icon>
-                        秘匿シーン
+                        秘匿
                       </span>
                     {/if}
-                    {#if ns.templateSceneId}
-                      {@const tpl = resolvedScenes.find(
-                        (s) => s.manifestId === ns.templateSceneId,
-                      )}
-                      {#if tpl}
-                        <span class="meta-badge">
-                          テンプレート: {tpl.name.trim() || `Scene ${tpl.manifestId}`}
-                        </span>
-                      {/if}
+                    {#if tplName}
+                      <span class="meta-badge">{tplName}</span>
                     {/if}
                   </div>
-                  <div class="new-scene-menu-trigger">
-                    <IconButton
-                      type="button"
-                      variant="text"
-                      size="s"
-                      aria-label="シーン設定"
-                      onclick={(e) => {
-                        e.stopPropagation();
-                        openSceneOptions(ns.id, e.currentTarget as HTMLElement);
-                      }}
-                    >
-                      <Icon>more_vert</Icon>
-                    </IconButton>
-                  </div>
-                </div>
+                {/if}
 
-                {@render userChipList(nsUsers, 'ここにドロップまたはタップ')}
+                {@render userChipList(nsUsers)}
               </div>
             {/each}
 
@@ -605,7 +593,6 @@
               >
                 <div class="add-scene-pill-inner">
                   <Icon>add</Icon>
-                  <span>追加</span>
                 </div>
               </Card>
             {/if}
@@ -674,7 +661,7 @@
       >
         テンプレート: なし（白紙）
       </MenuItem>
-      {#each resolvedScenes as tplScene (tplScene.manifestId)}
+      {#each resolvedScenes as tplScene, idx (tplScene.manifestId)}
         <MenuItem
           role="menuitemradio"
           selected={activeOptionsScene.templateSceneId === tplScene.manifestId}
@@ -686,7 +673,7 @@
             }
           }}
         >
-          テンプレート: {tplScene.name.trim() || `Scene ${tplScene.manifestId}`}
+          テンプレート: {tplScene.name.trim() || `#${idx + 1}`}
         </MenuItem>
       {/each}
       <Divider />
@@ -703,7 +690,7 @@
 
 <style>
   :global(.scene-split-dialog) {
-    --np-dialog-container-width: 56rem;
+    --np-dialog-container-width: min(92vw, 56rem);
   }
 
   .split-layout {
@@ -714,54 +701,24 @@
   }
 
   .split-section-panel {
-    border-radius: var(--np-shape-corner-large);
+    border-radius: var(--np-shape-corner-extra-large, 24px);
     background: var(--np-color-surface-container-low);
     border: 1px solid var(--np-color-outline-variant);
-    padding: 0.875rem;
+    padding: 0.75rem;
     display: flex;
     flex-direction: column;
     gap: 0.75rem;
   }
 
-  .panel-header {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 0.5rem;
-    flex-wrap: wrap;
-  }
-
-  .panel-title {
-    font-size: 0.9375rem;
-    font-weight: 600;
-    color: var(--np-color-on-surface);
-  }
-
-  .panel-hint {
-    font-size: 0.75rem;
-    color: var(--np-color-on-surface-variant);
-  }
-
-  .split-helper-caption {
-    margin: 0;
-    font-size: 0.75rem;
-    color: var(--np-color-on-surface-variant);
-    line-height: 1.4;
-  }
-
-  .selection-badge {
-    font-size: 0.75rem;
-    font-weight: 600;
-    padding: 0.125rem 0.625rem;
-    border-radius: var(--np-shape-corner-full);
-    background: var(--np-color-primary-container);
-    color: var(--np-color-on-primary-container);
-  }
-
   .existing-scenes-grid {
-    display: grid;
-    grid-template-columns: repeat(3, minmax(0, 1fr));
+    display: flex;
+    flex-wrap: wrap;
     gap: 0.75rem;
+  }
+
+  .existing-scene-card {
+    flex: 1 1 11rem;
+    min-width: 0;
   }
 
   .new-scenes-rows {
@@ -777,14 +734,14 @@
   }
 
   .scene-drop-card {
-    border-radius: var(--np-shape-corner-medium);
+    border-radius: var(--np-shape-corner-large, 16px);
     background: var(--np-color-surface);
     border: 1px solid var(--np-color-outline-variant);
     padding: 0.75rem;
     display: flex;
     flex-direction: column;
     gap: 0.5rem;
-    min-height: 6.5rem;
+    min-height: 7.5rem;
     box-sizing: border-box;
     transition:
       border-color var(--np-motion-expressive-fast-effects, 150ms ease),
@@ -795,6 +752,7 @@
     flex: 1 1 0;
     min-width: 0;
     position: relative;
+    padding-inline-end: 2.5rem;
   }
 
   .scene-clickable-target {
@@ -809,7 +767,6 @@
   .scene-card-head {
     display: flex;
     align-items: center;
-    justify-content: space-between;
     gap: 0.5rem;
   }
 
@@ -822,25 +779,11 @@
     white-space: nowrap;
   }
 
-  .scene-count-pill {
-    font-size: 0.75rem;
-    font-weight: 600;
-    padding: 0.125rem 0.5rem;
-    border-radius: var(--np-shape-corner-full);
-    background: var(--np-color-secondary-container);
-    color: var(--np-color-on-secondary-container);
-  }
-
-  .new-scene-head {
-    display: flex;
-    align-items: flex-start;
-    justify-content: space-between;
-    gap: 0.25rem;
-  }
-
   .new-scene-menu-trigger {
-    flex: none;
-    opacity: 0.78;
+    position: absolute;
+    top: 0.25rem;
+    right: 0.25rem;
+    opacity: 0.72;
     transition: opacity var(--np-motion-expressive-fast-effects, 150ms ease);
   }
 
@@ -850,8 +793,6 @@
   }
 
   .new-scene-badges {
-    flex: 1 1 auto;
-    min-width: 0;
     display: flex;
     flex-wrap: wrap;
     gap: 0.25rem;
@@ -909,15 +850,10 @@
     font-weight: 600;
   }
 
-  .empty-user-hint {
-    font-size: 0.75rem;
-    color: var(--np-color-on-surface-variant);
-  }
-
   :global(.add-scene-pill-card) {
-    flex: 0.4 1 0;
-    min-width: 5.5rem;
-    min-height: 6.5rem;
+    flex: 0 0 4.5rem;
+    min-width: 4.5rem;
+    min-height: 7.5rem;
     --np-filled-card-container-shape: var(--np-shape-corner-full);
     --np-filled-card-container-color: var(--np-color-primary);
     border-radius: var(--np-shape-corner-full);
@@ -928,15 +864,21 @@
     justify-content: center;
   }
 
-  .add-scene-pill-inner {
+  :global(.add-scene-pill-card .np-card-content) {
+    margin: 0;
+    width: 100%;
+    height: 100%;
+    min-width: 100%;
     display: flex;
-    flex-direction: column;
     align-items: center;
     justify-content: center;
-    gap: 0.25rem;
+  }
+
+  .add-scene-pill-inner {
+    display: flex;
+    align-items: center;
+    justify-content: center;
     color: var(--np-color-on-primary);
-    font-weight: 600;
-    font-size: 0.875rem;
   }
 
   :global(.destructive-menu-item) {
@@ -977,15 +919,16 @@
   }
 
   @media (width < 640px) {
-    .existing-scenes-grid {
-      grid-template-columns: 1fr;
+    .existing-scene-card {
+      flex-basis: 100%;
     }
     .new-scene-flex-row {
       flex-direction: column;
     }
     :global(.add-scene-pill-card) {
       flex: none;
-      min-height: 3.5rem;
+      width: 100%;
+      min-height: 3.25rem;
     }
   }
 </style>

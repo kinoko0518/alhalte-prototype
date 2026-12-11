@@ -12,6 +12,8 @@ end
 
 local coc6 = {
 	name = "coc6",
+	label = "クトゥルフ神話TRPG 第6版",
+	icon = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><style>svg{color:#44474e}@media(prefers-color-scheme:dark){svg{color:#c4c6d0}}</style><path d="M2 12s3.8-6 10-6 10 6 10 6-3.8 6-10 6-10-6-10-6Z"/><circle cx="12" cy="12" r="3"/><path d="M12 3v2M12 19v2M4.5 6.5l1.4 1.4M18.1 16.1l1.4 1.4M19.5 6.5l-1.4 1.4M5.9 16.1l-1.4 1.4"/></svg>',
 }
 
 local function trim(s)

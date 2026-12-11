@@ -22,7 +22,9 @@ import {
   OFFICIAL_JARGON_PRESETS,
   declareJargon,
   executeJargon,
+  inspectJargon,
   loadOfficialJargon,
+  svgToDataUrl,
 } from '../src/lib/jargon';
 import {
   encodeUtf8Base64,
@@ -601,6 +603,37 @@ describe('Jargon preset registry & WASM VM (jargon.ts)', () => {
     expect(execOut.ok).toBe(true);
     expect(execOut.ast).toEqual([{ type: 'Text', text: 'rolled' }]);
     expect(execOut.attributes['staging.diceroll']).toBe('diceroll');
+  });
+
+  it('converts SVG strings to data URLs and inspects self-introduced Jargon metadata via WASM', async () => {
+    expect(svgToDataUrl(undefined)).toBeUndefined();
+    expect(svgToDataUrl('not an svg')).toBeUndefined();
+
+    const dataUrl = svgToDataUrl('<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="5"/></svg>');
+    expect(dataUrl).toBeDefined();
+    expect(dataUrl?.startsWith('data:image/svg+xml;charset=utf-8,')).toBe(true);
+    expect(decodeURIComponent(dataUrl!.slice('data:image/svg+xml;charset=utf-8,'.length))).toContain(
+      'xmlns="http://www.w3.org/2000/svg"',
+    );
+
+    const fs = await import('node:fs');
+    const path = await import('node:path');
+    const officialIds = ['coc6', 'coc7', 'emoklore', 'cccl', 'aozora'] as const;
+    const scripts = officialIds.map((id) => ({
+      name: id,
+      code: fs.readFileSync(
+        path.resolve(process.cwd(), `public/jargon/official/${id}.luau`),
+        'utf-8',
+      ),
+    }));
+
+    const metas = await inspectJargon(scripts);
+    expect(metas).toHaveLength(officialIds.length);
+    for (let i = 0; i < officialIds.length; i++) {
+      expect(metas[i].name).toBe(officialIds[i]);
+      expect(metas[i].label).toBeTruthy();
+      expect(metas[i].iconUrl?.startsWith('data:image/svg+xml;charset=utf-8,')).toBe(true);
+    }
   });
 });
 

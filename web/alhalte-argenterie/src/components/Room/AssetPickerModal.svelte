@@ -434,9 +434,7 @@
     {#if !loading && filteredTins.length === 0}
       <div class="empty-state">
         <Icon>folder_open</Icon>
-        <p class="empty-text">
-          所有しているアセットがありません。ファイルをアップロードしてください。
-        </p>
+        <p class="empty-text">まだアセットがありません</p>
       </div>
     {:else}
       <div class="assets-grid">
@@ -635,8 +633,6 @@
     justify-content: center;
     gap: 0.5rem;
     padding: 3rem 1rem;
-    border-radius: var(--np-shape-corner-large);
-    background: var(--np-color-surface-container-low);
     color: var(--np-color-on-surface-variant);
   }
 
