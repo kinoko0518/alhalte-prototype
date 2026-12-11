@@ -518,11 +518,9 @@
           {/if}
         </Card>
         {#if picture}
-          <IconButton
+          <button
             type="button"
-            variant="tonal"
-            size="s"
-            class="picker-clear-btn"
+            class="corner-clear-badge"
             aria-label="立ち絵を削除"
             disabled={busy}
             onclick={(e) => {
@@ -531,11 +529,11 @@
             }}
           >
             <Icon>close</Icon>
-          </IconButton>
+          </button>
         {/if}
       </div>
 
-      <!-- Right: Name + Icon, Hide Status, Ref URL, Initiative, ccfolia import -->
+      <!-- Right: Name + Icon, Ref URL, Hide Status, Initiative, ccfolia import -->
       <div class="hero-fields-col">
         <div class="name-icon-row">
           <div class="name-field-wrap">
@@ -570,11 +568,9 @@
               {/if}
             </Card>
             {#if icon}
-              <IconButton
+              <button
                 type="button"
-                variant="tonal"
-                size="s"
-                class="icon-clear-btn"
+                class="corner-clear-badge"
                 aria-label="アイコンを削除"
                 disabled={busy}
                 onclick={(e) => {
@@ -583,10 +579,19 @@
                 }}
               >
                 <Icon>close</Icon>
-              </IconButton>
+              </button>
             {/if}
           </div>
         </div>
+
+        <TextField
+          label="参照URL"
+          type="url"
+          variant="outlined"
+          bind:value={refUrl}
+          placeholder="https://..."
+          disabled={busy}
+        />
 
         <div class="hero-inline-row">
           <span class="hero-row-label">ステータスを秘匿</span>
@@ -610,15 +615,6 @@
             />
           </div>
         </div>
-
-        <TextField
-          label="参照URL"
-          type="url"
-          variant="outlined"
-          bind:value={refUrl}
-          placeholder="https://..."
-          disabled={busy}
-        />
 
         <div class="ccfolia-row">
           {#if ccfoliaStatus}
@@ -949,7 +945,7 @@
     display: flex;
     flex-direction: column;
     gap: 1rem;
-    padding-block: 0.5rem;
+    padding: 0.625rem 0.625rem 0.5rem 0;
     min-width: 0;
     max-width: 100%;
     box-sizing: border-box;
@@ -1020,11 +1016,44 @@
     text-align: center;
   }
 
-  :global(.picker-clear-btn) {
+  .corner-clear-badge {
     position: absolute;
-    top: 0.375rem;
-    right: 0.375rem;
+    top: 0;
+    right: 0;
+    transform: translate(35%, -35%);
     z-index: 2;
+    width: 1.5rem;
+    height: 1.5rem;
+    padding: 0;
+    border-radius: var(--np-shape-corner-full);
+    border: 2px solid var(--np-color-surface-container-high);
+    background: var(--np-color-secondary-container);
+    color: var(--np-color-on-secondary-container);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+    box-shadow: 0 1px 3px rgba(0, 0, 0, 0.22);
+    transition:
+      background-color var(--np-motion-expressive-fast-effects, 150ms ease),
+      transform var(--np-motion-expressive-fast-spatial, 180ms ease);
+  }
+
+  .corner-clear-badge:hover:not(:disabled) {
+    background: var(--np-color-error-container);
+    color: var(--np-color-on-error-container);
+    transform: translate(35%, -35%) scale(1.08);
+  }
+
+  .corner-clear-badge:disabled {
+    opacity: 0.5;
+    cursor: default;
+  }
+
+  .corner-clear-badge :global(.np-icon) {
+    font-size: 0.9375rem;
+    width: 0.9375rem;
+    height: 0.9375rem;
   }
 
   .hero-fields-col {
@@ -1049,8 +1078,12 @@
   .icon-picker-wrap {
     position: relative;
     flex: none;
+    align-self: center;
+    width: 3.5rem;
+    height: 3.5rem;
     display: flex;
     align-items: center;
+    justify-content: center;
   }
 
   :global(.icon-image-picker-card) {
@@ -1095,14 +1128,6 @@
     line-height: 1.15;
     padding: 0.25rem;
     box-sizing: border-box;
-  }
-
-  :global(.icon-clear-btn) {
-    position: absolute;
-    top: -0.375rem;
-    right: -0.375rem;
-    z-index: 2;
-    transform: scale(0.75);
   }
 
   .hero-inline-row {
