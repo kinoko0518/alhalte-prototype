@@ -585,53 +585,58 @@ fn render_metro_svg(graph: &MetroGraph, out: &mut String) {
     out.push_str("</div>\n</div>\n");
 }
 
+fn build_char_icons(characters: &[CharacterExport]) -> BTreeMap<String, String> {
+    characters
+        .iter()
+        .filter_map(|ch| {
+            ch.icon_url
+                .as_ref()
+                .map(|url| (ch.name.clone(), url.clone()))
+        })
+        .collect()
+}
+
+fn render_standalone_document(
+    title: &str,
+    characters: &[CharacterExport],
+    render_body: impl FnOnce(&mut String),
+) -> String {
+    let mut out = String::new();
+    out.push_str("<!DOCTYPE html>\n<html lang=\"ja\">\n<head>\n<meta charset=\"utf-8\">\n");
+    out.push_str("<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n");
+    let _ = writeln!(out, "<title>{}</title>", html_escape::encode_text(title));
+    let _ = writeln!(out, "<style>{STANDALONE_CSS}</style>");
+    out.push_str("</head>\n<body>\n<main class=\"alht-container\">\n");
+    let _ = writeln!(
+        out,
+        "<header class=\"alht-header\"><h1>{}</h1></header>",
+        html_escape::encode_text(title)
+    );
+    render_roster(characters, &mut out);
+    render_body(&mut out);
+    out.push_str("</main>\n");
+    let _ = writeln!(out, "<script>{STANDALONE_JS}</script>");
+    out.push_str("</body>\n</html>\n");
+    out
+}
+
 /// Exports a single scene as a standalone HTML document with embedded CSS, tab switcher
 /// script, character icons, and UTC timestamps.
 pub fn export_scene_html(
     scene: &SceneExportInput,
     characters: &[CharacterExport],
 ) -> Result<String, OrfevreError> {
-    let mut char_icons = BTreeMap::new();
-    for ch in characters {
-        if let Some(url) = &ch.icon_url {
-            char_icons.insert(ch.name.clone(), url.clone());
-        }
-    }
-
-    let mut out = String::new();
-    out.push_str("<!DOCTYPE html>\n<html lang=\"ja\">\n<head>\n<meta charset=\"utf-8\">\n");
-    out.push_str("<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n");
-    let _ = writeln!(
-        out,
-        "<title>{}</title>",
-        html_escape::encode_text(&scene.name)
-    );
-    let _ = writeln!(out, "<style>{STANDALONE_CSS}</style>");
-    out.push_str("</head>\n<body>\n<main class=\"alht-container\">\n");
-    let _ = writeln!(
-        out,
-        "<header class=\"alht-header\"><h1>{}</h1></header>",
-        html_escape::encode_text(&scene.name)
-    );
-    render_roster(characters, &mut out);
-    let scene_dom_id = format!("scene-{}", scene.manifest_id.to_hex());
-    render_scene_body(scene, &char_icons, &scene_dom_id, false, &mut out);
-    out.push_str("</main>\n");
-    let _ = writeln!(out, "<script>{STANDALONE_JS}</script>");
-    out.push_str("</body>\n</html>\n");
-    Ok(out)
+    let char_icons = build_char_icons(characters);
+    Ok(render_standalone_document(&scene.name, characters, |out| {
+        let scene_dom_id = format!("scene-{}", scene.manifest_id.to_hex());
+        render_scene_body(scene, &char_icons, &scene_dom_id, false, out);
+    }))
 }
 
 /// Exports an entire room as a standalone HTML document with embedded CSS, tab switcher
 /// script, character icons, UTC timestamps, and an interactive scene metro SVG selector.
 pub fn export_room_html(room: &RoomExportInput) -> Result<String, OrfevreError> {
-    let mut char_icons = BTreeMap::new();
-    for ch in &room.characters {
-        if let Some(url) = &ch.icon_url {
-            char_icons.insert(ch.name.clone(), url.clone());
-        }
-    }
-
+    let char_icons = build_char_icons(&room.characters);
     let scene_inputs: Vec<SceneInput> = room
         .scenes
         .iter()
@@ -643,41 +648,22 @@ pub fn export_room_html(room: &RoomExportInput) -> Result<String, OrfevreError> 
         })
         .collect();
     let graph = build_metro_graph(&scene_inputs);
+    let scene_by_id: BTreeMap<ManifestId, &SceneExportInput> =
+        room.scenes.iter().map(|s| (s.manifest_id, s)).collect();
 
-    let mut scene_by_id: BTreeMap<ManifestId, &SceneExportInput> = BTreeMap::new();
-    for scene in &room.scenes {
-        scene_by_id.insert(scene.manifest_id, scene);
-    }
-
-    let mut out = String::new();
-    out.push_str("<!DOCTYPE html>\n<html lang=\"ja\">\n<head>\n<meta charset=\"utf-8\">\n");
-    out.push_str("<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n");
-    let _ = writeln!(
-        out,
-        "<title>{}</title>",
-        html_escape::encode_text(&room.name)
-    );
-    let _ = writeln!(out, "<style>{STANDALONE_CSS}</style>");
-    out.push_str("</head>\n<body>\n<main class=\"alht-container\">\n");
-    let _ = writeln!(
-        out,
-        "<header class=\"alht-header\"><h1>{}</h1></header>",
-        html_escape::encode_text(&room.name)
-    );
-    render_roster(&room.characters, &mut out);
-    render_metro_svg(&graph, &mut out);
-
-    for (idx, node) in graph.nodes.iter().enumerate() {
-        if let Some(scene) = scene_by_id.get(&node.manifest_id) {
-            let scene_dom_id = format!("scene-{}", scene.manifest_id.to_hex());
-            render_scene_body(scene, &char_icons, &scene_dom_id, idx != 0, &mut out);
-        }
-    }
-
-    out.push_str("</main>\n");
-    let _ = writeln!(out, "<script>{STANDALONE_JS}</script>");
-    out.push_str("</body>\n</html>\n");
-    Ok(out)
+    Ok(render_standalone_document(
+        &room.name,
+        &room.characters,
+        |out| {
+            render_metro_svg(&graph, out);
+            for (idx, node) in graph.nodes.iter().enumerate() {
+                if let Some(scene) = scene_by_id.get(&node.manifest_id) {
+                    let scene_dom_id = format!("scene-{}", scene.manifest_id.to_hex());
+                    render_scene_body(scene, &char_icons, &scene_dom_id, idx != 0, out);
+                }
+            }
+        },
+    ))
 }
 
 const MAX_ROOM_ZIP_ENTRY_BYTES: usize = 64 * 1024 * 1024;

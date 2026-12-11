@@ -43,8 +43,14 @@ function toResolvedMessageTomlEntry(m: ChatMessage): Record<string, unknown> {
   if (m.emotion) entry.emotion = m.emotion;
   if (m.replyTo) entry.reply_to = m.replyTo;
   if (m.attachments.length > 0) entry.attachments = m.attachments;
+  if (m.staging) entry.staging = m.staging;
   if (m.locks && Object.keys(m.locks).length > 0) entry.lock = m.locks;
   return entry;
+}
+
+/** Serializes a single resolved message into a `[message]` TOML block for clipboard copy / export. */
+export function serializeMessageToml(m: ChatMessage): string {
+  return stringifyToml({ message: toResolvedMessageTomlEntry(m) });
 }
 
 /**

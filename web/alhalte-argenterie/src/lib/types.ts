@@ -246,8 +246,6 @@ export interface ChatMessage {
   /** Resolved state lock snapshots keyed by 64-bit state address hex. */
   locks?: Record<string, Record<string, string>>;
   staging?: string;
-  se?: string;
-  cutin?: string;
   replyTo?: string;
   attachments: string[];
   deleted: boolean;

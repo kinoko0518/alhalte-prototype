@@ -11,6 +11,7 @@ import {
 import {
   buildWorldFromLocks,
   resolveChannelTimeline,
+  resolveCharacterStatusSnapshotKeys,
   type ChannelCacheEntry,
   type JargonTimelineContext,
 } from './jargonTimeline';
@@ -173,6 +174,7 @@ export {
   pieceDeleteKeys,
   randomHex8,
   resolveChannelTimeline,
+  resolveCharacterStatusSnapshotKeys,
   rolePresetToAuth,
   rolePresetValues,
   serializeAuthMap,
@@ -203,8 +205,6 @@ export interface SendMessageOptions {
   emotion?: string;
   replyTo?: string;
   attachments?: string[];
-  se?: string;
-  cutin?: string;
   staging?: string;
   scripts?: JargonScript[];
 }
@@ -275,74 +275,6 @@ interface StateCacheEntry {
 // ============================================================================
 // Room Store (Svelte 5 Runes)
 // ============================================================================
-
-/**
- * Maps Jargon-declared status/parameter keys (e.g. `me.status.HP-current`,
- * `<charId>.parameter.SAN`, `me.status.*`) to canonical state leaf keys stored
- * in the character's `argenterie.character.status` state (`argenterie.status.<label>.value`,
- * `argenterie.status.<label>.max`, `argenterie.parameter.<label>`).
- */
-export function resolveCharacterStatusSnapshotKeys(
-  declaredKeys: string[],
-  charManifestId: string,
-  allStatusKeys: string[],
-): string[] {
-  const normCharId = formatManifestId(charManifestId);
-  const out = new Set<string>();
-  const allSet = new Set(allStatusKeys);
-
-  for (const raw of declaredKeys) {
-    let key = raw;
-    if (key.startsWith('me.')) {
-      key = key.slice(3);
-    } else if (key.startsWith(`${normCharId}.`)) {
-      key = key.slice(normCharId.length + 1);
-    }
-
-    if (key === 'status.*' || key === '*') {
-      for (const k of allStatusKeys) {
-        if (k.startsWith('argenterie.status.') || key === '*') out.add(k);
-      }
-      continue;
-    }
-    if (key === 'parameter.*') {
-      for (const k of allStatusKeys) {
-        if (k.startsWith('argenterie.parameter.')) out.add(k);
-      }
-      continue;
-    }
-
-    if (key.startsWith('status.')) {
-      const rest = key.slice('status.'.length);
-      if (rest.endsWith('-current')) {
-        const label = rest.slice(0, -'-current'.length);
-        out.add(`argenterie.status.${label}.value`);
-        if (allSet.has(`argenterie.status.${label}`)) {
-          out.add(`argenterie.status.${label}`);
-        }
-      } else if (rest.endsWith('-max')) {
-        const label = rest.slice(0, -'-max'.length);
-        out.add(`argenterie.status.${label}.max`);
-      } else if (rest.endsWith('.value') || rest.endsWith('.max')) {
-        out.add(`argenterie.status.${rest}`);
-      } else {
-        out.add(`argenterie.status.${rest}`);
-        out.add(`argenterie.status.${rest}.value`);
-      }
-      continue;
-    }
-
-    if (key.startsWith('parameter.')) {
-      const label = key.slice('parameter.'.length);
-      out.add(`argenterie.parameter.${label}`);
-      continue;
-    }
-
-    out.add(key);
-  }
-
-  return [...out];
-}
 
 /** Creates a Svelte 5 runes-based reactive room store for a given `roomId`. */
 export function createRoomStore(roomId: string, api: AlhalteApi) {
@@ -1123,8 +1055,6 @@ export function createRoomStore(roomId: string, api: AlhalteApi) {
       ...(options.attachments && options.attachments.length > 0
         ? { attachments: options.attachments }
         : {}),
-      ...(options.se ? { se: options.se } : {}),
-      ...(options.cutin ? { cutin: options.cutin } : {}),
       ...(options.staging ? { staging: options.staging } : {}),
     };
     if (Object.keys(snapMap).length > 0) {
@@ -1229,40 +1159,24 @@ export function createRoomStore(roomId: string, api: AlhalteApi) {
         .filter((u) => u.length > 0),
     );
 
-    let metaAuth: AuthMap;
-    let stateAuth: AuthMap;
-    let channelAuth: AuthMap;
+    const creatorUsers: Record<string, number> = creatorUid ? { [creatorUid]: PERM_ALL } : {};
+    let metaAuth: AuthMap = { default: PERM_READ_WRITE, users: { ...creatorUsers } };
+    let rwAuth: AuthMap = { default: PERM_READ_WRITE, users: { ...creatorUsers } };
 
     if (isSecret) {
-      const metaUsers: Record<string, number> = {};
-      const rwUsers: Record<string, number> = {};
+      const metaUsers = { ...creatorUsers };
+      const rwUsers = { ...creatorUsers };
       for (const allowedUid of allowedSet) {
         if (allowedUid !== creatorUid) {
           metaUsers[allowedUid] = PERM_READ;
           rwUsers[allowedUid] = PERM_READ_WRITE;
         }
       }
-      if (creatorUid) {
-        metaUsers[creatorUid] = PERM_ALL;
-        rwUsers[creatorUid] = PERM_ALL;
-      }
       metaAuth = { default: PERM_NONE, users: metaUsers };
-      stateAuth = { default: PERM_NONE, users: { ...rwUsers } };
-      channelAuth = { default: PERM_NONE, users: { ...rwUsers } };
-    } else {
-      metaAuth = {
-        default: PERM_READ_WRITE,
-        users: creatorUid ? { [creatorUid]: PERM_ALL } : {},
-      };
-      stateAuth = {
-        default: PERM_READ_WRITE,
-        users: creatorUid ? { [creatorUid]: PERM_ALL } : {},
-      };
-      channelAuth = {
-        default: PERM_READ_WRITE,
-        users: creatorUid ? { [creatorUid]: PERM_ALL } : {},
-      };
+      rwAuth = { default: PERM_NONE, users: rwUsers };
     }
+    const stateAuth: AuthMap = { default: rwAuth.default, users: { ...rwAuth.users } };
+    const channelAuth: AuthMap = { default: rwAuth.default, users: { ...rwAuth.users } };
 
     const trimmedName = name.trim();
     const hasName = trimmedName.length > 0;

@@ -8,7 +8,6 @@ export const export_room_html_json: (a: number, b: number) => [number, number, n
 export const export_scene_html_json: (a: number, b: number, c: number, d: number) => [number, number, number, number];
 export const flatten_toml_json: (a: number, b: number) => [number, number, number, number];
 export const inspect_room_zip_accounts_json: (a: number, b: number) => [number, number, number, number];
-export const reconcile_channel_messages_json: (a: number, b: number, c: number, d: number, e: number, f: number) => [number, number, number, number];
 export const remap_room_zip_accounts_bytes: (a: number, b: number, c: number, d: number, e: number, f: number) => [number, number, number, number];
 export const render_generast_html: (a: number, b: number) => [number, number, number, number];
 export const unflatten_toml_json: (a: number, b: number) => [number, number, number, number];

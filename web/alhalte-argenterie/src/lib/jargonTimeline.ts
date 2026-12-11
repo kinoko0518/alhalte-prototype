@@ -44,6 +44,74 @@ export interface JargonTimelineContext {
 }
 
 /**
+ * Maps Jargon-declared status/parameter keys (e.g. `me.status.HP-current`,
+ * `<charId>.parameter.SAN`, `me.status.*`) to canonical state leaf keys stored
+ * in the character's `argenterie.character.status` state (`argenterie.status.<label>.value`,
+ * `argenterie.status.<label>.max`, `argenterie.parameter.<label>`).
+ */
+export function resolveCharacterStatusSnapshotKeys(
+  declaredKeys: string[],
+  charManifestId: string,
+  allStatusKeys: string[],
+): string[] {
+  const normCharId = formatManifestId(charManifestId);
+  const out = new Set<string>();
+  const allSet = new Set(allStatusKeys);
+
+  for (const raw of declaredKeys) {
+    let key = raw;
+    if (key.startsWith('me.')) {
+      key = key.slice(3);
+    } else if (key.startsWith(`${normCharId}.`)) {
+      key = key.slice(normCharId.length + 1);
+    }
+
+    if (key === 'status.*' || key === '*') {
+      for (const k of allStatusKeys) {
+        if (k.startsWith('argenterie.status.') || key === '*') out.add(k);
+      }
+      continue;
+    }
+    if (key === 'parameter.*') {
+      for (const k of allStatusKeys) {
+        if (k.startsWith('argenterie.parameter.')) out.add(k);
+      }
+      continue;
+    }
+
+    if (key.startsWith('status.')) {
+      const rest = key.slice('status.'.length);
+      if (rest.endsWith('-current')) {
+        const label = rest.slice(0, -'-current'.length);
+        out.add(`argenterie.status.${label}.value`);
+        if (allSet.has(`argenterie.status.${label}`)) {
+          out.add(`argenterie.status.${label}`);
+        }
+      } else if (rest.endsWith('-max')) {
+        const label = rest.slice(0, -'-max'.length);
+        out.add(`argenterie.status.${label}.max`);
+      } else if (rest.endsWith('.value') || rest.endsWith('.max')) {
+        out.add(`argenterie.status.${rest}`);
+      } else {
+        out.add(`argenterie.status.${rest}`);
+        out.add(`argenterie.status.${rest}.value`);
+      }
+      continue;
+    }
+
+    if (key.startsWith('parameter.')) {
+      const label = key.slice('parameter.'.length);
+      out.add(`argenterie.parameter.${label}`);
+      continue;
+    }
+
+    out.add(key);
+  }
+
+  return [...out];
+}
+
+/**
  * Projects locked state snapshots into a Jargon `world` map along with
  * `deniedKeys` / `deniedPrefixes` when the speaker's secret state is unreadable.
  */
@@ -432,8 +500,6 @@ export async function resolveChannelTimeline(
       renderedHtml,
       ...(Object.keys(e.locks).length > 0 ? { locks: e.locks } : {}),
       staging,
-      se: typeof e.msgTbl.se === 'string' ? e.msgTbl.se : undefined,
-      cutin: typeof e.msgTbl.cutin === 'string' ? e.msgTbl.cutin : undefined,
       replyTo: typeof e.msgTbl.reply_to === 'string' ? e.msgTbl.reply_to : undefined,
       attachments,
       deleted: false,

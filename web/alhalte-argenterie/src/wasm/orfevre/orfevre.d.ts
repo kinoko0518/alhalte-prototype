@@ -37,12 +37,6 @@ export function flatten_toml_json(toml_str: string): string;
 export function inspect_room_zip_accounts_json(zip_bytes: Uint8Array): string;
 
 /**
- * Resolves raw channel messages, lock snapshots, and channel owner IDs into an
- * `OverwrapMap`-resolved JSON payload and combined TOML cache.
- */
-export function reconcile_channel_messages_json(messages_json: string, locks_json: string, owners_json: string): string;
-
-/**
  * Remaps user IDs across `manifests/*.toml`, `channels/*.toml`, and `account.toml` in a room
  * ZIP archive (`mapping_json` maps `old_user_id_hex -> new_user_id_hex` or `""` to remove),
  * optionally ensuring `ensure_owner_hex` holds room ownership in manifest 0.
@@ -71,7 +65,6 @@ export interface InitOutput {
     readonly export_scene_html_json: (a: number, b: number, c: number, d: number) => [number, number, number, number];
     readonly flatten_toml_json: (a: number, b: number) => [number, number, number, number];
     readonly inspect_room_zip_accounts_json: (a: number, b: number) => [number, number, number, number];
-    readonly reconcile_channel_messages_json: (a: number, b: number, c: number, d: number, e: number, f: number) => [number, number, number, number];
     readonly remap_room_zip_accounts_bytes: (a: number, b: number, c: number, d: number, e: number, f: number) => [number, number, number, number];
     readonly render_generast_html: (a: number, b: number) => [number, number, number, number];
     readonly unflatten_toml_json: (a: number, b: number) => [number, number, number, number];

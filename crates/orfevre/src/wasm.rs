@@ -1,9 +1,9 @@
 //! `wasm-bindgen` FFI bindings exposing `orfevre` modules to JavaScript/TypeScript.
 
-use std::collections::{BTreeMap, HashSet};
+use std::collections::BTreeMap;
 
-use alhalte_core::{Address64, UserId};
-use serde::{Deserialize, Serialize};
+use alhalte_core::UserId;
+use serde::Deserialize;
 use wasm_bindgen::prelude::*;
 
 use crate::OrfevreError;
@@ -14,7 +14,6 @@ use crate::emporter::{
     export_scene_html, inspect_room_zip_accounts, remap_room_zip_accounts,
 };
 use crate::exotique::convert_ccfolia_character;
-use crate::garcon::{ChannelCache, RawChannelMessage, ResolvedMessage};
 use crate::hotesse::{SceneInput, build_metro_graph};
 
 fn to_js_err(err: OrfevreError) -> JsValue {
@@ -165,86 +164,4 @@ pub fn export_room_html_json(room_json: &str) -> Result<String, JsValue> {
         .map_err(OrfevreError::from)
         .map_err(to_js_err)?;
     export_room_html(&room).map_err(to_js_err)
-}
-
-#[derive(Deserialize)]
-struct LockSnapshotEntry {
-    address: Address64,
-    snap: u64,
-    entries: BTreeMap<String, String>,
-}
-
-#[derive(Deserialize)]
-#[serde(untagged)]
-enum LocksInput {
-    List(Vec<LockSnapshotEntry>),
-    Map(BTreeMap<String, BTreeMap<String, String>>),
-}
-
-#[derive(Serialize)]
-struct ReconcileOutput {
-    local_head_seq: u32,
-    resolved_cache: String,
-    messages: Vec<ResolvedMessage>,
-}
-
-/// Resolves raw channel messages, lock snapshots, and channel owner IDs into an
-/// `OverwrapMap`-resolved JSON payload and combined TOML cache.
-#[wasm_bindgen]
-pub fn reconcile_channel_messages_json(
-    messages_json: &str,
-    locks_json: &str,
-    owners_json: &str,
-) -> Result<String, JsValue> {
-    let messages: Vec<RawChannelMessage> = serde_json::from_str(messages_json)
-        .map_err(OrfevreError::from)
-        .map_err(to_js_err)?;
-    let locks_input: LocksInput = serde_json::from_str(locks_json)
-        .map_err(OrfevreError::from)
-        .map_err(to_js_err)?;
-    let owners: HashSet<UserId> = serde_json::from_str(owners_json)
-        .map_err(OrfevreError::from)
-        .map_err(to_js_err)?;
-
-    let mut resolved_locks = BTreeMap::new();
-    match locks_input {
-        LocksInput::List(items) => {
-            for item in items {
-                resolved_locks.insert((item.address, item.snap), item.entries);
-            }
-        }
-        LocksInput::Map(map) => {
-            for (composite_key, entries) in map {
-                let Some((addr_str, snap_str)) = composite_key.split_once(':') else {
-                    return Err(to_js_err(OrfevreError::InvalidInput(format!(
-                        "lock key '{composite_key}' must be '<16hex>:<snap_u64>'"
-                    ))));
-                };
-                let addr: Address64 = addr_str
-                    .parse()
-                    .map_err(OrfevreError::from)
-                    .map_err(to_js_err)?;
-                let snap: u64 = snap_str.parse().map_err(|_| {
-                    to_js_err(OrfevreError::InvalidInput(format!(
-                        "invalid snap id '{snap_str}'"
-                    )))
-                })?;
-                resolved_locks.insert((addr, snap), entries);
-            }
-        }
-    }
-
-    let mut cache = ChannelCache::new();
-    let resolved = cache
-        .ingest_messages(&messages, &resolved_locks, &owners)
-        .map_err(to_js_err)?;
-
-    let out = ReconcileOutput {
-        local_head_seq: cache.local_head_seq(),
-        resolved_cache: cache.resolved_cache().to_string(),
-        messages: resolved,
-    };
-    serde_json::to_string(&out)
-        .map_err(OrfevreError::from)
-        .map_err(to_js_err)
 }

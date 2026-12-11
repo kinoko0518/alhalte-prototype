@@ -16,7 +16,7 @@ hotesse = ["carte"]
 cuisinier = ["carte"]
 exotique = ["carte", "dep:zip"]
 emporter = ["carte", "hotesse", "cuisinier", "dep:zip"]
-wasm = ["default", "dep:wasm-bindgen", "dep:serde-wasm-bindgen"]
+wasm = ["carte", "hotesse", "cuisinier", "exotique", "emporter", "dep:wasm-bindgen"]
 
 [dependencies]
 alhalte-core = { path = "../alhalte-core", default-features = false }
@@ -25,7 +25,6 @@ html-escape = "0.2"
 jiff = { version = "0.2", default-features = false, features = ["std"] }
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
-serde-wasm-bindgen = { version = "0.6", optional = true }
 thiserror = "2.0"
 toml = "0.8"
 wasm-bindgen = { version = "=0.2.129", optional = true }

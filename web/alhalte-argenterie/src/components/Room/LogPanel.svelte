@@ -60,9 +60,9 @@
 
 <script lang="ts">
   import { tick } from 'svelte';
-  import { stringify as stringifyToml } from 'smol-toml';
   import { Button, Divider, IconButton, MenuItem, Sheet, Snackbar, TextField } from 'noph-ui';
   import { Icon } from 'noph-ui/icons';
+  import { serializeMessageToml } from '../../lib/roomExport';
   import AdaptiveMenu from '../ui/AdaptiveMenu.svelte';
   import LogComposer from './LogComposer.svelte';
   import LogMessageItem, { type ContextMenuTarget } from './LogMessageItem.svelte';
@@ -434,18 +434,7 @@
 
   async function handleCopyTomlAction(msg: ChatMessage): Promise<void> {
     msgMenuOpen = false;
-    const msgTable: Record<string, unknown> = {
-      content: msg.content,
-      ...(msg.speaker ? { speaker: msg.speaker } : {}),
-      ...(msg.emotion ? { emotion: msg.emotion } : {}),
-      ...(msg.replyTo ? { reply_to: msg.replyTo } : {}),
-      ...(msg.attachments.length > 0 ? { attachments: msg.attachments } : {}),
-      ...(msg.se ? { se: msg.se } : {}),
-      ...(msg.cutin ? { cutin: msg.cutin } : {}),
-      ...(msg.staging ? { staging: msg.staging } : {}),
-    };
-    const toml = stringifyToml({ message: msgTable });
-    if (await copyToClipboard(toml)) {
+    if (await copyToClipboard(serializeMessageToml(msg))) {
       showToast('tomlをコピーしました');
     }
   }
