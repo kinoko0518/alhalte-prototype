@@ -18,6 +18,7 @@
     serializeTinMeta,
   } from "../../lib/resolvers";
   import type { OwnedTin } from "../../lib/types";
+  import { createLongPress } from "../../utils/longPress";
   import { usePortrait } from "../../utils/viewport.svelte";
   import AdaptiveMenu from "../ui/AdaptiveMenu.svelte";
 
@@ -72,20 +73,13 @@
   let renaming = $state(false);
 
   // Long-press state & post-long-press click suppression
-  let longPressTimer: ReturnType<typeof setTimeout> | null = null;
-  let activePress: {
-    pointerId: number;
-    startX: number;
-    startY: number;
-  } | null = null;
+  const longPress = createLongPress(LONG_PRESS_MS);
+  let activePressPointerId: number | null = null;
   let suppressNextClick = false;
 
   function clearLongPress(): void {
-    if (longPressTimer !== null) {
-      clearTimeout(longPressTimer);
-      longPressTimer = null;
-    }
-    activePress = null;
+    longPress.cancel();
+    activePressPointerId = null;
   }
 
   function openContextMenu(tin: OwnedTin, anchor: HTMLElement): void {
@@ -253,32 +247,25 @@
     suppressNextClick = false;
     clearLongPress();
     const anchorEl = event.currentTarget as HTMLElement;
-    activePress = {
-      pointerId: event.pointerId,
-      startX: event.clientX,
-      startY: event.clientY,
-    };
-    longPressTimer = setTimeout(() => {
-      longPressTimer = null;
-      activePress = null;
-      suppressNextClick = true;
-      openContextMenu(tin, anchorEl);
-    }, LONG_PRESS_MS);
+    activePressPointerId = event.pointerId;
+    longPress.start(
+      () => {
+        activePressPointerId = null;
+        suppressNextClick = true;
+        openContextMenu(tin, anchorEl);
+      },
+      { x: event.clientX, y: event.clientY },
+    );
   }
 
   function handleCardPointerMove(event: PointerEvent): void {
-    if (!activePress || activePress.pointerId !== event.pointerId) return;
-    const dist = Math.hypot(
-      event.clientX - activePress.startX,
-      event.clientY - activePress.startY,
-    );
-    if (dist >= MOVE_CANCEL_THRESHOLD_PX) {
-      clearLongPress();
-    }
+    if (activePressPointerId !== event.pointerId) return;
+    longPress.move(event.clientX, event.clientY, MOVE_CANCEL_THRESHOLD_PX);
+    if (!longPress.active) activePressPointerId = null;
   }
 
   function handleCardPointerEnd(event: PointerEvent): void {
-    if (activePress && activePress.pointerId === event.pointerId) {
+    if (activePressPointerId === event.pointerId) {
       clearLongPress();
     }
   }
@@ -609,21 +596,6 @@
     align-items: center;
     gap: 0.5rem;
     flex-wrap: wrap;
-  }
-
-  .hidden-file-input {
-    display: none;
-  }
-
-  .error-banner {
-    display: flex;
-    align-items: center;
-    gap: 0.5rem;
-    padding: 0.75rem 1rem;
-    border-radius: var(--np-shape-corner-medium);
-    background: var(--np-color-error-container);
-    color: var(--np-color-on-error-container);
-    font-size: 0.875rem;
   }
 
   .empty-state {

@@ -556,7 +556,7 @@ describe('orfevre wrapper & fallback (orfevre.ts)', () => {
     expect(sceneHtml).toContain('導入');
 
     const roomHtml = await exportRoomHtml({
-      room_id: '00000000000000000000000000000001',
+      room_id: 'AbCdEf12_',
       name: '館',
       scenes: [{ manifest_id: '00000001', name: '導入', first_message_timestamp: 100, tabs: [] }],
     });
@@ -1572,7 +1572,8 @@ default = 0b0000
     exportSpy.mockRestore();
 
     const exportedToml = await store.exportLog({ scope: 'scene', format: 'toml' });
-    expect(exportedToml.content).toContain(`/cellar/${picTin}/download`);
+    expect(exportedToml.content).toContain('entropy = "11111111111111111111111111111111"');
+    expect(exportedToml.content).toContain('content = "Hi"');
 
     await store.deleteCharacter('00000002');
 
@@ -1688,5 +1689,72 @@ default = 0b0000
     expect(outSan.ok).toBe(true);
     const sanHtml = await renderGenerastHtml(outSan.ast);
     expect(sanHtml).toContain('CCB&lt;=65 【SAN】');
+  });
+
+  it('bakes Jargon-evaluated AST into exported HTML and resolved locks/entropy into TOML', async () => {
+    const { exportRoomOrSceneLog } = await import('../src/lib/roomExport');
+    const ast: import('../src/lib/types').GenerastNode[] = [
+      { type: 'Ruby', ruby: 'かんじ', children: [{ type: 'Text', text: '漢字' }] },
+      { type: 'Boten', children: [{ type: 'Text', text: '強調' }] },
+    ];
+    const scene = {
+      manifestId: '00000001',
+      name: '評価シーン',
+      isLobby: false,
+      tabletopStateAddr: '0000000100000001',
+      parents: ['00000000'],
+      userIds: [],
+      localTabs: [
+        {
+          name: 'シーン',
+          addrHex: '0000000100000001',
+          binding: 'argenterie.scene.log.シーン',
+          isGlobal: false,
+          manifestId: '00000001',
+          channelPtr: 1,
+          canRead: true,
+          canWrite: true,
+          isOwner: true,
+        },
+      ],
+      panels: [],
+      pieces: [],
+      bgms: [],
+    };
+    const msg: import('../src/lib/types').ChatMessage = {
+      head: '000000010000000100000001',
+      seq: 1,
+      timestamp: 1700000000,
+      entropy: 'abcdef0123456789abcdef0123456789',
+      userId: '00000000000000000000000000000001',
+      speaker: '探索者',
+      content: '漢字《かんじ》《《強調》》',
+      ast,
+      renderedHtml: '<ruby>漢字<rt>かんじ</rt></ruby><span class="alht-boten">強調</span>',
+      locks: { '0000000200000002': { 'argenterie.status.HP.value': '10' } },
+      attachments: [],
+      deleted: false,
+      edited: false,
+    };
+    const fakeApi = { downloadUrl: (tin: string) => `/cellar/${tin}/download` } as AlhalteApi;
+    const ctx = {
+      roomId: 'AbCdEf12_',
+      roomName: 'テスト卓',
+      api: fakeApi,
+      scenes: [scene],
+      activeScene: scene,
+      globalTabs: [],
+      characters: [],
+      catchupChannel: async () => [msg],
+    };
+
+    const htmlOut = await exportRoomOrSceneLog(ctx, { scope: 'scene', format: 'html' });
+    expect(htmlOut.content).toContain('<ruby>漢字<rt>かんじ</rt></ruby>');
+    expect(htmlOut.content).toContain('<span class="alht-boten">強調</span>');
+
+    const tomlOut = await exportRoomOrSceneLog(ctx, { scope: 'scene', format: 'toml' });
+    expect(tomlOut.content).toContain('entropy = "abcdef0123456789abcdef0123456789"');
+    expect(tomlOut.content).toContain('0000000200000002');
+    expect(tomlOut.content).toContain('"argenterie.status.HP.value" = "10"');
   });
 });

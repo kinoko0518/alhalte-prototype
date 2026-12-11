@@ -866,28 +866,6 @@
     color: var(--np-color-on-surface-variant);
   }
 
-  :global(.m3e-segmented-list) {
-    display: flex;
-    flex-direction: column;
-    gap: 2px;
-  }
-
-  :global(.m3e-segmented-list > li > .np-item) {
-    background: var(--np-color-surface-container-low);
-    border-radius: var(--np-shape-corner-extra-small, 4px);
-    overflow: hidden;
-  }
-
-  :global(.m3e-segmented-list > li:first-child > .np-item) {
-    border-top-left-radius: var(--np-shape-corner-large, 16px);
-    border-top-right-radius: var(--np-shape-corner-large, 16px);
-  }
-
-  :global(.m3e-segmented-list > li:last-child > .np-item) {
-    border-bottom-left-radius: var(--np-shape-corner-large, 16px);
-    border-bottom-right-radius: var(--np-shape-corner-large, 16px);
-  }
-
   .default-role-avatar {
     width: 2.5rem;
     height: 2.5rem;
@@ -966,21 +944,6 @@
     height: 1.25rem;
     object-fit: contain;
     display: block;
-  }
-
-  .hidden-file-input {
-    display: none;
-  }
-
-  .error-banner {
-    display: flex;
-    align-items: center;
-    gap: 0.5rem;
-    padding: 0.75rem 1rem;
-    border-radius: var(--np-shape-corner-medium);
-    background: var(--np-color-error-container);
-    color: var(--np-color-on-error-container);
-    font-size: 0.875rem;
   }
 
   .add-user-body {

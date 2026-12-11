@@ -240,7 +240,11 @@ export interface ChatMessage {
   speaker: string;
   emotion?: string;
   content: string;
+  /** Jargon-evaluated `Generast` AST nodes (shared by live view & HTML export). */
+  ast: GenerastNode[];
   renderedHtml: string;
+  /** Resolved state lock snapshots keyed by 64-bit state address hex. */
+  locks?: Record<string, Record<string, string>>;
   staging?: string;
   se?: string;
   cutin?: string;

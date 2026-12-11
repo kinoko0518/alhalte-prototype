@@ -81,16 +81,6 @@ export function resolveInitial(name: string | undefined | null, fallback = '?'):
   return Array.from(trimmed)[0]?.toUpperCase() ?? fallback;
 }
 
-/** Resolves a user profile's avatar URL. */
-export function resolveUserAvatarUrl(
-  user: Pick<UserProfile, 'icon'> | undefined | null,
-  api?: Pick<AlhalteApi, 'downloadUrl'>,
-  customResolver?: AssetUrlResolver,
-): string {
-  if (!user?.icon) return '';
-  return resolveAssetUrl(user.icon, api, customResolver);
-}
-
 /** Resolves a human-readable display name for a user profile. */
 export function resolveUserDisplayName(
   user: Pick<UserProfile, 'dispname' | 'username' | 'user_id'> | undefined | null,

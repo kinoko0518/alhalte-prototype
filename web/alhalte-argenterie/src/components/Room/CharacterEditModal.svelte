@@ -26,13 +26,7 @@
   import { resolveAssetUrl } from "../../lib/resolvers";
   import {
     BINDING_CHARACTER_STATUS,
-    PERM_ALL,
-    PERM_READ,
-    PERM_READ_WRITE,
-    SCHEME_CHARACTER,
     parseCcfoliaProfileToml,
-    serializeManifest,
-    toCanonicalProfileEntries,
     type RoomStore,
   } from "../../lib/roomStore.svelte";
   import type {
@@ -83,8 +77,6 @@
     onDelete,
     onCancel,
   }: Props = $props();
-
-  const SCHEME_TOMBSTONE = "argenterie.tombstone";
 
   let rowSeq = 1;
   let busy = $state(false);
@@ -422,128 +414,6 @@
     };
   }
 
-  async function persistEditMode(
-    ch: CharacterView,
-    input: CreateCharacterInput,
-  ): Promise<void> {
-    if (!store) return;
-
-    const profileSet = toCanonicalProfileEntries({
-      name: input.name,
-      picture: input.picture,
-      icon: input.icon,
-      memo: input.memo ?? "",
-      externalUrl: input.refUrl ?? "",
-      chatPalette: input.chatPalette ?? [],
-      faces: (input.emotions ?? []).map((e) => ({
-        label: e.label,
-        ...(e.icon ? { icon: e.icon } : {}),
-      })),
-    });
-    const profileDeletes: string[] = [];
-    if (!input.picture) {
-      profileDeletes.push("picture");
-    }
-    if (!input.icon) {
-      profileDeletes.push("icon");
-    }
-    await store.mutateState(ch.profileStateAddr, profileSet, profileDeletes);
-
-    // Build status set + deletes for removed rows
-    const statusSet: Record<string, unknown> = {};
-    const statusDeletes: string[] = [];
-    if (input.initiative !== undefined && input.initiative !== null) {
-      statusSet["argenterie.status.initiative"] = input.initiative;
-    } else {
-      statusDeletes.push("argenterie.status.initiative");
-    }
-
-    const newStatusLabels = new Set((input.statuses ?? []).map((s) => s.label));
-    for (const prevSt of ch.statuses) {
-      if (!newStatusLabels.has(prevSt.label)) {
-        statusDeletes.push(
-          `argenterie.status.${prevSt.label}.value`,
-          `argenterie.status.${prevSt.label}.max`,
-        );
-      }
-    }
-    for (const st of input.statuses ?? []) {
-      statusSet[`argenterie.status.${st.label}.value`] = st.value;
-      if (st.max !== undefined) {
-        statusSet[`argenterie.status.${st.label}.max`] = st.max;
-      } else {
-        statusDeletes.push(`argenterie.status.${st.label}.max`);
-      }
-    }
-
-    const newParamLabels = new Set(
-      (input.parameters ?? []).map((p) => p.label),
-    );
-    for (const prevPr of ch.parameters) {
-      if (!newParamLabels.has(prevPr.label)) {
-        statusDeletes.push(`argenterie.parameter.${prevPr.label}`);
-      }
-    }
-    for (const pr of input.parameters ?? []) {
-      statusSet[`argenterie.parameter.${pr.label}`] = pr.value;
-    }
-
-    if (
-      ch.canWriteStatus &&
-      (Object.keys(statusSet).length > 0 || statusDeletes.length > 0)
-    ) {
-      await store.mutateState(ch.statusStateAddr, statusSet, statusDeletes);
-    }
-
-    // Update character manifest name & status auth (0b110 vs 0b000 with owner-only)
-    const manifest = store.manifests.find(
-      (m) => m.manifestId === ch.manifestId,
-    );
-    if (manifest) {
-      const uid = store.currentUserId?.toLowerCase();
-      const targetDefaultStatusAuth = input.hideStatus
-        ? 0b000
-        : PERM_READ_WRITE;
-      const nextStates = manifest.states.map((s) => {
-        if (s.binding !== BINDING_CHARACTER_STATUS) {
-          return { binding: s.binding, ptr: s.ptr, auth: s.auth };
-        }
-        const nextUsers = { ...s.auth.users };
-        if (uid && !(uid in nextUsers)) {
-          nextUsers[uid] = PERM_ALL;
-        }
-        return {
-          binding: s.binding,
-          ptr: s.ptr,
-          auth: {
-            default: targetDefaultStatusAuth,
-            users: nextUsers,
-          },
-        };
-      });
-
-      const body = serializeManifest({
-        meta: {
-          scheme: manifest.scheme ?? SCHEME_CHARACTER,
-          name: input.name,
-          parents: manifest.parents,
-          extra: manifest.extraMeta,
-          auth: manifest.metaAuth ?? {
-            default: PERM_READ,
-            users: uid ? { [uid]: PERM_ALL } : {},
-          },
-        },
-        states: nextStates,
-        channels: manifest.channels.map((c) => ({
-          binding: c.binding,
-          ptr: c.ptr,
-          auth: c.auth,
-        })),
-      });
-      await api.setManifest(store.roomId, ch.manifestId, body);
-    }
-  }
-
   async function handleSave(): Promise<void> {
     if (!name.trim()) {
       errorMessage = "キャラクター名を入力してください";
@@ -556,7 +426,7 @@
       let charId = character?.manifestId;
       if (store) {
         if (character) {
-          await persistEditMode(character, input);
+          await store.updateCharacter(character, input);
         } else {
           charId = await store.createCharacter(input);
         }
@@ -580,53 +450,15 @@
     onCancel?.();
   }
 
-  async function tombstoneCharacterManifest(ch: CharacterView): Promise<void> {
-    if (!store) return;
-    const manifest = store.manifests.find(
-      (m) => m.manifestId === ch.manifestId,
-    );
-    const uid = store.currentUserId?.toLowerCase();
-    const body = serializeManifest({
-      meta: {
-        scheme: SCHEME_TOMBSTONE,
-        name: ch.name,
-        parents: manifest?.parents,
-        extra: manifest?.extraMeta,
-        auth: manifest?.metaAuth ?? {
-          default: PERM_READ,
-          users: uid ? { [uid]: PERM_ALL } : {},
-        },
-      },
-      states: (manifest?.states ?? []).map((s) => ({
-        binding: s.binding,
-        ptr: s.ptr,
-        auth: s.auth,
-      })),
-      channels: (manifest?.channels ?? []).map((c) => ({
-        binding: c.binding,
-        ptr: c.ptr,
-        auth: c.auth,
-      })),
-    });
-    await api.setManifest(store.roomId, ch.manifestId, body);
-  }
-
   async function handleConfirmDelete(): Promise<void> {
     if (!character) return;
     busy = true;
     errorMessage = null;
     try {
-      const storeWithOptionalDelete = store as
-        | (RoomStore & { deleteCharacter?: (id: string) => Promise<void> })
-        | undefined;
       if (onDelete) {
         await onDelete(character);
-      } else if (
-        typeof storeWithOptionalDelete?.deleteCharacter === "function"
-      ) {
-        await storeWithOptionalDelete.deleteCharacter(character.manifestId);
       } else if (store) {
-        await tombstoneCharacterManifest(character);
+        await store.deleteCharacter(character.manifestId);
       }
       deleteConfirmOpen = false;
       open = false;
@@ -766,15 +598,6 @@
           />
         </div>
 
-        <TextField
-          label="参照URL"
-          type="url"
-          variant="outlined"
-          bind:value={refUrl}
-          placeholder="https://..."
-          disabled={busy}
-        />
-
         <div class="hero-inline-row">
           <span class="hero-row-label">イニシアチブ</span>
           <div class="initiative-field-wrap">
@@ -787,6 +610,15 @@
             />
           </div>
         </div>
+
+        <TextField
+          label="参照URL"
+          type="url"
+          variant="outlined"
+          bind:value={refUrl}
+          placeholder="https://..."
+          disabled={busy}
+        />
 
         <div class="ccfolia-row">
           {#if ccfoliaStatus}
@@ -1130,17 +962,6 @@
     min-width: 0;
     max-width: 100%;
     box-sizing: border-box;
-  }
-
-  .error-banner {
-    display: flex;
-    align-items: center;
-    gap: 0.5rem;
-    padding: 0.75rem 1rem;
-    border-radius: var(--np-shape-corner-medium);
-    background: var(--np-color-error-container);
-    color: var(--np-color-on-error-container);
-    font-size: 0.875rem;
   }
 
   .hero-profile-grid {

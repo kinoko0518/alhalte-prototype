@@ -416,26 +416,10 @@
     flex-wrap: wrap;
   }
 
-  .hidden-file-input {
-    display: none;
-  }
-
   .muted {
     margin: 0;
     font-size: 0.8125rem;
     color: var(--np-color-on-surface-variant);
-  }
-
-  .error-banner {
-    display: flex;
-    align-items: center;
-    gap: 0.5rem;
-    padding: 0.75rem 0.875rem;
-    border-radius: var(--np-shape-corner-medium);
-    background: var(--np-color-error-container);
-    color: var(--np-color-on-error-container);
-    font-size: 0.875rem;
-    line-height: 1.4;
   }
 
   .form-submit-row {

@@ -23,20 +23,6 @@
     resolveAssetUrl,
     serializeRoomMeta,
   } from "../../lib/resolvers";
-  import {
-    BINDING_LOBBY_LOG_PREFIX,
-    BINDING_LOBBY_ROOMDATA,
-    BINDING_SCENE_LOG_PREFIX,
-    BINDING_SCENE_TABLETOP,
-    PERM_ALL,
-    PERM_READ,
-    PERM_READ_WRITE,
-    POSTMASK_PASSTHROUGH,
-    ROOT_MANIFEST_ID,
-    formatAddress64,
-    parseManifestRecord,
-    serializeManifest,
-  } from "../../lib/roomStore.svelte";
   import type {
     RequirementResponse,
     RoomSummary,
@@ -121,16 +107,8 @@
     return thumb ? resolveAssetUrl(thumb, api) : "";
   }
 
-  function extractRoomId(raw: string): string {
-    const trimmed = raw.trim();
-    if (!trimmed) return "";
-    const match = /\/banquette\/([A-Za-z0-9_-]{9})/.exec(trimmed);
-    if (match) return match[1];
-    return trimmed;
-  }
-
   function navigateToRoom(roomId: string): void {
-    const cleanId = extractRoomId(roomId);
+    const cleanId = roomId.trim();
     if (!cleanId) return;
     if (onNavigateRoom) {
       onNavigateRoom(cleanId);
@@ -220,138 +198,6 @@
     }
   }
 
-  async function initializeLobbyManifestIfNeeded(
-    roomId: string,
-    title: string,
-    ownerId: string,
-  ): Promise<void> {
-    const records = await api.listManifests(roomId);
-    const rootRecord = records.find(
-      (r) => r.manifest_id.toLowerCase().padStart(8, "0") === ROOT_MANIFEST_ID,
-    );
-    if (!rootRecord) return;
-
-    const parsed = parseManifestRecord(rootRecord);
-    const hasLobbyRoomData = parsed.states.some(
-      (s) => s.binding === BINDING_LOBBY_ROOMDATA,
-    );
-    const hasTabletop = parsed.states.some(
-      (s) => s.binding === BINDING_SCENE_TABLETOP,
-    );
-    const hasMainLog = parsed.channels.some((c) =>
-      c.binding.startsWith(BINDING_SCENE_LOG_PREFIX),
-    );
-    const hasLobbyLogs = parsed.channels.some((c) =>
-      c.binding.startsWith(BINDING_LOBBY_LOG_PREFIX),
-    );
-
-    const uid = ownerId.toLowerCase();
-    let roomDataPtr =
-      parsed.states.find((s) => s.binding === BINDING_LOBBY_ROOMDATA)?.ptr ?? 0;
-    let tabletopPtr =
-      parsed.states.find((s) => s.binding === BINDING_SCENE_TABLETOP)?.ptr ?? 0;
-
-    if (!hasLobbyRoomData || !hasTabletop || !hasMainLog || !hasLobbyLogs) {
-      const nextStates = parsed.states.map((s) => ({
-        binding: s.binding,
-        ptr: s.ptr,
-        auth: s.auth,
-      }));
-      const nextChannels = parsed.channels.map((c) => ({
-        binding: c.binding,
-        ptr: c.ptr,
-        auth: c.auth,
-      }));
-      let nextStatePtr =
-        nextStates.reduce((max, s) => Math.max(max, s.ptr), 0) + 1;
-      let nextChanPtr =
-        nextChannels.reduce((max, c) => Math.max(max, c.ptr), 0) + 1;
-
-      if (!hasLobbyRoomData) {
-        roomDataPtr = nextStatePtr++;
-        nextStates.push({
-          binding: BINDING_LOBBY_ROOMDATA,
-          ptr: roomDataPtr,
-          auth: { default: PERM_READ, users: uid ? { [uid]: PERM_ALL } : {} },
-        });
-      }
-      if (!hasTabletop) {
-        tabletopPtr = nextStatePtr++;
-        nextStates.push({
-          binding: BINDING_SCENE_TABLETOP,
-          ptr: tabletopPtr,
-          auth: {
-            default: PERM_READ_WRITE,
-            users: uid ? { [uid]: PERM_ALL } : {},
-          },
-        });
-      }
-      if (!hasMainLog) {
-        nextChannels.push({
-          binding: `${BINDING_SCENE_LOG_PREFIX}シーン`,
-          ptr: nextChanPtr++,
-          auth: {
-            default: PERM_READ_WRITE,
-            users: uid ? { [uid]: PERM_ALL } : {},
-          },
-        });
-      }
-      if (!hasLobbyLogs) {
-        nextChannels.push(
-          {
-            binding: `${BINDING_LOBBY_LOG_PREFIX}雑談`,
-            ptr: nextChanPtr++,
-            auth: {
-              default: PERM_READ_WRITE,
-              users: uid ? { [uid]: PERM_ALL } : {},
-            },
-          },
-          {
-            binding: `${BINDING_LOBBY_LOG_PREFIX}情報`,
-            ptr: nextChanPtr++,
-            auth: {
-              default: PERM_READ_WRITE,
-              users: uid ? { [uid]: PERM_ALL } : {},
-            },
-          },
-        );
-      }
-
-      const body = serializeManifest({
-        roomAuth: parsed.roomAuth ?? {
-          default: PERM_READ_WRITE,
-          users: uid ? { [uid]: PERM_ALL } : {},
-        },
-        postmask: parsed.postmask ?? {
-          default: POSTMASK_PASSTHROUGH,
-          users: uid ? { [uid]: 0b11111111 } : {},
-        },
-        states: nextStates,
-        channels: nextChannels,
-      });
-      await api.setManifest(roomId, ROOT_MANIFEST_ID, body);
-    }
-
-    if (roomDataPtr > 0) {
-      await api.mutateState(
-        roomId,
-        formatAddress64(ROOT_MANIFEST_ID, roomDataPtr),
-        {
-          name: title,
-          "jargon.presets": JSON.stringify(["coc6", "cccl", "aozora"]),
-          "jargon.custom_tins": JSON.stringify([]),
-        },
-      );
-    }
-    if (tabletopPtr > 0) {
-      await api.mutateState(
-        roomId,
-        formatAddress64(ROOT_MANIFEST_ID, tabletopPtr),
-        {},
-      );
-    }
-  }
-
   function openCreateDialog(): void {
     newRoomName = "";
     createError = null;
@@ -366,29 +212,10 @@
     const title = newRoomName.trim() || "新しい部屋";
     const roomMeta = serializeRoomMeta({ name: title });
     try {
-      let roomId: string;
-      try {
-        const zipBytes = await buildDefaultRoomZip(currentUser.user_id, title);
-        const res = await api.importRoom(zipBytes, roomMeta);
-        roomId = res.room_id;
-      } catch (wasmOrImportErr) {
-        if (wasmOrImportErr instanceof AlhalteApiError) {
-          throw wasmOrImportErr;
-        }
-        const res = await api.newRoom(roomMeta);
-        roomId = res.room_id;
-        try {
-          await initializeLobbyManifestIfNeeded(
-            roomId,
-            title,
-            currentUser.user_id,
-          );
-        } catch {
-          // Non-fatal in minimal mock
-        }
-      }
+      const zipBytes = await buildDefaultRoomZip(currentUser.user_id, title);
+      const res = await api.importRoom(zipBytes, roomMeta);
       createDialogOpen = false;
-      navigateToRoom(roomId);
+      navigateToRoom(res.room_id);
     } catch (err) {
       if (err instanceof AlhalteApiError && err.status === 403) {
         createError = "部屋の作成が許可されていません";
@@ -1077,22 +904,6 @@
     position-try-fallbacks: none !important;
     align-self: unset !important;
     justify-self: unset !important;
-  }
-
-  .hidden-file-input {
-    display: none;
-  }
-
-  .error-banner {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    padding: 12px 14px;
-    border-radius: var(--np-shape-corner-medium);
-    background: var(--np-color-error-container);
-    color: var(--np-color-on-error-container);
-    font-size: 0.875rem;
-    line-height: 1.4;
   }
 
   .dialog-form {

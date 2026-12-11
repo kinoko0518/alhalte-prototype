@@ -7,7 +7,6 @@ import {
 } from '@material/material-color-utilities';
 
 /** Default Argenterie slate-blue seed color (`#4f6d8c`) used when no BGI is set. */
-export const DEFAULT_SEED_COLOR = '#4f6d8c';
 export const DEFAULT_SEED_ARGB = 0xff4f6d8c;
 
 const MAX_SAMPLE_DIMENSION = 128;
@@ -38,7 +37,7 @@ export function extractSeedArgbFromPixels(rgbaPixels: Uint8ClampedArray): number
  * Downsamples an `HTMLImageElement` onto an offscreen 128x128 max `<canvas>`
  * and extracts the dominant Material You seed color.
  */
-export function extractSeedArgbFromImage(img: HTMLImageElement): number {
+function extractSeedArgbFromImage(img: HTMLImageElement): number {
   const naturalW = img.naturalWidth || img.width;
   const naturalH = img.naturalHeight || img.height;
   if (!naturalW || !naturalH || typeof document === 'undefined') {
@@ -75,7 +74,7 @@ function lightDark(lightArgb: number, darkArgb: number): string {
  * Computes Material 3 Expressive `--np-color-*` CSS custom property values
  * using `light-dark(...)` from an ARGB seed color.
  */
-export function computeMaterialYouTokens(sourceArgb: number): Record<string, string> {
+function computeMaterialYouTokens(sourceArgb: number): Record<string, string> {
   const theme = themeFromSourceColor(sourceArgb);
   const light = theme.schemes.light;
   const dark = theme.schemes.dark;

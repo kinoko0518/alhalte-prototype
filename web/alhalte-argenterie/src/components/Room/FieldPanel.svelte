@@ -8,6 +8,7 @@
   } from '../../lib/resolvers';
   import { createThrottle, formatManifestId, type RoomStore } from '../../lib/roomStore.svelte';
   import type { CharacterView, FieldPanelItem, FieldPieceItem } from '../../lib/types';
+  import { createLongPress } from '../../utils/longPress';
   import { usePortrait } from '../../utils/viewport.svelte';
   import AdaptiveMenu from '../ui/AdaptiveMenu.svelte';
 
@@ -171,14 +172,8 @@
     canDrag: boolean;
     anchorEl: HTMLElement;
   } | null = null;
-  let longPressTimer: ReturnType<typeof setTimeout> | null = null;
-
-  function clearLongPress(): void {
-    if (longPressTimer !== null) {
-      clearTimeout(longPressTimer);
-      longPressTimer = null;
-    }
-  }
+  const longPress = createLongPress(LONG_PRESS_MS);
+  const clearLongPress = () => longPress.cancel();
 
   // Context menu / BottomSheet state for panel & piece actions
   let contextItem = $state<RenderableItem | null>(null);
@@ -251,8 +246,7 @@
     const pointerId = event.pointerId;
     clearLongPress();
     if (canWriteField) {
-      longPressTimer = setTimeout(() => {
-        longPressTimer = null;
+      longPress.start(() => {
         if (itemDragSession && !itemDragSession.moved) {
           itemDragSession = null;
           draggingItemKey = null;
@@ -265,7 +259,7 @@
           }
           openContextMenu(item, anchorEl);
         }
-      }, LONG_PRESS_MS);
+      });
     }
 
     if (activeScene) {

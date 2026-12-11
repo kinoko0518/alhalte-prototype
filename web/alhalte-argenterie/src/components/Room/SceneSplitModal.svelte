@@ -26,8 +26,10 @@
     Switch,
   } from 'noph-ui';
   import { Icon } from 'noph-ui/icons';
+  import { resolveAssetUrl } from '../../lib/resolvers';
   import { formatManifestId, type RoomStore } from '../../lib/roomStore.svelte';
   import type { SceneView, UserProfile } from '../../lib/types';
+  import { createLongPress } from '../../utils/longPress';
   import { usePortrait } from '../../utils/viewport.svelte';
   import AdaptiveMenu from '../ui/AdaptiveMenu.svelte';
 
@@ -134,21 +136,7 @@
   let activeOptionsSceneId = $state<string | null>(null);
   let optionsAnchor = $state<HTMLElement | undefined>(undefined);
   let optionsOpen = $state(false);
-  let longPressTimer: ReturnType<typeof setTimeout> | null = null;
-
-  function resolveUserIconUrl(tinOrUrl: string | undefined): string {
-    if (!tinOrUrl) return '';
-    if (
-      tinOrUrl.startsWith('http://') ||
-      tinOrUrl.startsWith('https://') ||
-      tinOrUrl.startsWith('/') ||
-      tinOrUrl.startsWith('data:') ||
-      tinOrUrl.startsWith('blob:')
-    ) {
-      return tinOrUrl;
-    }
-    return `/cellar/${encodeURIComponent(tinOrUrl)}/download`;
-  }
+  const longPress = createLongPress(520);
 
   function formatUserChipLabel(user: UserProfile): string {
     const disp = user.dispname?.trim();
@@ -368,17 +356,11 @@
   function handleScenePointerDown(sceneId: string, event: PointerEvent): void {
     if (event.button !== 0) return;
     const target = event.currentTarget as HTMLElement;
-    if (longPressTimer) clearTimeout(longPressTimer);
-    longPressTimer = setTimeout(() => {
-      openSceneOptions(sceneId, target);
-    }, 520);
+    longPress.start(() => openSceneOptions(sceneId, target), { x: event.clientX, y: event.clientY });
   }
 
   function cancelLongPress(): void {
-    if (longPressTimer) {
-      clearTimeout(longPressTimer);
-      longPressTimer = null;
-    }
+    longPress.cancel();
   }
 
   function handleSceneContextMenu(sceneId: string, event: MouseEvent): void {
@@ -441,7 +423,7 @@
 {#snippet userChipList(sceneUsers: UserProfile[])}
   <div class="scene-user-list" role="list">
     {#each sceneUsers as user (user.user_id)}
-      {@const iconUrl = resolveUserIconUrl(user.icon)}
+      {@const iconUrl = resolveAssetUrl(user.icon)}
       <div
         class="draggable-user-wrap"
         role="listitem"
@@ -885,17 +867,6 @@
     color: var(--np-color-error);
     --np-item-label-text-color: var(--np-color-error);
     --np-item-leading-icon-color: var(--np-color-error);
-  }
-
-  .error-banner {
-    display: flex;
-    align-items: center;
-    gap: 0.5rem;
-    padding: 0.75rem 1rem;
-    border-radius: var(--np-shape-corner-medium);
-    background: var(--np-color-error-container);
-    color: var(--np-color-on-error-container);
-    font-size: 0.875rem;
   }
 
   .scene-shake {

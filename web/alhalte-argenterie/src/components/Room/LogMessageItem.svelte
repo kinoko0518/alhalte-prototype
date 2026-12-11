@@ -88,6 +88,7 @@
   import { Icon } from 'noph-ui/icons';
   import { resolveCharacterIconUrl, resolveInitial } from '../../lib/resolvers';
   import type { CharacterView, ChatMessage, UserProfile } from '../../lib/types';
+  import { createLongPress } from '../../utils/longPress';
 
   interface Props {
     msg: ChatMessage;
@@ -162,38 +163,19 @@
     failedImageAttachments = { ...failedImageAttachments, [raw]: true };
   }
 
-  let longPressTimer: ReturnType<typeof setTimeout> | null = null;
-  let longPressStart: { x: number; y: number } | null = null;
+  const longPress = createLongPress(500);
 
-  function clearLongPress(): void {
-    if (longPressTimer !== null) {
-      clearTimeout(longPressTimer);
-      longPressTimer = null;
-    }
-    longPressStart = null;
-  }
-
-  $effect(() => () => clearLongPress());
+  $effect(() => () => longPress.cancel());
 
   function handleTouchStart(event: TouchEvent): void {
     if (event.touches.length !== 1) return;
-    clearLongPress();
-    const touch = event.touches[0];
-    const x = touch.clientX;
-    const y = touch.clientY;
-    longPressStart = { x, y };
-    longPressTimer = setTimeout(() => {
-      longPressTimer = null;
-      onOpenContextMenu?.(msg, { point: { x, y } });
-    }, 500);
+    const { clientX: x, clientY: y } = event.touches[0];
+    longPress.start(() => onOpenContextMenu?.(msg, { point: { x, y } }), { x, y });
   }
 
   function handleTouchMove(event: TouchEvent): void {
-    if (!longPressStart || event.touches.length !== 1) return;
-    const touch = event.touches[0];
-    if (Math.hypot(touch.clientX - longPressStart.x, touch.clientY - longPressStart.y) > 10) {
-      clearLongPress();
-    }
+    if (event.touches.length !== 1) return;
+    longPress.move(event.touches[0].clientX, event.touches[0].clientY, 10);
   }
 </script>
 
@@ -206,8 +188,8 @@
   }}
   ontouchstart={handleTouchStart}
   ontouchmove={handleTouchMove}
-  ontouchend={clearLongPress}
-  ontouchcancel={clearLongPress}
+  ontouchend={() => longPress.cancel()}
+  ontouchcancel={() => longPress.cancel()}
 >
   <!-- Hover toolbar -->
   <div class="message-hover-toolbar">

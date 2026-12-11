@@ -18,12 +18,9 @@ import { applyMaterialYouFromImageUrl } from './materialYou';
 import { serializeRoomMeta } from './resolvers';
 import {
   convertCcfoliaCharacter,
-  exportRoomHtml,
-  exportSceneHtml,
   flattenToml,
-  type CharacterExportInput,
-  type SceneExportInput,
 } from './orfevre';
+import { exportRoomOrSceneLog, type ExportLogOptions } from './roomExport';
 import {
   BINDING_CHARACTER_PROFILE,
   BINDING_CHARACTER_SECRET,
@@ -119,7 +116,6 @@ import type {
   Vec2,
   Vec3,
 } from './types';
-import { resolveCharacterIconUrl } from './resolvers';
 
 // Re-export split module symbols so all existing component & test imports stay intact.
 export {
@@ -261,11 +257,7 @@ export interface CreateTabOptions {
   defaultAuth?: number;
 }
 
-export interface ExportLogOptions {
-  scope?: 'scene' | 'room';
-  sceneManifestId?: string;
-  format?: 'html' | 'toml';
-}
+export type { ExportLogOptions };
 
 interface StateCacheEntry {
   incrn: string;
@@ -1493,6 +1485,126 @@ export function createRoomStore(roomId: string, api: AlhalteApi) {
     return charId;
   }
 
+  async function persistManifestFrom(
+    manifest: ParsedManifest,
+    overrides: Partial<ManifestSerializeInput> = {},
+  ): Promise<void> {
+    const isRoot = manifest.manifestId === ROOT_MANIFEST_ID;
+    const base: ManifestSerializeInput = {
+      ...(isRoot
+        ? {
+            roomAuth: manifest.roomAuth ?? { default: PERM_READ_WRITE, users: {} },
+            postmask: manifest.postmask ?? { default: POSTMASK_PASSTHROUGH, users: {} },
+          }
+        : {
+            meta: {
+              scheme: manifest.scheme ?? SCHEME_SCENE,
+              name: manifest.name,
+              parents: manifest.parents,
+              extra: manifest.extraMeta,
+              auth: manifest.metaAuth ?? { default: PERM_READ_WRITE, users: {} },
+            },
+          }),
+      states: manifest.states.map(({ binding, ptr, auth }) => ({ binding, ptr, auth })),
+      channels: manifest.channels.map(({ binding, ptr, auth }) => ({ binding, ptr, auth })),
+    };
+    const body = serializeManifestBody({ ...base, ...overrides });
+    await api.setManifest(roomId, manifest.manifestId, body);
+    await reloadManifests();
+  }
+
+  async function updateCharacter(
+    ch: CharacterView,
+    input: CreateCharacterInput,
+  ): Promise<void> {
+    const profileSet = toCanonicalProfileEntries({
+      name: input.name,
+      picture: input.picture,
+      icon: input.icon,
+      memo: input.memo ?? '',
+      externalUrl: input.refUrl ?? '',
+      chatPalette: input.chatPalette ?? [],
+      faces: (input.emotions ?? []).map((e) => ({
+        label: e.label,
+        ...(e.icon ? { icon: e.icon } : {}),
+      })),
+    });
+    const profileDeletes: string[] = [];
+    if (!input.picture) profileDeletes.push('picture');
+    if (!input.icon) profileDeletes.push('icon');
+    await mutateState(ch.profileStateAddr, profileSet, profileDeletes);
+
+    const statusSet: Record<string, unknown> = {};
+    const statusDeletes: string[] = [];
+    if (input.initiative !== undefined && input.initiative !== null) {
+      statusSet['argenterie.status.initiative'] = input.initiative;
+    } else {
+      statusDeletes.push('argenterie.status.initiative');
+    }
+
+    const newStatusLabels = new Set((input.statuses ?? []).map((s) => s.label));
+    for (const prevSt of ch.statuses) {
+      if (!newStatusLabels.has(prevSt.label)) {
+        statusDeletes.push(
+          `argenterie.status.${prevSt.label}.value`,
+          `argenterie.status.${prevSt.label}.max`,
+        );
+      }
+    }
+    for (const st of input.statuses ?? []) {
+      statusSet[`argenterie.status.${st.label}.value`] = st.value;
+      if (st.max !== undefined) {
+        statusSet[`argenterie.status.${st.label}.max`] = st.max;
+      } else {
+        statusDeletes.push(`argenterie.status.${st.label}.max`);
+      }
+    }
+
+    const newParamLabels = new Set((input.parameters ?? []).map((p) => p.label));
+    for (const prevPr of ch.parameters) {
+      if (!newParamLabels.has(prevPr.label)) {
+        statusDeletes.push(`argenterie.parameter.${prevPr.label}`);
+      }
+    }
+    for (const pr of input.parameters ?? []) {
+      statusSet[`argenterie.parameter.${pr.label}`] = pr.value;
+    }
+
+    if (ch.canWriteStatus && (Object.keys(statusSet).length > 0 || statusDeletes.length > 0)) {
+      await mutateState(ch.statusStateAddr, statusSet, statusDeletes);
+    }
+
+    const manifest = manifests.find((m) => m.manifestId === ch.manifestId);
+    if (manifest) {
+      const uid = currentUserId?.toLowerCase();
+      const targetDefaultStatusAuth = input.hideStatus ? PERM_NONE : PERM_READ_WRITE;
+      await persistManifestFrom(manifest, {
+        meta: {
+          scheme: manifest.scheme ?? SCHEME_CHARACTER,
+          name: input.name,
+          parents: manifest.parents,
+          extra: manifest.extraMeta,
+          auth: manifest.metaAuth ?? {
+            default: PERM_READ,
+            users: uid ? { [uid]: PERM_ALL } : {},
+          },
+        },
+        states: manifest.states.map((s) => {
+          if (s.binding !== BINDING_CHARACTER_STATUS) {
+            return { binding: s.binding, ptr: s.ptr, auth: s.auth };
+          }
+          const nextUsers = { ...s.auth.users };
+          if (uid && !(uid in nextUsers)) nextUsers[uid] = PERM_ALL;
+          return {
+            binding: s.binding,
+            ptr: s.ptr,
+            auth: { default: targetDefaultStatusAuth, users: nextUsers },
+          };
+        }),
+      });
+    }
+  }
+
   async function importCcfoliaCharacter(
     ccfoliaJson: string | Record<string, unknown>,
   ): Promise<string> {
@@ -1644,14 +1756,10 @@ export function createRoomStore(roomId: string, api: AlhalteApi) {
   async function updateRoomAuth(updates: UpdateRoomAuthInput): Promise<void> {
     const root = rootManifest;
     if (!root) throw new Error('Root manifest 0 is not loaded');
-    const body = serializeManifestBody({
-      roomAuth: updates.rAuth ?? root.roomAuth ?? { default: PERM_READ_WRITE, users: {} },
-      postmask: updates.postmask ?? root.postmask ?? { default: POSTMASK_PASSTHROUGH, users: {} },
-      states: root.states.map((s) => ({ binding: s.binding, ptr: s.ptr, auth: s.auth })),
-      channels: root.channels.map((c) => ({ binding: c.binding, ptr: c.ptr, auth: c.auth })),
+    await persistManifestFrom(root, {
+      ...(updates.rAuth ? { roomAuth: updates.rAuth } : {}),
+      ...(updates.postmask ? { postmask: updates.postmask } : {}),
     });
-    await api.setManifest(roomId, ROOT_MANIFEST_ID, body);
-    await reloadManifests();
   }
 
   async function setUserRole(userId: string, preset: RoomRolePreset): Promise<void> {
@@ -1684,39 +1792,19 @@ export function createRoomStore(roomId: string, api: AlhalteApi) {
       target.channels.reduce((max, c) => (c.ptr > max ? c.ptr : max), 0) + 1;
     const uid = currentUserId;
     const bindingPrefix = isGlobal ? BINDING_LOBBY_LOG_PREFIX : BINDING_SCENE_LOG_PREFIX;
-    const newChannel = {
-      binding: `${bindingPrefix}${tabName}`,
-      ptr: nextPtr,
-      auth: {
-        default: options.defaultAuth ?? PERM_READ_WRITE,
-        users: uid ? { [uid]: PERM_ALL } : {},
-      },
-    };
-
-    const body = serializeManifestBody({
-      ...(targetId === ROOT_MANIFEST_ID
-        ? {
-            roomAuth: target.roomAuth,
-            postmask: target.postmask,
-          }
-        : {
-            meta: {
-              scheme: target.scheme ?? SCHEME_SCENE,
-              name: target.name,
-              parents: target.parents,
-              extra: target.extraMeta,
-              auth: target.metaAuth ?? { default: PERM_READ_WRITE, users: {} },
-            },
-          }),
-      states: target.states.map((s) => ({ binding: s.binding, ptr: s.ptr, auth: s.auth })),
+    await persistManifestFrom(target, {
       channels: [
-        ...target.channels.map((c) => ({ binding: c.binding, ptr: c.ptr, auth: c.auth })),
-        newChannel,
+        ...target.channels.map(({ binding, ptr, auth }) => ({ binding, ptr, auth })),
+        {
+          binding: `${bindingPrefix}${tabName}`,
+          ptr: nextPtr,
+          auth: {
+            default: options.defaultAuth ?? PERM_READ_WRITE,
+            users: uid ? { [uid]: PERM_ALL } : {},
+          },
+        },
       ],
     });
-
-    await api.setManifest(roomId, targetId, body);
-    await reloadManifests();
     return formatAddress64(targetId, nextPtr);
   }
 
@@ -1909,102 +1997,19 @@ export function createRoomStore(roomId: string, api: AlhalteApi) {
   async function exportLog(
     options: ExportLogOptions = {},
   ): Promise<{ filename: string; mimeType: string; content: string }> {
-    const scope = options.scope ?? 'scene';
-    const format = options.format ?? 'html';
-    const targetSceneId = options.sceneManifestId
-      ? formatManifestId(options.sceneManifestId)
-      : activeScene?.manifestId ?? ROOT_MANIFEST_ID;
-
-    const toSceneExport = async (scene: SceneView): Promise<SceneExportInput> => {
-      const sceneCharSet = new Set(getScenePieceCharacterIds(scene));
-      const tabs = [...scene.localTabs, ...(scene.isLobby ? [] : globalTabs)].filter((t) => t.canRead);
-      const tabExports = [];
-      for (const tab of tabs) {
-        const msgs = await catchupChannel(tab.addrHex);
-        tabExports.push({
-          name: tab.name,
-          messages: msgs
-            .filter((m) => !m.deleted)
-            .map((m) => {
-              const matchedChar =
-                characters.find((c) => sceneCharSet.has(c.manifestId) && c.name === m.speaker) ??
-                characters.find((c) => c.name === m.speaker);
-              const iconUrl = matchedChar ? resolveCharacterIconUrl(matchedChar, api) || null : null;
-              return {
-                head: m.head,
-                timestamp: m.timestamp,
-                user_id: m.userId || '00000000000000000000000000000000',
-                speaker: m.speaker,
-                ...(iconUrl ? { icon_url: iconUrl } : {}),
-                content_ast: [{ type: 'Text', text: m.content } as GenerastNode],
-              };
-            }),
-        });
-      }
-      const firstTs = tabExports
-        .flatMap((t) => t.messages)
-        .reduce((min, m) => (m.timestamp < min ? m.timestamp : min), Number.MAX_SAFE_INTEGER);
-      return {
-        manifest_id: scene.manifestId,
-        name: scene.name,
-        parents: scene.parents,
-        first_message_timestamp: firstTs === Number.MAX_SAFE_INTEGER ? 0 : firstTs,
-        tabs: tabExports,
-      };
-    };
-
-    const charExports: CharacterExportInput[] = characters.map((c) => ({
-      manifest_id: c.manifestId,
-      name: c.name,
-      icon_url: resolveCharacterIconUrl(c, api) || null,
-    }));
-
-    if (scope === 'room') {
-      const sceneInputs = await Promise.all(scenes.map(toSceneExport));
-      if (format === 'toml') {
-        const tomlOut = stringifyToml({
-          room: {
-            room_id: roomId,
-            name: roomName,
-            scenes: sceneInputs,
-          },
-        });
-        return {
-          filename: `${roomName}-room.toml`,
-          mimeType: 'application/toml',
-          content: tomlOut,
-        };
-      }
-      const html = await exportRoomHtml({
-        room_id: roomId,
-        name: roomName,
-        scenes: sceneInputs,
-        characters: charExports,
-      });
-      return {
-        filename: `${roomName}-room.html`,
-        mimeType: 'text/html',
-        content: html,
-      };
-    }
-
-    const scene = scenes.find((s) => s.manifestId === targetSceneId) ?? activeScene;
-    if (!scene) throw new Error(`Scene ${targetSceneId} not found`);
-    const sceneInput = await toSceneExport(scene);
-    const exportBaseName = scene.name || (scene.isLobby ? roomName : scene.manifestId);
-    if (format === 'toml') {
-      return {
-        filename: `${exportBaseName}.toml`,
-        mimeType: 'application/toml',
-        content: stringifyToml({ scene: sceneInput }),
-      };
-    }
-    const html = await exportSceneHtml(sceneInput, charExports);
-    return {
-      filename: `${exportBaseName}.html`,
-      mimeType: 'text/html',
-      content: html,
-    };
+    return exportRoomOrSceneLog(
+      {
+        roomId,
+        roomName,
+        api,
+        scenes,
+        activeScene,
+        globalTabs,
+        characters,
+        catchupChannel,
+      },
+      options,
+    );
   }
 
   return {
@@ -2129,6 +2134,7 @@ export function createRoomStore(roomId: string, api: AlhalteApi) {
     renameScene,
     splitScenes,
     createCharacter,
+    updateCharacter,
     importCcfoliaCharacter,
     updateCharacterStatus,
     deleteCharacter,

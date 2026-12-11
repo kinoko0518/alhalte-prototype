@@ -350,11 +350,3 @@ export async function inspectCellarJargon(
   metaCache.set(cacheKey, resolved);
   return resolved;
 }
-
-/** Loads multiple official Jargon presets in pipeline order. */
-export async function loadJargonPresets(
-  presets: OfficialJargonId[],
-  fetchImpl: typeof fetch = globalThis.fetch,
-): Promise<JargonScript[]> {
-  return Promise.all(presets.map((p) => loadOfficialJargon(p, fetchImpl)));
-}

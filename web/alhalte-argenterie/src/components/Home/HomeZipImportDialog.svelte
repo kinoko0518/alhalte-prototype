@@ -333,14 +333,4 @@
     color: var(--np-color-error);
   }
 
-  .error-banner {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    padding: 12px 14px;
-    border-radius: var(--np-shape-corner-medium);
-    background: var(--np-color-error-container);
-    color: var(--np-color-on-error-container);
-    font-size: 0.875rem;
-  }
 </style>
