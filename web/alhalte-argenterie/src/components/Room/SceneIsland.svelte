@@ -1,6 +1,5 @@
 <script lang="ts">
   import {
-    Button,
     ButtonGroup,
     Card,
     Divider,
@@ -55,7 +54,7 @@
     bgmVolume = $bindable(70),
     bgmMuted = $bindable(false),
     backgroundPresets: _backgroundPresets = [],
-    onOpenRoomSettings,
+    onOpenRoomSettings: _onOpenRoomSettings,
     onOpenMetro,
     onOpenSceneSplit,
     onOpenAssetPicker,
@@ -281,14 +280,6 @@
   const canUseAssets = $derived(store.canUseAssets ?? Boolean(store.currentUser));
   const canPickSceneAsset = $derived(canWriteTabletop && canUseAssets);
 
-  const explicitSceneName = $derived(store.activeScene?.name?.trim() ?? '');
-  const ownerScenePillLabel = $derived(
-    explicitSceneName || store.roomName.trim() || '部屋設定',
-  );
-  const guestScenePillLabel = $derived(
-    explicitSceneName || store.roomName.trim(),
-  );
-
   const trackName = $derived.by(() => {
     const track = store.activeBgms[0];
     if (!track) return '再生中のBGMなし';
@@ -310,30 +301,6 @@
 </script>
 
 <aside class="scene-island-group" aria-label="シーン・ルーム操作">
-  <!-- Detached active scene name pill -->
-  {#if store.isRoomOwner || guestScenePillLabel}
-    <div
-      class={['scene-name-pill', store.isRoomOwner && 'scene-name-pill-owner']}
-      aria-label="現在のシーン"
-    >
-      {#if store.isRoomOwner}
-        <Button
-          variant="text"
-          size="s"
-          shape="round"
-          onclick={() => onOpenRoomSettings?.()}
-        >
-          {#snippet start()}
-            <Icon>tune</Icon>
-          {/snippet}
-          {ownerScenePillLabel}
-        </Button>
-      {:else}
-        <span class="scene-name-text">{guestScenePillLabel}</span>
-      {/if}
-    </div>
-  {/if}
-
   <!-- Main horizontal pill with 4 IconButtons -->
   <div class="scene-main-pill">
     <IconButton
@@ -597,31 +564,6 @@
     display: flex;
     align-items: center;
     gap: 0.5rem;
-  }
-
-  .scene-name-pill {
-    display: inline-flex;
-    align-items: center;
-    background-color: var(--np-color-surface-container-high);
-    color: var(--np-color-on-surface);
-    border-radius: var(--np-shape-corner-full);
-    box-shadow: var(--np-elevation-2);
-    min-height: 2.75rem;
-    max-width: 14rem;
-    overflow: hidden;
-  }
-
-  .scene-name-pill:not(.scene-name-pill-owner) {
-    padding: 0 1rem;
-    user-select: none;
-  }
-
-  .scene-name-text {
-    font-size: 0.875rem;
-    font-weight: 600;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
   }
 
   .scene-main-pill {

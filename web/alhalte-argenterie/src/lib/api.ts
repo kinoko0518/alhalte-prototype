@@ -10,6 +10,7 @@ import type {
   OwnedTin,
   RegisterPayload,
   RequirementResponse,
+  RoomMember,
   RoomSummary,
   SessionInfo,
   SnapshotItem,
@@ -625,6 +626,18 @@ export class AlhalteApi {
       }
       return item;
     });
+  }
+
+  /** `GET {base}/banquette/{room}/members` */
+  async listRoomMembers(roomId: string): Promise<RoomMember[]> {
+    const parsed = await this.getToml(`/banquette/${encodeURIComponent(roomId)}/members`);
+    const list = Array.isArray(parsed.members) ? (parsed.members as TomlRecord[]) : [];
+    return list
+      .map((item) => ({
+        user_id: String(item.user_id ?? '').trim().toLowerCase(),
+        active: Boolean(item.active),
+      }))
+      .filter((m) => m.user_id.length > 0);
   }
 
   /** Synchronous URL builder for `GET {base}/banquette/{room}/backup`. */

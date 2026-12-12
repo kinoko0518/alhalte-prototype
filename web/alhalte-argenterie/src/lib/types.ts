@@ -50,6 +50,12 @@ export interface RoomSummary {
   room_meta: string;
 }
 
+/** Room member presence entry returned by `GET /banquette/{room}/members`. */
+export interface RoomMember {
+  user_id: string;
+  active: boolean;
+}
+
 /** Owned content-addressed blob metadata returned by `GET /cellar/list`. */
 export interface OwnedTin {
   tin_id: string;

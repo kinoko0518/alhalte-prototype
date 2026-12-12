@@ -110,6 +110,7 @@ import type {
   LogTabRef,
   ManifestResourceEntry,
   ParsedManifest,
+  RoomMember,
   RoomRolePreset,
   SceneView,
   SessionInfo,
@@ -285,6 +286,8 @@ export function createRoomStore(roomId: string, api: AlhalteApi) {
   let stateCache = $state<Record<string, StateCacheEntry>>({});
   let channelCache = $state<Record<string, ChannelCacheEntry>>({});
   let userProfiles = $state<Record<string, UserProfile>>({});
+  let roomMembers = $state<RoomMember[]>([]);
+  let roomMembersLoaded = $state(false);
   const snapshotCache = new Map<string, Record<string, string>>();
   let activeSceneId = $state<string>(ROOT_MANIFEST_ID);
   let activeTabAddr = $state<string>('');
@@ -534,6 +537,10 @@ export function createRoomStore(roomId: string, api: AlhalteApi) {
 
   const roomMemberUserIds = $derived.by<string[]>(() => {
     const ids = new Set<string>();
+    for (const member of roomMembers) {
+      const norm = member.user_id.trim().toLowerCase();
+      if (norm) ids.add(norm);
+    }
     if (rootManifest?.roomAuth?.users) {
       for (const uid of Object.keys(rootManifest.roomAuth.users)) {
         const norm = uid.trim().toLowerCase();
@@ -552,6 +559,13 @@ export function createRoomStore(roomId: string, api: AlhalteApi) {
     }
     return [...ids];
   });
+
+  const activeRoomMemberUserIds = $derived.by<string[]>(() =>
+    roomMembers
+      .filter((m) => m.active)
+      .map((m) => m.user_id.trim().toLowerCase())
+      .filter((id) => id.length > 0),
+  );
 
   // -------------------------------------------------------------------------
   // Internal Helpers
@@ -818,6 +832,7 @@ export function createRoomStore(roomId: string, api: AlhalteApi) {
         currentUser = null;
       }
       await reloadManifests();
+      void refreshRoomMembers();
 
       connectNotify();
       attachLifecycleListeners();
@@ -843,6 +858,37 @@ export function createRoomStore(roomId: string, api: AlhalteApi) {
       throttled.flush();
     }
     panelThrottleMap.clear();
+  }
+
+  async function refreshRoomMembers(): Promise<RoomMember[]> {
+    if (typeof api.listRoomMembers !== 'function') {
+      return roomMembers;
+    }
+    try {
+      const list = await api.listRoomMembers(roomId);
+      roomMembers = list;
+      roomMembersLoaded = true;
+      const missingIds = list
+        .map((m) => m.user_id)
+        .filter((uid) => uid && !(uid in userProfiles));
+      if (missingIds.length > 0 && typeof api.resolveUsers === 'function') {
+        try {
+          const profiles = await api.resolveUsers(missingIds);
+          if (profiles.length > 0) {
+            const next = { ...userProfiles };
+            for (const p of profiles) {
+              next[p.user_id.toLowerCase()] = p;
+            }
+            userProfiles = next;
+          }
+        } catch {
+          // Non-fatal if profile batch resolution fails
+        }
+      }
+      return list;
+    } catch {
+      return roomMembers;
+    }
   }
 
   async function refreshState(addrHex: string): Promise<void> {
@@ -2039,6 +2085,15 @@ export function createRoomStore(roomId: string, api: AlhalteApi) {
     get roomMemberUserIds() {
       return roomMemberUserIds;
     },
+    get roomMembers() {
+      return roomMembers;
+    },
+    get roomMembersLoaded() {
+      return roomMembersLoaded;
+    },
+    get activeRoomMemberUserIds() {
+      return activeRoomMemberUserIds;
+    },
     get activeBgms() {
       return activeBgms;
     },
@@ -2085,6 +2140,7 @@ export function createRoomStore(roomId: string, api: AlhalteApi) {
     setActiveScene,
     setActiveTab,
     catchupChannel,
+    refreshRoomMembers,
     refreshState,
     sendMessage,
     editMessage,

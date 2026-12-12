@@ -9,9 +9,9 @@
     ListItem,
     MenuItem,
     TextField,
-  } from 'noph-ui';
-  import { Icon } from 'noph-ui/icons';
-  import { AlhalteApiError, type AlhalteApi } from '../../lib/api';
+  } from "noph-ui";
+  import { Icon } from "noph-ui/icons";
+  import { AlhalteApiError, type AlhalteApi } from "../../lib/api";
   import {
     OFFICIAL_JARGON_IDS,
     inspectCellarJargon,
@@ -19,7 +19,7 @@
     isOfficialJargonId,
     type JargonScriptMeta,
     type OfficialJargonId,
-  } from '../../lib/jargon';
+  } from "../../lib/jargon";
   import {
     PERM_ALL,
     PERM_OWNERSHIP,
@@ -28,9 +28,9 @@
     detectRolePreset,
     rolePresetValues,
     type RoomStore,
-  } from '../../lib/roomStore.svelte';
-  import type { AuthMap, RoomRolePreset, UserProfile } from '../../lib/types';
-  import AdaptiveMenu from '../ui/AdaptiveMenu.svelte';
+  } from "../../lib/roomStore.svelte";
+  import type { AuthMap, RoomRolePreset, UserProfile } from "../../lib/types";
+  import AdaptiveMenu from "../ui/AdaptiveMenu.svelte";
 
   interface Props {
     open?: boolean;
@@ -40,20 +40,24 @@
   }
 
   type JargonListItem =
-    | { key: string; kind: 'preset'; id: OfficialJargonId }
-    | { key: string; kind: 'custom'; tin: string; name?: string };
+    | { key: string; kind: "preset"; id: OfficialJargonId }
+    | { key: string; kind: "custom"; tin: string; name?: string };
 
   const OFFICIAL_IDS: readonly OfficialJargonId[] = OFFICIAL_JARGON_IDS;
 
-  const ROLE_LABELS: Record<RoomRolePreset | 'custom', string> = {
-    gm: 'GM',
-    pl: 'PL',
-    spectator: '観戦',
-    omniscient: '神視点観戦',
-    custom: 'カスタム',
+  const ROLE_LABELS: Record<
+    RoomRolePreset | "custom" | "room_default",
+    string
+  > = {
+    gm: "GM",
+    pl: "PL",
+    spectator: "観戦",
+    omniscient: "神視点観戦",
+    custom: "カスタム",
+    room_default: "部屋の既定",
   };
 
-  const DEFAULT_ROLE_TARGET = '__default__';
+  const DEFAULT_ROLE_TARGET = "__default__";
 
   let { open = $bindable(false), store, api, onClose }: Props = $props();
 
@@ -68,7 +72,7 @@
 
   // Add user nested dialog state
   let addUserDialogOpen = $state(false);
-  let lookupUsername = $state('');
+  let lookupUsername = $state("");
   let lookupLoading = $state(false);
   let lookupResult = $state<UserProfile | null>(null);
   let lookupError = $state<string | null>(null);
@@ -98,24 +102,27 @@
     const uids = new Set<string>([
       ...Object.keys(rAuthMap.users),
       ...Object.keys(postmaskMap.users),
+      ...(store.roomMembers ?? []).map((m) => m.user_id),
     ]);
-    return [...uids]
-      .sort()
-      .map((uid) => {
-        const r = rAuthMap.users[uid] ?? rAuthMap.default;
-        const p = postmaskMap.users[uid] ?? postmaskMap.default;
-        const preset = detectRolePreset(r, p);
-        const isOwner = (r & PERM_OWNERSHIP) !== 0;
-        const profile = store.userProfiles[uid] ?? resolvedUsers[uid];
-        return {
-          userId: uid,
-          rAuth: r,
-          postmask: p,
-          preset,
-          isOwner,
-          profile,
-        };
-      });
+    return [...uids].sort().map((uid) => {
+      const hasOverride = uid in rAuthMap.users || uid in postmaskMap.users;
+      const r = rAuthMap.users[uid] ?? rAuthMap.default;
+      const p = postmaskMap.users[uid] ?? postmaskMap.default;
+      const preset: RoomRolePreset | "custom" | "room_default" = hasOverride
+        ? detectRolePreset(r, p)
+        : "room_default";
+      const isOwner = hasOverride && (r & PERM_OWNERSHIP) !== 0;
+      const profile = store.userProfiles[uid] ?? resolvedUsers[uid];
+      return {
+        userId: uid,
+        rAuth: r,
+        postmask: p,
+        hasOverride,
+        preset,
+        isOwner,
+        profile,
+      };
+    });
   });
 
   const ownerCount = $derived(
@@ -125,10 +132,20 @@
   const jargonItems = $derived.by<JargonListItem[]>(() =>
     store.activeJargonExtensions.map((entry) =>
       isOfficialJargonId(entry)
-        ? { key: `preset:${entry}`, kind: 'preset', id: entry }
-        : { key: `custom:${entry}`, kind: 'custom', tin: entry, name: customTinNames[entry] },
+        ? { key: `preset:${entry}`, kind: "preset", id: entry }
+        : {
+            key: `custom:${entry}`,
+            kind: "custom",
+            tin: entry,
+            name: customTinNames[entry],
+          },
     ),
   );
+
+  $effect(() => {
+    if (!open) return;
+    void store.refreshRoomMembers?.();
+  });
 
   $effect(() => {
     if (!open) return;
@@ -167,7 +184,7 @@
         });
     }
     for (const item of jargonItems) {
-      if (item.kind !== 'custom') continue;
+      if (item.kind !== "custom") continue;
       if (item.key in jargonMetas) continue;
       void inspectCellarJargon(item.tin, api, item.name)
         .then((meta) => {
@@ -185,7 +202,9 @@
     roleMenuOpen = true;
   }
 
-  async function handleSelectDefaultRole(preset: RoomRolePreset): Promise<void> {
+  async function handleSelectDefaultRole(
+    preset: RoomRolePreset,
+  ): Promise<void> {
     roleMenuOpen = false;
     busy = true;
     errorMessage = null;
@@ -194,27 +213,36 @@
       const nextRUsers = { ...rAuthMap.users };
       const nextPUsers = { ...postmaskMap.users };
       // Ensure at least one room owner exists
-      const anyOwner = Object.values(nextRUsers).some((v) => (v & PERM_OWNERSHIP) !== 0);
+      const anyOwner = Object.values(nextRUsers).some(
+        (v) => (v & PERM_OWNERSHIP) !== 0,
+      );
       if (!anyOwner && store.currentUserId) {
         nextRUsers[store.currentUserId.toLowerCase()] = PERM_ALL;
-        nextPUsers[store.currentUserId.toLowerCase()] = rolePresetValues('gm').postmask;
+        nextPUsers[store.currentUserId.toLowerCase()] =
+          rolePresetValues("gm").postmask;
       }
       await store.updateRoomAuth({
         rAuth: { default: rAuth, users: nextRUsers },
         postmask: { default: postmask, users: nextPUsers },
       });
     } catch (err) {
-      errorMessage = err instanceof Error ? err.message : 'デフォルト権限の更新に失敗しました';
+      errorMessage =
+        err instanceof Error
+          ? err.message
+          : "デフォルト権限の更新に失敗しました";
     } finally {
       busy = false;
     }
   }
 
-  async function handleSetUserRole(userId: string, preset: RoomRolePreset): Promise<void> {
+  async function handleSetUserRole(
+    userId: string,
+    preset: RoomRolePreset,
+  ): Promise<void> {
     roleMenuOpen = false;
     const target = userPermissionEntries.find((u) => u.userId === userId);
-    if (target?.isOwner && preset !== 'gm' && ownerCount <= 1) {
-      errorMessage = '部屋のオーナー権限（GM）を0人にすることはできません';
+    if (target?.isOwner && preset !== "gm" && ownerCount <= 1) {
+      errorMessage = "部屋のオーナー権限（GM）を0人にすることはできません";
       return;
     }
 
@@ -223,31 +251,43 @@
     try {
       await store.setUserRole(userId, preset);
     } catch (err) {
-      errorMessage = err instanceof Error ? err.message : 'ユーザ権限の更新に失敗しました';
+      errorMessage =
+        err instanceof Error ? err.message : "ユーザ権限の更新に失敗しました";
     } finally {
       busy = false;
     }
   }
 
-  async function handleSelectRole(preset: RoomRolePreset): Promise<void> {
+  async function handleSelectRole(
+    preset: RoomRolePreset | "room_default",
+  ): Promise<void> {
     if (!activeRoleTarget) return;
     if (activeRoleTarget === DEFAULT_ROLE_TARGET) {
+      if (preset === "room_default") return;
       await handleSelectDefaultRole(preset);
+    } else if (preset === "room_default") {
+      roleMenuOpen = false;
+      await handleRemoveUser(activeRoleTarget);
     } else {
       await handleSetUserRole(activeRoleTarget, preset);
     }
   }
 
-  const activeRolePreset = $derived.by<RoomRolePreset | 'custom' | null>(() => {
+  const activeRolePreset = $derived.by<
+    RoomRolePreset | "custom" | "room_default" | null
+  >(() => {
     if (!activeRoleTarget) return null;
     if (activeRoleTarget === DEFAULT_ROLE_TARGET) return defaultRolePreset;
-    return userPermissionEntries.find((u) => u.userId === activeRoleTarget)?.preset ?? null;
+    return (
+      userPermissionEntries.find((u) => u.userId === activeRoleTarget)
+        ?.preset ?? null
+    );
   });
 
   async function handleRemoveUser(userId: string): Promise<void> {
     const target = userPermissionEntries.find((u) => u.userId === userId);
     if (target?.isOwner && ownerCount <= 1) {
-      errorMessage = '最後のオーナーを権限一覧から削除することはできません';
+      errorMessage = "最後のオーナーを権限一覧から削除することはできません";
       return;
     }
 
@@ -263,21 +303,22 @@
         postmask: { default: postmaskMap.default, users: nextPUsers },
       });
     } catch (err) {
-      errorMessage = err instanceof Error ? err.message : 'ユーザの削除に失敗しました';
+      errorMessage =
+        err instanceof Error ? err.message : "ユーザの削除に失敗しました";
     } finally {
       busy = false;
     }
   }
 
   function openAddUserDialog(): void {
-    lookupUsername = '';
+    lookupUsername = "";
     lookupResult = null;
     lookupError = null;
     addUserDialogOpen = true;
   }
 
   async function runUserLookup(rawName: string): Promise<void> {
-    const clean = rawName.trim().replace(/^@+/, '').toLowerCase();
+    const clean = rawName.trim().replace(/^@+/, "").toLowerCase();
     if (!clean) {
       lookupResult = null;
       lookupError = null;
@@ -295,11 +336,13 @@
     } catch (err) {
       lookupResult = null;
       if (err instanceof AlhalteApiError && err.status === 404) {
-        lookupError = '該当するユーザが見つかりません';
+        lookupError = "該当するユーザが見つかりません";
       } else if (err instanceof AlhalteApiError && err.status === 400) {
-        lookupError = 'ユーザ名は小文字英数字と _（3〜32文字）で入力してください';
+        lookupError =
+          "ユーザ名は小文字英数字と _（3〜32文字）で入力してください";
       } else {
-        lookupError = err instanceof Error ? err.message : 'ユーザ検索に失敗しました';
+        lookupError =
+          err instanceof Error ? err.message : "ユーザ検索に失敗しました";
       }
     } finally {
       lookupLoading = false;
@@ -310,7 +353,7 @@
     lookupResult = null;
     lookupError = null;
     if (lookupDebounceTimer) clearTimeout(lookupDebounceTimer);
-    const clean = lookupUsername.trim().replace(/^@+/, '').toLowerCase();
+    const clean = lookupUsername.trim().replace(/^@+/, "").toLowerCase();
     if (/^[a-z0-9_]{3,32}$/.test(clean)) {
       lookupDebounceTimer = setTimeout(() => {
         void runUserLookup(clean);
@@ -323,23 +366,29 @@
     busy = true;
     errorMessage = null;
     try {
-      await store.setUserRole(lookupResult.user_id, 'pl');
+      await store.setUserRole(lookupResult.user_id, "pl");
       addUserDialogOpen = false;
     } catch (err) {
-      lookupError = err instanceof Error ? err.message : 'ユーザの追加に失敗しました';
+      lookupError =
+        err instanceof Error ? err.message : "ユーザの追加に失敗しました";
     } finally {
       busy = false;
     }
   }
 
-  async function persistJargonItems(nextItems: JargonListItem[]): Promise<void> {
+  async function persistJargonItems(
+    nextItems: JargonListItem[],
+  ): Promise<void> {
     busy = true;
     errorMessage = null;
     try {
-      const extensions = nextItems.map((item) => (item.kind === 'preset' ? item.id : item.tin));
+      const extensions = nextItems.map((item) =>
+        item.kind === "preset" ? item.id : item.tin,
+      );
       await store.setRoomJargonExtensions(extensions);
     } catch (err) {
-      errorMessage = err instanceof Error ? err.message : 'Jargon 設定の保存に失敗しました';
+      errorMessage =
+        err instanceof Error ? err.message : "Jargon 設定の保存に失敗しました";
     } finally {
       busy = false;
     }
@@ -347,12 +396,12 @@
 
   async function handleAddOfficialJargon(id: OfficialJargonId): Promise<void> {
     officialJargonMenuOpen = false;
-    if (jargonItems.some((item) => item.kind === 'preset' && item.id === id)) {
+    if (jargonItems.some((item) => item.kind === "preset" && item.id === id)) {
       return;
     }
     await persistJargonItems([
       ...jargonItems,
-      { key: `preset:${id}`, kind: 'preset', id },
+      { key: `preset:${id}`, kind: "preset", id },
     ]);
   }
 
@@ -387,16 +436,28 @@
         ...customTinNames,
         [res.tin_id]: file.name,
       };
-      if (!jargonItems.some((item) => item.kind === 'custom' && item.tin === res.tin_id)) {
+      if (
+        !jargonItems.some(
+          (item) => item.kind === "custom" && item.tin === res.tin_id,
+        )
+      ) {
         await persistJargonItems([
           ...jargonItems,
-          { key: `custom:${res.tin_id}`, kind: 'custom', tin: res.tin_id, name: file.name },
+          {
+            key: `custom:${res.tin_id}`,
+            kind: "custom",
+            tin: res.tin_id,
+            name: file.name,
+          },
         ]);
       }
     } catch (err) {
-      errorMessage = err instanceof Error ? err.message : 'Luau スクリプトのアップロードに失敗しました';
+      errorMessage =
+        err instanceof Error
+          ? err.message
+          : "Luau スクリプトのアップロードに失敗しました";
     } finally {
-      input.value = '';
+      input.value = "";
       busy = false;
     }
   }
@@ -430,7 +491,12 @@
     <section class="settings-section">
       <div class="section-header-inline">
         <h3 class="section-title">権限</h3>
-        <Button type="button" variant="tonal" disabled={busy} onclick={openAddUserDialog}>
+        <Button
+          type="button"
+          variant="tonal"
+          disabled={busy}
+          onclick={openAddUserDialog}
+        >
           {#snippet start()}<Icon>person_add</Icon>{/snippet}
           ユーザの追加
         </Button>
@@ -456,7 +522,10 @@
                 size="s"
                 disabled={busy}
                 onclick={(e) =>
-                  openRoleMenu(DEFAULT_ROLE_TARGET, e.currentTarget as HTMLElement)}
+                  openRoleMenu(
+                    DEFAULT_ROLE_TARGET,
+                    e.currentTarget as HTMLElement,
+                  )}
               >
                 {ROLE_LABELS[defaultRolePreset]}
                 {#snippet end()}<Icon>arrow_drop_down</Icon>{/snippet}
@@ -476,7 +545,11 @@
                 />
               {:else}
                 <span class="user-avatar-fallback">
-                  {(entry.profile?.dispname || entry.profile?.username || entry.userId)
+                  {(
+                    entry.profile?.dispname ||
+                    entry.profile?.username ||
+                    entry.userId
+                  )
                     .slice(0, 1)
                     .toUpperCase()}
                 </span>
@@ -484,7 +557,9 @@
             {/snippet}
             {entry.profile?.dispname || entry.profile?.username || entry.userId}
             {#snippet supportingText()}
-              {entry.profile?.username ? `@${entry.profile.username}` : entry.userId}
+              {entry.profile?.username
+                ? `@${entry.profile.username}`
+                : entry.userId}
             {/snippet}
             {#snippet end()}
               <div class="user-row-actions">
@@ -502,8 +577,10 @@
                 <IconButton
                   type="button"
                   variant="text"
-                  aria-label="ユーザ権限を削除"
-                  disabled={busy || (entry.isOwner && ownerCount <= 1)}
+                  aria-label="部屋の既定に戻す"
+                  disabled={busy ||
+                    !entry.hasOverride ||
+                    (entry.isOwner && ownerCount <= 1)}
                   onclick={() => handleRemoveUser(entry.userId)}
                 >
                   <Icon>delete</Icon>
@@ -522,7 +599,9 @@
       <div class="section-header-inline">
         <div>
           <h3 class="section-title">Jargon</h3>
-          <span class="section-subtitle">上から順にチャット評価パイプラインへ適用されます</span>
+          <span class="section-subtitle"
+            >上から順にチャット評価パイプラインへ適用されます</span
+          >
         </div>
         <div class="jargon-add-actions">
           <Button
@@ -564,7 +643,9 @@
       >
         {#each OFFICIAL_IDS as id (id)}
           {@const meta = jargonMetas[`preset:${id}`]}
-          {@const alreadyAdded = jargonItems.some((item) => item.kind === 'preset' && item.id === id)}
+          {@const alreadyAdded = jargonItems.some(
+            (item) => item.kind === "preset" && item.id === id,
+          )}
           <MenuItem
             disabled={alreadyAdded}
             onclick={() => handleAddOfficialJargon(id)}
@@ -611,14 +692,17 @@
                   </span>
                 </div>
               {/snippet}
-              {#if item.kind === 'preset'}
+              {#if item.kind === "preset"}
                 {meta?.label ?? item.id}
               {:else}
-                {meta?.label ?? item.name ?? meta?.name ?? `カスタム Jargon (${item.tin.slice(0, 10)}...)`}
+                {meta?.label ??
+                  item.name ??
+                  meta?.name ??
+                  `カスタム Jargon (${item.tin.slice(0, 10)}...)`}
               {/if}
               {#snippet supportingText()}
-                {#if item.kind === 'preset'}
-                  {meta?.description ?? ''}
+                {#if item.kind === "preset"}
+                  {meta?.description ?? ""}
                 {:else}
                   {meta?.description ?? `tin: ${item.tin}`}
                 {/if}
@@ -654,32 +738,42 @@
     placement="bottom-end"
   >
     {#if activeRoleTarget}
+      {#if activeRoleTarget !== DEFAULT_ROLE_TARGET}
+        <MenuItem
+          role="menuitemradio"
+          selected={activeRolePreset === "room_default"}
+          onclick={() => handleSelectRole("room_default")}
+        >
+          部屋の既定
+        </MenuItem>
+        <Divider />
+      {/if}
       <MenuItem
         role="menuitemradio"
-        selected={activeRolePreset === 'gm'}
-        onclick={() => handleSelectRole('gm')}
+        selected={activeRolePreset === "gm"}
+        onclick={() => handleSelectRole("gm")}
       >
         GM
       </MenuItem>
       <MenuItem
         role="menuitemradio"
-        selected={activeRolePreset === 'pl'}
-        onclick={() => handleSelectRole('pl')}
+        selected={activeRolePreset === "pl"}
+        onclick={() => handleSelectRole("pl")}
       >
         PL
       </MenuItem>
       <Divider />
       <MenuItem
         role="menuitemradio"
-        selected={activeRolePreset === 'spectator'}
-        onclick={() => handleSelectRole('spectator')}
+        selected={activeRolePreset === "spectator"}
+        onclick={() => handleSelectRole("spectator")}
       >
         観戦
       </MenuItem>
       <MenuItem
         role="menuitemradio"
-        selected={activeRolePreset === 'omniscient'}
-        onclick={() => handleSelectRole('omniscient')}
+        selected={activeRolePreset === "omniscient"}
+        onclick={() => handleSelectRole("omniscient")}
       >
         神視点観戦
       </MenuItem>
@@ -729,7 +823,9 @@
           />
         {:else}
           <div class="user-avatar-fallback">
-            {(lookupResult.dispname || lookupResult.username).slice(0, 1).toUpperCase()}
+            {(lookupResult.dispname || lookupResult.username)
+              .slice(0, 1)
+              .toUpperCase()}
           </div>
         {/if}
         <div class="matched-user-meta">

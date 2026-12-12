@@ -80,11 +80,30 @@
     return heads.length > 0 ? heads : resolvedScenes;
   });
 
+  $effect(() => {
+    if (open) {
+      void store?.refreshRoomMembers?.();
+    }
+  });
+
   const resolvedUsers = $derived.by<UserProfile[]>(() => {
     if (propUsers && propUsers.length > 0) {
       return propUsers;
     }
     if (!store) return [];
+
+    // Use live active members from `GET /banquette/{room}/members` when available.
+    if (store.roomMembersLoaded) {
+      return (store.activeRoomMemberUserIds ?? []).map(
+        (uid) =>
+          store.userProfiles[uid] ?? {
+            user_id: uid,
+            username: uid.slice(0, 8),
+            dispname: uid.slice(0, 8),
+          },
+      );
+    }
+
     const idSet = new Set<string>();
     for (const uid of store.roomMemberUserIds ?? []) {
       if (uid) idSet.add(uid);

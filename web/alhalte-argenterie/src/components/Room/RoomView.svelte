@@ -1,6 +1,6 @@
 <script lang="ts">
   import { onDestroy, onMount } from 'svelte';
-  import { Button, Dialog, IconButton, LinearProgress, List, ListItem, Snackbar } from 'noph-ui';
+  import { Button, Dialog, Divider, IconButton, LinearProgress, List, ListItem, MenuItem, Snackbar } from 'noph-ui';
   import { Icon } from 'noph-ui/icons';
   import { AlhalteApi } from '../../lib/api';
   import {
@@ -22,6 +22,7 @@
   import type { BackgroundImage, CharacterView, FieldPanelItem, FieldPieceItem } from '../../lib/types';
   import { useVisualViewport } from '../../utils/viewport.svelte';
   import AccountSettingsDialog from '../Home/AccountSettingsDialog.svelte';
+  import AdaptiveMenu from '../ui/AdaptiveMenu.svelte';
   import AssetPickerModal from './AssetPickerModal.svelte';
   import CharacterEditModal from './CharacterEditModal.svelte';
   import CharacterIsland from './CharacterIsland.svelte';
@@ -58,6 +59,9 @@
   let audioEl = $state<HTMLAudioElement | undefined>(undefined);
 
   // Modals & Popovers
+  let roomMenuOpen = $state(false);
+  let roomMenuAnchorEl = $state<HTMLElement | undefined>(undefined);
+  let wasRoomMenuOpenOnDown = false;
   let accountSettingsOpen = $state(false);
   let roomSettingsOpen = $state(false);
   let sceneSplitOpen = $state(false);
@@ -110,6 +114,21 @@
 
   const roomUsers = $derived(Object.values(store.userProfiles));
   const placedCharIdSet = $derived(new Set(getScenePieceCharacterIds(store.activeScene)));
+  const roomPillLabel = $derived(store.roomName.trim() || 'Alhalte Room');
+
+  function handleRoomPillPointerDown(): void {
+    wasRoomMenuOpenOnDown = roomMenuOpen;
+  }
+
+  function handleRoomPillClick(): void {
+    if (wasRoomMenuOpenOnDown) {
+      wasRoomMenuOpenOnDown = false;
+      roomMenuOpen = false;
+      return;
+    }
+    wasRoomMenuOpenOnDown = false;
+    roomMenuOpen = true;
+  }
 
   $effect(() => {
     if (audioEl) {
@@ -435,6 +454,22 @@
 
     <div class="island-layer">
       <div class="island-top-left">
+        <div class="room-menu-pill" aria-label="ルームメニュー">
+          <Button
+            bind:element={roomMenuAnchorEl}
+            variant="text"
+            size="s"
+            shape="round"
+            onpointerdown={handleRoomPillPointerDown}
+            onclick={handleRoomPillClick}
+          >
+            <span class="room-menu-pill-label">{roomPillLabel}</span>
+            {#snippet end()}
+              <Icon>expand_more</Icon>
+            {/snippet}
+          </Button>
+        </div>
+
         <CharacterIsland
           {store}
           {api}
@@ -553,6 +588,45 @@
       await store.renameScene(store.activeSceneId, nextName);
     }}
   />
+
+  <AdaptiveMenu
+    bind:open={roomMenuOpen}
+    anchor={roomMenuAnchorEl}
+    portrait={isPortrait}
+    headline={roomPillLabel}
+    placement="bottom-start"
+    options={{ offset: 6, estimatedWidth: 200, estimatedHeight: 120 }}
+  >
+    {#if store.isRoomOwner}
+      <MenuItem
+        onclick={() => {
+          roomMenuOpen = false;
+          roomSettingsOpen = true;
+        }}
+      >
+        {#snippet start()}
+          <Icon>tune</Icon>
+        {/snippet}
+        部屋設定
+      </MenuItem>
+      <Divider />
+    {/if}
+    <MenuItem
+      onclick={() => {
+        roomMenuOpen = false;
+        if (onNavigateHome) {
+          onNavigateHome();
+        } else if (typeof window !== 'undefined') {
+          window.location.assign('/');
+        }
+      }}
+    >
+      {#snippet start()}
+        <Icon>home</Icon>
+      {/snippet}
+      ホームに戻る
+    </MenuItem>
+  </AdaptiveMenu>
 
   <RoomSettingsModal
     bind:open={roomSettingsOpen}
@@ -790,7 +864,35 @@
     position: absolute;
     top: 16px;
     left: 16px;
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 0.75rem;
+    pointer-events: none;
+  }
+
+  .island-top-left > :global(*) {
     pointer-events: auto;
+  }
+
+  .room-menu-pill {
+    display: inline-flex;
+    align-items: center;
+    background-color: var(--np-color-surface-container-high);
+    color: var(--np-color-on-surface);
+    border-radius: var(--np-shape-corner-full);
+    box-shadow: var(--np-elevation-2);
+    min-height: 2.75rem;
+    max-width: min(16rem, calc(100vw - 14rem));
+    overflow: hidden;
+  }
+
+  .room-menu-pill-label {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    max-width: 11.5rem;
+    display: inline-block;
   }
 
   .island-top-right {
