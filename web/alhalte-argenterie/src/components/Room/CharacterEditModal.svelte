@@ -496,7 +496,7 @@
       <div class="standing-picker-wrap">
         <Card
           variant="outlined"
-          class="standing-picture-card"
+          class="standing-picture-card alht-media-card"
           aria-label="立ち絵を選択"
           onclick={() => {
             if (!busy && canUseAssets) openAssetPicker({ kind: "picture" });
@@ -546,7 +546,7 @@
           <div class="icon-picker-wrap">
             <Card
               variant="outlined"
-              class="icon-image-picker-card"
+              class="icon-image-picker-card alht-media-card"
               aria-label="アイコン画像を選択"
               onclick={() => {
                 if (!busy && canUseAssets) openAssetPicker({ kind: "icon" });
@@ -851,7 +851,7 @@
       <IconButton
         type="button"
         variant="text"
-        class="char-delete-icon-btn"
+        class="char-delete-icon-btn alht-destructive-icon-btn"
         aria-label="キャラクターを削除"
         disabled={busy}
         onclick={() => (deleteConfirmOpen = true)}
@@ -898,7 +898,7 @@
     <Button
       type="button"
       variant="filled"
-      class="char-delete-confirm-btn"
+      class="alht-destructive-btn"
       disabled={busy}
       onclick={handleConfirmDelete}
     >
@@ -926,17 +926,10 @@
 
   :global(.char-delete-icon-btn) {
     margin-inline-end: auto;
-    color: var(--np-color-error);
-    --np-icon-button-icon-color: var(--np-color-error);
   }
 
   :global(.char-delete-dialog-icon) {
     color: var(--np-color-error);
-  }
-
-  :global(.char-delete-confirm-btn) {
-    --np-filled-button-container-color: var(--np-color-error);
-    --np-filled-button-label-text-color: var(--np-color-on-error);
   }
 
   .char-edit-body {
@@ -976,21 +969,8 @@
     width: 100%;
     height: 100%;
     min-height: 14rem;
-    overflow: hidden;
     border-radius: var(--np-shape-corner-large, 16px);
-    background: var(--np-color-surface-container-low);
     --np-outlined-card-container-shape: var(--np-shape-corner-large, 16px);
-    --np-outlined-card-container-color: var(--np-color-surface-container-low);
-  }
-
-  :global(.standing-picture-card .np-card-content) {
-    margin: 0;
-    width: 100%;
-    height: 100%;
-    min-width: 100%;
-    display: flex;
-    align-items: center;
-    justify-content: center;
   }
 
   .standing-preview-img {
@@ -1014,44 +994,9 @@
     text-align: center;
   }
 
-  .corner-clear-badge {
-    position: absolute;
-    top: 0;
-    right: 0;
-    transform: translate(35%, -35%);
-    z-index: 2;
-    width: 1.5rem;
-    height: 1.5rem;
-    padding: 0;
-    border-radius: var(--np-shape-corner-full);
-    border: 2px solid var(--np-color-surface-container-high);
-    background: var(--np-color-secondary-container);
-    color: var(--np-color-on-secondary-container);
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    cursor: pointer;
-    box-shadow: 0 1px 3px rgba(0, 0, 0, 0.22);
-    transition:
-      background-color var(--np-motion-expressive-fast-effects, 150ms ease),
-      transform var(--np-motion-expressive-fast-spatial, 180ms ease);
-  }
-
-  .corner-clear-badge:hover:not(:disabled) {
-    background: var(--np-color-error-container);
-    color: var(--np-color-on-error-container);
-    transform: translate(35%, -35%) scale(1.08);
-  }
-
   .corner-clear-badge:disabled {
     opacity: 0.5;
     cursor: default;
-  }
-
-  .corner-clear-badge :global(.np-icon) {
-    font-size: 0.9375rem;
-    width: 0.9375rem;
-    height: 0.9375rem;
   }
 
   .hero-fields-col {
@@ -1087,19 +1032,7 @@
   :global(.icon-image-picker-card) {
     width: 3.5rem;
     height: 3.5rem;
-    overflow: hidden;
     border-radius: var(--np-shape-corner-medium);
-    background: var(--np-color-surface-container-low);
-  }
-
-  :global(.icon-image-picker-card .np-card-content) {
-    margin: 0;
-    width: 100%;
-    height: 100%;
-    min-width: 100%;
-    display: flex;
-    align-items: center;
-    justify-content: center;
   }
 
   .icon-picker-img {

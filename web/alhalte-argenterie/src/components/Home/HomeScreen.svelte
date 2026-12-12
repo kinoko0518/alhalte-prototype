@@ -28,6 +28,7 @@
     RoomSummary,
     SessionInfo,
   } from "../../lib/types";
+  import { createPopoverToggle } from "../../utils/menuPosition";
   import { usePortrait } from "../../utils/viewport.svelte";
   import AdaptiveMenu from "../ui/AdaptiveMenu.svelte";
   import AccountSettingsDialog from "./AccountSettingsDialog.svelte";
@@ -57,7 +58,12 @@
   // Topbar account menu & settings dialog state
   let accountAnchorEl = $state<HTMLElement | undefined>(undefined);
   let accountMenuOpen = $state(false);
-  let wasAccountMenuOpenOnDown = false;
+  const accountMenuToggle = createPopoverToggle(
+    () => accountMenuOpen,
+    (next) => {
+      accountMenuOpen = next;
+    },
+  );
   let accountSettingsOpen = $state(false);
 
   // Create room FAB menu & dialog state
@@ -166,20 +172,6 @@
   async function handleAuthenticated(session: SessionInfo): Promise<void> {
     currentUser = session;
     await refreshOwnedRooms();
-  }
-
-  function handleAccountPointerDown(): void {
-    wasAccountMenuOpenOnDown = accountMenuOpen;
-  }
-
-  function toggleAccountMenu(): void {
-    if (wasAccountMenuOpenOnDown) {
-      wasAccountMenuOpenOnDown = false;
-      accountMenuOpen = false;
-      return;
-    }
-    wasAccountMenuOpenOnDown = false;
-    accountMenuOpen = true;
   }
 
   async function handleLogout(): Promise<void> {
@@ -302,8 +294,8 @@
         type="button"
         variant="text"
         aria-label="アカウントメニュー"
-        onpointerdown={handleAccountPointerDown}
-        onclick={toggleAccountMenu}
+        onpointerdown={accountMenuToggle.onpointerdown}
+        onclick={accountMenuToggle.toggle}
       >
         {#if currentUser.icon}
           <img
@@ -325,8 +317,8 @@
       <!-- Expressive Hero Banner -->
       <section class="hero-banner" data-testid="home-hero-banner">
         <div class="hero-brand">
-          <img class="hero-logo logo-light" src={logoBlack} alt="Alhalte" />
-          <img class="hero-logo logo-dark" src={logoWhite} alt="Alhalte" />
+          <img class="hero-logo alht-logo-light" src={logoBlack} alt="Alhalte" />
+          <img class="hero-logo alht-logo-dark" src={logoWhite} alt="Alhalte" />
           <div class="hero-underline" aria-hidden="true"></div>
         </div>
       </section>
@@ -360,7 +352,7 @@
             {@const thumbUrl = roomThumbnailUrl(room)}
             <Card
               variant="outlined"
-              class="room-card"
+              class="room-card alht-media-card"
               data-testid="room-card-{room.room_id}"
               aria-label={displayName}
               onclick={() => navigateToRoom(room.room_id)}
@@ -579,7 +571,7 @@
         <Button
           type="button"
           variant="filled"
-          class="destructive-confirm-btn"
+          class="alht-destructive-btn"
           disabled={deletingRoom ||
             !expectedDeleteConfirm ||
             deleteConfirmInput !== expectedDeleteConfirm}
@@ -607,33 +599,6 @@
 {/if}
 
 <style>
-  /* Shared light/dark logo toggle */
-  .logo-dark {
-    display: none;
-  }
-
-  @media (prefers-color-scheme: dark) {
-    :global(:root:not([data-theme="light"])) .logo-light {
-      display: none;
-    }
-    :global(:root:not([data-theme="light"])) .logo-dark {
-      display: block;
-    }
-  }
-
-  :global(:root[data-theme="dark"]) .logo-light {
-    display: none;
-  }
-  :global(:root[data-theme="dark"]) .logo-dark {
-    display: block;
-  }
-  :global(:root[data-theme="light"]) .logo-light {
-    display: block;
-  }
-  :global(:root[data-theme="light"]) .logo-dark {
-    display: none;
-  }
-
   /* Logged-in M3 Expressive Home screen */
   .home-container {
     position: relative;
@@ -803,21 +768,6 @@
     transform: translateY(-2px);
   }
 
-  :global(.room-card .np-card-content) {
-    margin: 0;
-    width: 100%;
-    height: 100%;
-    min-width: 100%;
-    min-height: 100%;
-    flex: 1 1 100%;
-    align-self: stretch;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    position: relative;
-    background: var(--np-color-surface-container-high);
-  }
-
   .room-card-thumb {
     width: 100%;
     height: 100%;
@@ -934,10 +884,5 @@
     font-family: monospace;
     font-size: 0.88rem;
     user-select: all;
-  }
-
-  :global(.destructive-confirm-btn) {
-    --np-button-container-color: var(--np-color-error);
-    --np-button-label-text-color: var(--np-color-on-error);
   }
 </style>

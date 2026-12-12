@@ -1,6 +1,7 @@
 <script lang="ts">
   import { IconButton, MenuItem } from 'noph-ui';
   import { Icon } from 'noph-ui/icons';
+  import { createPopoverToggle } from '../../utils/menuPosition';
   import { usePortrait } from '../../utils/viewport.svelte';
   import AdaptiveMenu from '../ui/AdaptiveMenu.svelte';
 
@@ -29,21 +30,12 @@
 
   let editMenuOpen = $state(false);
   let pencilAnchorEl = $state<HTMLElement | undefined>(undefined);
-  let wasOpenOnDown = false;
-
-  function handlePencilPointerDown(): void {
-    wasOpenOnDown = editMenuOpen;
-  }
-
-  function handlePencilClick(): void {
-    if (wasOpenOnDown) {
-      wasOpenOnDown = false;
-      editMenuOpen = false;
-      return;
-    }
-    wasOpenOnDown = false;
-    editMenuOpen = true;
-  }
+  const pencilToggle = createPopoverToggle(
+    () => editMenuOpen,
+    (next) => {
+      editMenuOpen = next;
+    },
+  );
 
   function handleLogToggle(): void {
     if (onToggleLog) {
@@ -56,7 +48,7 @@
 
 <aside class="tabletop-island-group" aria-label="盤面・ログ操作">
   <!-- Main vertical pill: +, < (primary filled), - -->
-  <div class="tabletop-main-pill">
+  <div class="tabletop-main-pill alht-island-pill">
     <IconButton
       variant="text"
       size="s"
@@ -87,14 +79,14 @@
 
   <!-- Detached pencil pill (only shown when user can add panels) -->
   {#if canWrite}
-    <div class="tabletop-pencil-pill">
+    <div class="tabletop-pencil-pill alht-island-pill">
       <IconButton
         bind:element={pencilAnchorEl}
         variant="text"
         size="s"
         aria-label="盤面編集メニュー"
-        onpointerdown={handlePencilPointerDown}
-        onclick={handlePencilClick}
+        onpointerdown={pencilToggle.onpointerdown}
+        onclick={pencilToggle.toggle}
       >
         <Icon>edit</Icon>
       </IconButton>
@@ -102,7 +94,14 @@
   {/if}
 </aside>
 
-{#snippet editMenuItems()}
+<AdaptiveMenu
+  bind:open={editMenuOpen}
+  anchor={pencilAnchorEl}
+  {portrait}
+  headline="盤面に追加"
+  placement="top-end"
+  options={{ offset: 6, estimatedWidth: 168, estimatedHeight: 112 }}
+>
   <MenuItem
     disabled={!canWrite}
     onclick={() => {
@@ -115,23 +114,6 @@
     {/snippet}
     パネルを追加
   </MenuItem>
-{/snippet}
-
-<AdaptiveMenu
-  bind:open={editMenuOpen}
-  anchor={pencilAnchorEl}
-  {portrait}
-  headline="盤面に追加"
-  placement="top-end"
-  options={{ offset: 6, estimatedWidth: 168, estimatedHeight: 112 }}
->
-  {#if portrait}
-    <div class="tabletop-sheet-actions">
-      {@render editMenuItems()}
-    </div>
-  {:else}
-    {@render editMenuItems()}
-  {/if}
 </AdaptiveMenu>
 
 <style>
@@ -150,15 +132,5 @@
     align-items: center;
     gap: 0.25rem;
     padding: 0.375rem;
-    background-color: var(--np-color-surface-container-high);
-    color: var(--np-color-on-surface);
-    border-radius: var(--np-shape-corner-full);
-    box-shadow: var(--np-elevation-2);
-  }
-
-  .tabletop-sheet-actions {
-    display: flex;
-    flex-direction: column;
-    gap: 0.25rem;
   }
 </style>

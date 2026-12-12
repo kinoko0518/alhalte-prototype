@@ -14,19 +14,12 @@
   } from 'noph-ui';
   import { Icon } from 'noph-ui/icons';
   import type { AlhalteApi } from '../../lib/api';
+  import { resolveAssetUrl as resolveTinOrUrl } from '../../lib/resolvers';
   import type { RoomStore } from '../../lib/roomStore.svelte';
   import type { BackgroundImage, TabletopTemplateView } from '../../lib/types';
   import { usePortrait } from '../../utils/viewport.svelte';
   import AdaptiveMenu from '../ui/AdaptiveMenu.svelte';
   import SceneMetroPopover from './SceneMetroPopover.svelte';
-
-  export interface BackgroundPresetOption {
-    id: string;
-    label: string;
-    mimetype: string;
-    tin: string;
-    size?: { x: number; y: number };
-  }
 
   type PanelKind = 'bgm' | 'bgi' | 'templates' | 'account';
 
@@ -37,9 +30,6 @@
     isPortrait?: boolean;
     bgmVolume?: number;
     bgmMuted?: boolean;
-    backgroundPresets?: BackgroundPresetOption[];
-    onOpenRoomSettings?: () => void;
-    onOpenMetro?: () => void;
     onOpenSceneSplit?: () => void;
     onOpenAssetPicker?: (kind: 'audio' | 'image') => void;
     onSelectBackground?: (bgi: BackgroundImage | null) => void | Promise<void>;
@@ -57,9 +47,6 @@
     isPortrait,
     bgmVolume = $bindable(70),
     bgmMuted = $bindable(false),
-    backgroundPresets: _backgroundPresets = [],
-    onOpenRoomSettings: _onOpenRoomSettings,
-    onOpenMetro,
     onOpenSceneSplit,
     onOpenAssetPicker,
     onSelectBackground,
@@ -73,21 +60,8 @@
   const portraitState = usePortrait(() => isPortrait);
   const portrait = $derived(portraitState.current);
 
-  function resolveUrl(tinOrUrl: string | undefined): string {
-    if (!tinOrUrl) return '';
-    if (
-      tinOrUrl.startsWith('http://') ||
-      tinOrUrl.startsWith('https://') ||
-      tinOrUrl.startsWith('/') ||
-      tinOrUrl.startsWith('data:') ||
-      tinOrUrl.startsWith('blob:')
-    ) {
-      return tinOrUrl;
-    }
-    if (resolveAssetUrl) return resolveAssetUrl(tinOrUrl);
-    if (api) return api.downloadUrl(tinOrUrl);
-    return `/cellar/${encodeURIComponent(tinOrUrl)}/download`;
-  }
+  const resolveUrl = (tinOrUrl: string | undefined): string =>
+    resolveTinOrUrl(tinOrUrl, api, resolveAssetUrl);
 
   let metroOpen = $state(false);
   let metroAnchorEl = $state<HTMLElement | undefined>(undefined);
@@ -150,20 +124,10 @@
   }
 
   function handleMetroClick(): void {
-    closeAllPanels('metro');
-    if (onOpenMetro) {
-      wasMetroOpenOnDown = false;
-      metroOpen = false;
-      onOpenMetro();
-      return;
-    }
-    if (wasMetroOpenOnDown) {
-      wasMetroOpenOnDown = false;
-      metroOpen = false;
-      return;
-    }
+    const next = !wasMetroOpenOnDown;
     wasMetroOpenOnDown = false;
-    metroOpen = true;
+    closeAllPanels('metro');
+    metroOpen = next;
   }
 
   function handleAnchorPointerDown(kind: PanelKind): void {
@@ -443,7 +407,7 @@
 
 <aside class="scene-island-group" aria-label="シーン・ルーム操作">
   <!-- Main horizontal pill with 4 IconButtons -->
-  <div class="scene-main-pill">
+  <div class="scene-main-pill alht-island-pill">
     <IconButton
       bind:element={metroAnchorEl}
       variant="text"
@@ -613,7 +577,7 @@
     <div class="bgi-preview-wrapper">
       <Card
         variant="outlined"
-        class="bgi-preview-card"
+        class="bgi-preview-card alht-media-card"
         aria-label="背景画像を選択"
         onclick={() => {
           if (!canPickSceneAsset) return;
@@ -779,7 +743,7 @@
                     <IconButton
                       variant="text"
                       size="s"
-                      class="template-delete-btn"
+                      class="alht-destructive-icon-btn"
                       aria-label={`${tpl.name} を削除`}
                       disabled={templateBusy}
                       onclick={(e) => {
@@ -876,10 +840,6 @@
     align-items: center;
     gap: 0.25rem;
     padding: 0.25rem 0.375rem;
-    background-color: var(--np-color-surface-container-high);
-    color: var(--np-color-on-surface);
-    border-radius: var(--np-shape-corner-full);
-    box-shadow: var(--np-elevation-2);
   }
 
   .account-avatar {
@@ -1031,10 +991,6 @@
     flex-shrink: 0;
   }
 
-  :global(.template-delete-btn) {
-    --np-icon-button-icon-color: var(--np-color-error);
-  }
-
   .templates-footer {
     display: flex;
     justify-content: flex-end;
@@ -1073,26 +1029,9 @@
     position: relative;
     width: 100%;
     aspect-ratio: 16 / 9;
-    padding: 0;
-    overflow: hidden;
     cursor: pointer;
     border-radius: var(--np-shape-corner-medium);
-    background-color: var(--np-color-surface-container-low);
     --np-outlined-card-container-shape: var(--np-shape-corner-medium);
-    --np-outlined-card-container-color: var(--np-color-surface-container-low);
-  }
-
-  :global(.bgi-preview-card .np-card-content) {
-    position: relative;
-    margin: 0;
-    padding: 0;
-    width: 100%;
-    height: 100%;
-    min-width: 0;
-    overflow: hidden;
-    display: flex;
-    align-items: center;
-    justify-content: center;
   }
 
   .bgi-preview-img {
@@ -1114,41 +1053,6 @@
     gap: 0.25rem;
     color: var(--np-color-on-surface-variant);
     font-size: 0.8125rem;
-  }
-
-  .corner-clear-badge {
-    position: absolute;
-    top: 0;
-    right: 0;
-    transform: translate(35%, -35%);
-    z-index: 2;
-    width: 1.5rem;
-    height: 1.5rem;
-    padding: 0;
-    border-radius: var(--np-shape-corner-full);
-    border: 2px solid var(--np-color-surface-container-high);
-    background: var(--np-color-secondary-container);
-    color: var(--np-color-on-secondary-container);
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    cursor: pointer;
-    box-shadow: 0 1px 3px rgba(0, 0, 0, 0.22);
-    transition:
-      background-color var(--np-motion-expressive-fast-effects, 150ms ease),
-      transform var(--np-motion-expressive-fast-spatial, 180ms ease);
-  }
-
-  .corner-clear-badge:hover {
-    background: var(--np-color-error-container);
-    color: var(--np-color-on-error-container);
-    transform: translate(35%, -35%) scale(1.08);
-  }
-
-  .corner-clear-badge :global(.np-icon) {
-    font-size: 0.9375rem;
-    width: 0.9375rem;
-    height: 0.9375rem;
   }
 
   .bgi-size-row {

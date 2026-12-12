@@ -26,8 +26,9 @@
     Switch,
   } from 'noph-ui';
   import { Icon } from 'noph-ui/icons';
-  import { resolveAssetUrl } from '../../lib/resolvers';
+  import { resolveAssetUrl, resolveInitial } from '../../lib/resolvers';
   import { formatManifestId } from '../../lib/roomAuth';
+  import { getHeadScenes } from '../../lib/roomParsers';
   import type { RoomStore } from '../../lib/roomStore.svelte';
   import type { SceneView, UserProfile } from '../../lib/types';
   import { createLongPress } from '../../utils/longPress';
@@ -65,19 +66,7 @@
 
   // DAG head scenes only: scenes whose manifestId does not appear in any other scene's parents
   const headScenes = $derived.by(() => {
-    const parentIdSet = new Set<string>();
-    for (const scene of resolvedScenes) {
-      const selfId = formatManifestId(scene.manifestId);
-      for (const pid of scene.parents) {
-        const norm = formatManifestId(pid);
-        if (norm !== selfId) {
-          parentIdSet.add(norm);
-        }
-      }
-    }
-    const heads = resolvedScenes.filter(
-      (s) => !parentIdSet.has(formatManifestId(s.manifestId)),
-    );
+    const heads = getHeadScenes(resolvedScenes);
     return heads.length > 0 ? heads : resolvedScenes;
   });
 
@@ -170,7 +159,7 @@
   }
 
   function userInitial(user: UserProfile): string {
-    return (user.dispname || user.username || user.user_id).slice(0, 1).toUpperCase();
+    return resolveInitial(user.dispname || user.username || user.user_id);
   }
 
   function resetDraft(): void {
@@ -681,7 +670,7 @@
       {/each}
       <Divider />
       <MenuItem
-        class="destructive-menu-item"
+        class="alht-destructive-item"
         onclick={() => activeOptionsScene && deleteNewScene(activeOptionsScene.id)}
       >
         {#snippet start()}<Icon>delete</Icon>{/snippet}
@@ -881,12 +870,6 @@
     align-items: center;
     justify-content: center;
     color: var(--np-color-on-primary);
-  }
-
-  :global(.destructive-menu-item) {
-    color: var(--np-color-error);
-    --np-item-label-text-color: var(--np-color-error);
-    --np-item-leading-icon-color: var(--np-color-error);
   }
 
   .scene-shake {

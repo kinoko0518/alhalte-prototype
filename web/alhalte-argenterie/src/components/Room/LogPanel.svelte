@@ -6,7 +6,6 @@
     channelAddrHex: string;
     content: string;
     characterId?: string;
-    speakerOverride?: string;
     speaker?: string;
     replyTo?: string;
     attachments: string[];
@@ -34,7 +33,6 @@
     characters?: CharacterView[];
     selectedCharacterId?: string | null;
     userProfiles?: Record<string, UserProfile>;
-    roomUsers?: UserProfile[];
     currentUserId?: string | null;
     isChannelOwner?: boolean;
     canCreateLocalTab?: boolean;
@@ -56,6 +54,7 @@
     onOpenSceneSplit?: () => void;
     onOpenMetro?: (anchorEl?: HTMLElement) => void;
     onRenameScene?: (nextName: string) => void | Promise<void>;
+    onFeedback?: (message: string) => void;
   }
 </script>
 
@@ -68,7 +67,6 @@
     LoadingIndicator,
     MenuItem,
     Sheet,
-    Snackbar,
     TextField,
   } from 'noph-ui';
   import { Icon } from 'noph-ui/icons';
@@ -91,7 +89,6 @@
     characters = [],
     selectedCharacterId = $bindable<string | null>(null),
     userProfiles = {},
-    roomUsers = [],
     currentUserId = null,
     isChannelOwner = false,
     canCreateLocalTab = true,
@@ -113,6 +110,7 @@
     onOpenSceneSplit,
     onOpenMetro,
     onRenameScene,
+    onFeedback,
   }: LogPanelProps = $props();
 
   // ===========================================================================
@@ -139,32 +137,20 @@
     currentUserId ? userProfiles[currentUserId.toLowerCase()] : undefined,
   );
 
-  const participantPool = $derived.by<UserProfile[]>(() => {
-    if (roomUsers.length > 0) return roomUsers;
-    return Object.values(userProfiles);
-  });
+  const participantPool = $derived(Object.values(userProfiles));
 
   const replyTargetMessage = $derived(
     replyToHead ? messageByHead.get(replyToHead) : undefined,
   );
 
-  // ===========================================================================
-  // Toast / Snackbar
-  // ===========================================================================
-
-  let toastOpen = $state(false);
-  let toastMessage = $state('');
-
   function showToast(msg: string): void {
-    toastMessage = msg;
-    toastOpen = true;
+    onFeedback?.(msg);
   }
 
   // ===========================================================================
   // Responsive Drawer (Portrait Swipe-Right & Back popstate)
   // ===========================================================================
 
-  let drawerEl = $state<HTMLDialogElement | undefined>(undefined);
   let swipeOffsetX = $state(0);
   let isSwiping = $state(false);
   let touchStart: { x: number; y: number; time: number; locked: 'none' | 'horizontal' | 'vertical' } | null =
@@ -594,8 +580,8 @@
     <Divider />
 
     <!-- 3. Tab Bar (Unified horizontal scrollable strip: Local Tabs + | Global Tabs +) -->
-    <div class="tab-bar tab-strip-scroll" role="region" aria-label="ログチャンネルタブ">
-      {#each visibleLocalTabs as tab (tab.addrHex)}
+    {#snippet tabStrip(tabs: LogTabRef[])}
+      {#each tabs as tab (tab.addrHex)}
         <Button
           variant={tab.addrHex === activeTabAddr ? 'tonal' : 'text'}
           size="s"
@@ -606,6 +592,10 @@
           {tab.name}
         </Button>
       {/each}
+    {/snippet}
+
+    <div class="tab-bar tab-strip-scroll" role="region" aria-label="ログチャンネルタブ">
+      {@render tabStrip(visibleLocalTabs)}
       {#if canCreateLocalTab}
         <IconButton
           bind:element={localAddBtnEl}
@@ -621,17 +611,7 @@
 
       <span class="tab-scope-divider" aria-hidden="true"></span>
 
-      {#each visibleGlobalTabs as tab (tab.addrHex)}
-        <Button
-          variant={tab.addrHex === activeTabAddr ? 'tonal' : 'text'}
-          size="s"
-          class="log-tab-btn"
-          aria-pressed={tab.addrHex === activeTabAddr}
-          onclick={() => selectTab(tab.addrHex)}
-        >
-          {tab.name}
-        </Button>
-      {/each}
+      {@render tabStrip(visibleGlobalTabs)}
       {#if canCreateGlobalTab}
         <IconButton
           bind:element={globalAddBtnEl}
@@ -718,7 +698,6 @@
 {#if isPortrait}
   <Sheet
     bind:open
-    bind:element={drawerEl}
     placement="end"
     modal={true}
     class={['log-panel-sheet', isSwiping && 'log-panel-sheet-swiping']}
@@ -833,7 +812,7 @@
         編集
       </MenuItem>
       <MenuItem
-        class="destructive-menu-item"
+        class="alht-destructive-item"
         onclick={() => handleDeleteAction(activeMsgForMenu!)}
       >
         {#snippet start()}<Icon>delete</Icon>{/snippet}
@@ -842,9 +821,6 @@
     {/if}
   {/if}
 </AdaptiveMenu>
-
-<!-- Subtle feedback toast -->
-<Snackbar bind:open={toastOpen} label={toastMessage} timeout={2500} />
 
 <style>
   /* Responsive Containers */
@@ -1045,12 +1021,6 @@
     margin: auto;
     font-size: 0.875rem;
     color: var(--np-color-on-surface-variant);
-  }
-
-  /* Destructive Menu / List Item */
-  :global(.destructive-menu-item) {
-    --np-item-label-text-color: var(--np-color-error);
-    --np-item-leading-icon-color: var(--np-color-error);
   }
 
   .virtual-point-anchor {

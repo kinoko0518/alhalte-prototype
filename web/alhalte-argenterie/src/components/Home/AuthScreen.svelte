@@ -145,12 +145,12 @@
     <header class="auth-header">
       <div class="logo-wrap">
         <img
-          class="logo logo-light"
+          class="logo alht-logo-light"
           src={logoBlack}
           alt="Alhalte Argenterie"
         />
         <img
-          class="logo logo-dark"
+          class="logo alht-logo-dark"
           src={logoWhite}
           alt="Alhalte Argenterie"
         />
@@ -293,32 +293,6 @@
 </main>
 
 <style>
-  .logo-dark {
-    display: none;
-  }
-
-  @media (prefers-color-scheme: dark) {
-    :global(:root:not([data-theme='light'])) .logo-light {
-      display: none;
-    }
-    :global(:root:not([data-theme='light'])) .logo-dark {
-      display: block;
-    }
-  }
-
-  :global(:root[data-theme='dark']) .logo-light {
-    display: none;
-  }
-  :global(:root[data-theme='dark']) .logo-dark {
-    display: block;
-  }
-  :global(:root[data-theme='light']) .logo-light {
-    display: block;
-  }
-  :global(:root[data-theme='light']) .logo-dark {
-    display: none;
-  }
-
   .auth-root {
     min-height: 100dvh;
     background: var(--np-color-background);

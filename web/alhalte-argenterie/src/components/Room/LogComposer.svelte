@@ -375,7 +375,6 @@
         channelAddrHex: activeTabAddr,
         content: text,
         characterId: selectedCharacterId ?? undefined,
-        speakerOverride: override,
         speaker: override,
         replyTo,
         attachments,

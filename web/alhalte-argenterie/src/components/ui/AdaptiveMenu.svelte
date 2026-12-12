@@ -112,7 +112,7 @@
     bind:element={sheetEl}
     placement="bottom"
     {headline}
-    class={sheetClass}
+    class={['adaptive-menu-sheet', sheetClass]}
     onclose={() => {
       if (open) open = false;
       onClose?.();
@@ -139,3 +139,11 @@
     {@render children?.()}
   </Menu>
 {/if}
+
+<style>
+  :global(.adaptive-menu-sheet > .np-sheet-content) {
+    display: flex;
+    flex-direction: column;
+    gap: 0.25rem;
+  }
+</style>

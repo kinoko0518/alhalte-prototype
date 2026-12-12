@@ -1,10 +1,10 @@
 <script lang="ts">
-  import { onDestroy, onMount } from 'svelte';
   import { Button, Dialog, Divider, IconButton, LinearProgress, List, ListItem, MenuItem, Snackbar } from 'noph-ui';
   import { Icon } from 'noph-ui/icons';
   import { AlhalteApi } from '../../lib/api';
   import {
     parseTinMeta,
+    resolveAssetUrl,
     resolveCharacterIconUrl,
     resolveCharacterPictureUrl,
     resolveInitial,
@@ -15,10 +15,11 @@
     DEFAULT_PIECE_LONG_EDGE,
     measureImageFitSize,
   } from '../../utils/image';
-  import { getScenePieceCharacterIds } from '../../lib/roomParsers';
+  import { getScenePieceCharacterIds, randomHex8 } from '../../lib/roomParsers';
   import { createRoomStore } from '../../lib/roomStore.svelte';
-  import type { BackgroundImage, CharacterView, FieldPanelItem, FieldPieceItem } from '../../lib/types';
-  import { useVisualViewport } from '../../utils/viewport.svelte';
+  import type { CharacterView } from '../../lib/types';
+  import { createPopoverToggle } from '../../utils/menuPosition';
+  import { usePortrait, useVisualViewport } from '../../utils/viewport.svelte';
   import AccountSettingsDialog from '../Home/AccountSettingsDialog.svelte';
   import AdaptiveMenu from '../ui/AdaptiveMenu.svelte';
   import AssetPickerModal from './AssetPickerModal.svelte';
@@ -44,8 +45,9 @@
   const store = $derived(createRoomStore(roomId, api));
   useVisualViewport();
 
-  let isPortrait = $state(false);
-  let logOpen = $state(true);
+  const portraitState = usePortrait();
+  const isPortrait = $derived(portraitState.current);
+  let logOpen = $state(!portraitState.current);
   let scale = $state(1);
   let panX = $state(0);
   let panY = $state(0);
@@ -59,7 +61,12 @@
   // Modals & Popovers
   let roomMenuOpen = $state(false);
   let roomMenuAnchorEl = $state<HTMLElement | undefined>(undefined);
-  let wasRoomMenuOpenOnDown = false;
+  const roomMenuToggle = createPopoverToggle(
+    () => roomMenuOpen,
+    (next) => {
+      roomMenuOpen = next;
+    },
+  );
   let accountSettingsOpen = $state(false);
   let roomSettingsOpen = $state(false);
   let sceneSplitOpen = $state(false);
@@ -84,7 +91,8 @@
   let attachmentNames = $state<Record<string, string>>({});
   let loadedAttachmentUserId = $state<string | null>(null);
 
-  let toastMessage = $state<string | null>(null);
+  let toastOpen = $state(false);
+  let toastMessage = $state('');
 
   async function refreshAttachmentNames(): Promise<void> {
     if (!store.currentUser) return;
@@ -107,26 +115,19 @@
 
   const activeBgmUrl = $derived.by(() => {
     const first = store.activeBgms[0];
-    return first ? api.downloadUrl(first.tin) : '';
+    return first ? resolveAssetUrl(first.tin, api) : '';
   });
 
-  const roomUsers = $derived(Object.values(store.userProfiles));
   const placedCharIdSet = $derived(new Set(getScenePieceCharacterIds(store.activeScene)));
   const roomPillLabel = $derived(store.roomName.trim() || 'Alhalte Room');
 
-  function handleRoomPillPointerDown(): void {
-    wasRoomMenuOpenOnDown = roomMenuOpen;
-  }
-
-  function handleRoomPillClick(): void {
-    if (wasRoomMenuOpenOnDown) {
-      wasRoomMenuOpenOnDown = false;
-      roomMenuOpen = false;
-      return;
+  let prevPortrait: boolean | null = null;
+  $effect(() => {
+    if (prevPortrait !== null && prevPortrait !== isPortrait) {
+      logOpen = !isPortrait;
     }
-    wasRoomMenuOpenOnDown = false;
-    roomMenuOpen = true;
-  }
+    prevPortrait = isPortrait;
+  });
 
   $effect(() => {
     if (audioEl) {
@@ -165,31 +166,9 @@
     }
   });
 
-  onMount(() => {
-    const updateOrientation = () => {
-      const portrait = window.innerWidth < window.innerHeight || window.innerWidth < 768;
-      if (portrait !== isPortrait) {
-        isPortrait = portrait;
-        logOpen = !portrait;
-      }
-    };
-    isPortrait = window.innerWidth < window.innerHeight || window.innerWidth < 768;
-    logOpen = !isPortrait;
-    window.addEventListener('resize', updateOrientation);
-    return () => {
-      window.removeEventListener('resize', updateOrientation);
-    };
-  });
-
-  onDestroy(() => {
-    store.dispose();
-  });
-
   function showToast(msg: string) {
     toastMessage = msg;
-    setTimeout(() => {
-      if (toastMessage === msg) toastMessage = null;
-    }, 3000);
+    toastOpen = true;
   }
 
   function openAssetPicker(target: AssetTarget, kind: 'all' | 'image' | 'audio') {
@@ -235,13 +214,10 @@
           size,
         });
       } else if (target === 'bgm' && sceneId) {
-        const id = Math.floor(Math.random() * 0xffffffff)
-          .toString(16)
-          .padStart(8, '0');
         const resolvedName = fileName?.trim() || attachmentNames[tinId];
         await store.setBgm(sceneId, [
           {
-            id,
+            id: randomHex8(),
             mimetype: mimeType || 'audio/opus',
             tin: tinId,
             name: resolvedName || 'BGM',
@@ -276,27 +252,6 @@
     }
   }
 
-  async function handleUpdateFieldItem(
-    kind: 'panel' | 'piece',
-    id: string,
-    patch: Partial<FieldPanelItem & FieldPieceItem>,
-    immediate?: boolean,
-  ) {
-    if (!store.activeSceneId) return;
-    await store.updatePanelOrPiece(store.activeSceneId, kind, id, patch, immediate);
-  }
-
-  async function handleDeleteFieldItem(kind: 'panel' | 'piece', id: string) {
-    if (!store.activeSceneId) return;
-    await store.deletePanelOrPiece(store.activeSceneId, kind, id);
-  }
-
-  async function handleUpdateCharacterStatus(char: CharacterView, key: string, nextVal: number) {
-    await store.updateCharacterStatus(char.manifestId, {
-      statuses: [{ label: key, value: nextVal }],
-    });
-  }
-
   async function handleCreateTab(payload: CreateTabPayload) {
     const targetSceneId = payload.scope === 'global' ? null : store.activeSceneId;
     const addr = await store.createTab(targetSceneId, payload.name, {
@@ -311,12 +266,10 @@
     if (!targetAddr) return;
     await store.sendMessage(targetAddr, payload.content, {
       characterId: payload.characterId,
-      speaker: payload.speakerOverride || payload.speaker,
+      speaker: payload.speaker,
       replyTo: payload.replyTo,
       attachments: payload.attachments,
     });
-    pendingAttachments = [];
-    replyToHead = undefined;
   }
 
   async function handleEditMessage(head: string, newContent: string) {
@@ -359,16 +312,6 @@
     if (createdIds[0]) {
       await store.setActiveScene(createdIds[0]);
     }
-  }
-
-  async function handleSelectBackground(bgi: BackgroundImage | null) {
-    if (!store.activeSceneId) return;
-    await store.setBgi(store.activeSceneId, bgi);
-  }
-
-  async function handleStopBgm() {
-    if (!store.activeSceneId) return;
-    await store.setBgm(store.activeSceneId, []);
   }
 
   async function handleSignOut() {
@@ -418,7 +361,7 @@
   }
 </script>
 
-<div class="room-shell" class:portrait={isPortrait}>
+<div class="room-shell">
   {#if store.loading}
     <div class="loading-bar">
       <LinearProgress indeterminate />
@@ -437,8 +380,6 @@
       bind:scale
       bind:panX
       bind:panY
-      onUpdateItem={handleUpdateFieldItem}
-      onDeleteItem={handleDeleteFieldItem}
     />
 
     <NovelLayer
@@ -452,14 +393,14 @@
 
     <div class="island-layer">
       <div class="island-top-left">
-        <div class="room-menu-pill" aria-label="ルームメニュー">
+        <div class="room-menu-pill alht-island-pill" aria-label="ルームメニュー">
           <Button
             bind:element={roomMenuAnchorEl}
             variant="text"
             size="s"
             shape="round"
-            onpointerdown={handleRoomPillPointerDown}
-            onclick={handleRoomPillClick}
+            onpointerdown={roomMenuToggle.onpointerdown}
+            onclick={roomMenuToggle.toggle}
           >
             <span class="room-menu-pill-label">{roomPillLabel}</span>
             {#snippet end()}
@@ -472,7 +413,6 @@
           {store}
           {api}
           {isPortrait}
-          onUpdateStatus={handleUpdateCharacterStatus}
           onEditCharacter={(char) => {
             editingCharacter = char;
             characterModalOpen = true;
@@ -495,17 +435,12 @@
           {isPortrait}
           bind:bgmVolume
           bind:bgmMuted
-          onOpenRoomSettings={() => {
-            roomSettingsOpen = true;
-          }}
           onOpenSceneSplit={() => {
             sceneSplitOpen = true;
           }}
           onOpenAssetPicker={(kind) => {
             openAssetPicker(kind === 'audio' ? 'bgm' : 'bgi', kind);
           }}
-          onSelectBackground={handleSelectBackground}
-          onStopBgm={handleStopBgm}
           onOpenAccountSettings={() => {
             accountSettingsOpen = true;
           }}
@@ -551,7 +486,6 @@
     characters={store.characters}
     bind:selectedCharacterId
     userProfiles={store.userProfiles}
-    {roomUsers}
     currentUserId={store.currentUserId}
     isChannelOwner={store.isRoomOwner}
     canCreateLocalTab={store.canCreateLocalTab}
@@ -583,6 +517,7 @@
       if (!store.activeSceneId) return;
       await store.renameScene(store.activeSceneId, nextName);
     }}
+    onFeedback={showToast}
   />
 
   <AdaptiveMenu
@@ -747,7 +682,7 @@
                     <IconButton
                       variant="text"
                       size="s"
-                      class="roster-delete-btn"
+                      class="alht-destructive-icon-btn"
                       aria-label="キャラクターを削除"
                       onclick={() => {
                         deletingCharacter = char;
@@ -805,7 +740,7 @@
       </Button>
       <Button
         variant="filled"
-        class="destructive-confirm-btn"
+        class="alht-destructive-btn"
         onclick={() => void confirmDeleteCharacter()}
       >
         削除する
@@ -813,9 +748,7 @@
     {/snippet}
   </Dialog>
 
-  {#if toastMessage}
-    <Snackbar open={true}>{toastMessage}</Snackbar>
-  {/if}
+  <Snackbar bind:open={toastOpen} label={toastMessage} timeout={3000} />
 </div>
 
 <style>
@@ -874,10 +807,6 @@
   .room-menu-pill {
     display: inline-flex;
     align-items: center;
-    background-color: var(--np-color-surface-container-high);
-    color: var(--np-color-on-surface);
-    border-radius: var(--np-shape-corner-full);
-    box-shadow: var(--np-elevation-2);
     min-height: 2.75rem;
     max-width: min(16rem, calc(100vw - 14rem));
     overflow: hidden;
@@ -927,16 +856,6 @@
     height: 100%;
     object-fit: cover;
     display: block;
-  }
-
-  :global(.roster-delete-btn) {
-    --np-icon-button-icon-color: var(--np-color-error);
-    color: var(--np-color-error);
-  }
-
-  :global(.destructive-confirm-btn) {
-    --np-button-container-color: var(--np-color-error);
-    --np-button-label-text-color: var(--np-color-on-error);
   }
 
   .empty-hint {

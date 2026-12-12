@@ -229,7 +229,7 @@
         <div class="field-edit-image-controls">
           <Card
             variant="outlined"
-            class="field-edit-preview-card"
+            class="field-edit-preview-card alht-media-card"
             aria-label="パネル画像を選択"
             onclick={() => {
               if (canUseAssets && api && !busy) assetPickerOpen = true;
@@ -281,18 +281,16 @@
         aria-label="縦横比を固定"
       />
     </div>
-
-    {#if portrait}
-      <div class="field-edit-sheet-actions">
-        <Button type="button" variant="text" disabled={busy} onclick={handleCancel}>
-          キャンセル
-        </Button>
-        <Button type="submit" variant="filled" disabled={busy}>
-          保存
-        </Button>
-      </div>
-    {/if}
   </form>
+{/snippet}
+
+{#snippet formActions()}
+  <Button type="button" variant="text" disabled={busy} onclick={handleCancel}>
+    キャンセル
+  </Button>
+  <Button type="button" variant="filled" disabled={busy} onclick={() => void handleSave()}>
+    保存
+  </Button>
 {/snippet}
 
 {#if portrait}
@@ -300,6 +298,7 @@
     bind:open
     placement="bottom"
     {headline}
+    actions={formActions}
     onclose={() => {
       if (open) open = false;
       onClose?.();
@@ -315,20 +314,12 @@
     {headline}
     divider
     class="field-item-edit-dialog"
+    actions={formActions}
     onclose={() => {
       onClose?.();
     }}
   >
     {@render formBody()}
-
-    {#snippet actions()}
-      <Button type="button" variant="text" disabled={busy} onclick={handleCancel}>
-        キャンセル
-      </Button>
-      <Button type="button" variant="filled" disabled={busy} onclick={() => void handleSave()}>
-        保存
-      </Button>
-    {/snippet}
   </Dialog>
 {/if}
 
@@ -388,25 +379,10 @@
   :global(.field-edit-preview-card) {
     width: 4.5rem;
     height: 4.5rem;
-    padding: 0;
-    overflow: hidden;
     cursor: pointer;
     flex-shrink: 0;
     border-radius: var(--np-shape-corner-medium);
-    background-color: var(--np-color-surface-container-low);
     --np-outlined-card-container-shape: var(--np-shape-corner-medium);
-    --np-outlined-card-container-color: var(--np-color-surface-container-low);
-  }
-
-  :global(.field-edit-preview-card .np-card-content) {
-    margin: 0;
-    padding: 0;
-    width: 100%;
-    height: 100%;
-    min-width: 100%;
-    display: flex;
-    align-items: center;
-    justify-content: center;
   }
 
   .field-edit-preview-img {
@@ -436,12 +412,5 @@
   .field-edit-switch-label {
     font-size: 0.9375rem;
     color: var(--np-color-on-surface);
-  }
-
-  .field-edit-sheet-actions {
-    display: flex;
-    justify-content: flex-end;
-    gap: 0.5rem;
-    padding-top: 0.25rem;
   }
 </style>

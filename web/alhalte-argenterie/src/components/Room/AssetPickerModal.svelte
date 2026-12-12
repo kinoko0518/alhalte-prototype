@@ -88,22 +88,23 @@
     contextMenuOpen = true;
   }
 
+  function resetTransientMenus(): void {
+    contextMenuOpen = false;
+    contextTin = null;
+    renameDialogOpen = false;
+    renameTargetTin = null;
+  }
+
   let wasOpen = false;
   $effect(() => {
     if (open && !wasOpen) {
       activeFilter = filterKind;
-      contextMenuOpen = false;
-      contextTin = null;
-      renameDialogOpen = false;
-      renameTargetTin = null;
+      resetTransientMenus();
       void loadTins();
     } else if (!open && wasOpen) {
       clearLongPress();
       suppressNextClick = false;
-      contextMenuOpen = false;
-      contextTin = null;
-      renameDialogOpen = false;
-      renameTargetTin = null;
+      resetTransientMenus();
     }
     wasOpen = open;
   });
@@ -433,7 +434,7 @@
           )}
           <Card
             variant="outlined"
-            class="asset-card"
+            class="asset-card alht-media-card"
             aria-label={meta?.fileName
               ? `${meta.fileName} (${formatBytes(tin.size)})`
               : `アセット (${formatBytes(tin.size)})`}
@@ -486,13 +487,7 @@
     options={{ offset: 6, estimatedWidth: 168, estimatedHeight: 120 }}
     manual={true}
   >
-    {#if portrait}
-      <div class="asset-sheet-actions">
-        {@render contextActions()}
-      </div>
-    {:else}
-      {@render contextActions()}
-    {/if}
+    {@render contextActions()}
   </AdaptiveMenu>
 </Dialog>
 
@@ -512,7 +507,7 @@
     </MenuItem>
     <Divider />
     <MenuItem
-      class="asset-action-destructive"
+      class="alht-destructive-item"
       onclick={() => {
         if (contextTin) {
           void handleAbandon(contextTin.tin_id);
@@ -622,26 +617,9 @@
   :global(.asset-card) {
     aspect-ratio: 1 / 1;
     width: 100%;
-    overflow: hidden;
     position: relative;
-    padding: 0;
     user-select: none;
     -webkit-touch-callout: none;
-  }
-
-  :global(.asset-card .np-card-content) {
-    margin: 0;
-    width: 100%;
-    height: 100%;
-    min-width: 100%;
-    min-height: 100%;
-    flex: 1 1 100%;
-    align-self: stretch;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    position: relative;
-    background: var(--np-color-surface-container-high);
   }
 
   .asset-thumb {
@@ -726,17 +704,5 @@
     flex-direction: column;
     gap: 0.5rem;
     padding-top: 0.25rem;
-  }
-
-  .asset-sheet-actions {
-    display: flex;
-    flex-direction: column;
-    gap: 0.25rem;
-  }
-
-  :global(.asset-action-destructive) {
-    --np-item-headline-text-color: var(--np-color-error);
-    --np-item-leading-icon-color: var(--np-color-error);
-    color: var(--np-color-error);
   }
 </style>

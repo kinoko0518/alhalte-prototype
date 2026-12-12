@@ -403,31 +403,9 @@
     contextMenuOpen = false;
     if (onDeleteItem) {
       await onDeleteItem(item.kind, item.id);
-      return;
+    } else {
+      await store.deletePanelOrPiece(activeScene.manifestId, item.kind, item.id);
     }
-    const prefix = item.kind === 'panel' ? `panels.${item.id}` : `pieces.${item.id}`;
-    const deleteKeys =
-      item.kind === 'panel'
-        ? [
-            `${prefix}.mimetype`,
-            `${prefix}.tin`,
-            `${prefix}.locked`,
-            `${prefix}.size.x`,
-            `${prefix}.size.y`,
-            `${prefix}.pos.x`,
-            `${prefix}.pos.y`,
-            `${prefix}.pos.z`,
-          ]
-        : [
-            `${prefix}.linkedTo`,
-            `${prefix}.locked`,
-            `${prefix}.size.x`,
-            `${prefix}.size.y`,
-            `${prefix}.pos.x`,
-            `${prefix}.pos.y`,
-            `${prefix}.pos.z`,
-          ];
-    await store.mutateState(activeScene.tabletopStateAddr, {}, deleteKeys);
   }
 
   function displayPos(item: RenderableItem): { x: number; y: number } {
@@ -542,7 +520,7 @@
     </MenuItem>
     <Divider />
     <MenuItem
-      class="field-action-destructive"
+      class="alht-destructive-item"
       disabled={!canWriteField}
       onclick={handleDeleteContextItem}
     >
@@ -563,13 +541,7 @@
   options={{ offset: 6, estimatedWidth: 168, estimatedHeight: 160 }}
   manual={true}
 >
-  {#if portrait}
-    <div class="field-sheet-actions">
-      {@render contextActions()}
-    </div>
-  {:else}
-    {@render contextActions()}
-  {/if}
+  {@render contextActions()}
 </AdaptiveMenu>
 
 <FieldItemEditDialog
@@ -709,17 +681,5 @@
     font-size: 14px;
     pointer-events: none;
     box-shadow: var(--np-elevation-1);
-  }
-
-  .field-sheet-actions {
-    display: flex;
-    flex-direction: column;
-    gap: 0.25rem;
-  }
-
-  :global(.field-action-destructive) {
-    --np-item-headline-text-color: var(--np-color-error);
-    --np-item-leading-icon-color: var(--np-color-error);
-    color: var(--np-color-error);
   }
 </style>

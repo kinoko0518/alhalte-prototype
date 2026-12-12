@@ -4,8 +4,7 @@
   import { Icon } from 'noph-ui/icons';
   import type { AlhalteApi } from '../../lib/api';
   import { resolveCharacterIconUrl, resolveInitial } from '../../lib/resolvers';
-  import { formatManifestId } from '../../lib/roomAuth';
-  import { sortCharactersByInitiative } from '../../lib/roomParsers';
+  import { getScenePieceCharacterIds, sortCharactersByInitiative } from '../../lib/roomParsers';
   import type { RoomStore } from '../../lib/roomStore.svelte';
   import type { CharacterStatusEntry, CharacterView } from '../../lib/types';
   import { usePortrait } from '../../utils/viewport.svelte';
@@ -38,14 +37,7 @@
   const portraitState = usePortrait(() => isPortrait);
   const portrait = $derived(portraitState.current);
 
-  const sceneCharIdSet = $derived(
-    new Set(
-      (store.activeScene?.pieces ?? [])
-        .map((piece) => piece.linkedTo?.trim())
-        .filter((id): id is string => Boolean(id))
-        .map((id) => formatManifestId(id)),
-    ),
-  );
+  const sceneCharIdSet = $derived(new Set(getScenePieceCharacterIds(store.activeScene)));
 
   // spec: argenterie/character-island 現在のシーンに配置された駒に紐づくキャラをイニシアチブ降順で表示
   const sceneCharacters = $derived(
@@ -57,7 +49,6 @@
   let selectedCharId = $state<string | null>(null);
   let menuOpen = $state(false);
   let anchorEl = $state<HTMLElement | undefined>(undefined);
-  const anchorRefs = new Map<string, HTMLElement>();
   let wasOpenForSameCharOnDown = false;
   let editingStatusLabel = $state<string | null>(null);
   let statusDraft = $state('');
@@ -66,14 +57,6 @@
   const selectedChar = $derived(
     selectedCharId ? sceneCharacters.find((c) => c.manifestId === selectedCharId) : undefined,
   );
-
-  function chunkStatusesInPairs(statuses: CharacterStatusEntry[]): CharacterStatusEntry[][] {
-    const rows: CharacterStatusEntry[][] = [];
-    for (let i = 0; i < statuses.length; i += 2) {
-      rows.push(statuses.slice(i, i + 2));
-    }
-    return rows;
-  }
 
   function statusPercent(st: CharacterStatusEntry): number {
     if (st.max === undefined || st.max <= 0) return 0;
@@ -116,7 +99,7 @@
     }
     wasOpenForSameCharOnDown = false;
     selectedCharId = char.manifestId;
-    anchorEl = el ?? anchorRefs.get(char.manifestId);
+    anchorEl = el;
     menuOpen = true;
   }
 
@@ -135,19 +118,11 @@
     if (!char.canReadStatus) return '??';
     return char.initiative !== null ? String(char.initiative) : '-';
   }
-
-  function registerAnchor(manifestId: string, el: HTMLElement | undefined): void {
-    if (el) {
-      anchorRefs.set(manifestId, el);
-    } else {
-      anchorRefs.delete(manifestId);
-    }
-  }
 </script>
 
 <div class="character-islands-stack">
   {#if sceneCharacters.length > 0}
-    <aside class="character-list-pill" aria-label="シーン内キャラクター">
+    <aside class="character-list-pill alht-island-pill" aria-label="シーン内キャラクター">
       <div class="character-list">
         {#each sceneCharacters as char (char.manifestId)}
           {@const imgUrl = resolveCharacterIconUrl(char, api, resolveAssetUrl)}
@@ -159,16 +134,8 @@
               class={!char.canReadStatus ? 'character-btn-unreadable' : ''}
               onpointerdown={() => handleCharPointerDown(char)}
               onclick={(e) => handleCharClick(char, e.currentTarget as HTMLElement)}
-              element={undefined}
             >
-              <span
-                class="character-avatar-wrap"
-                {@attach (node) => {
-                  const btn = node.closest('button');
-                  if (btn) registerAnchor(char.manifestId, btn);
-                  return () => registerAnchor(char.manifestId, undefined);
-                }}
-              >
+              <span class="character-avatar-wrap">
                 {#if imgUrl}
                   <img class="character-avatar" src={imgUrl} alt={char.name} />
                 {:else}
@@ -192,7 +159,7 @@
     </aside>
   {/if}
 
-  <aside class="character-actions-pill" aria-label="キャラクター操作">
+  <aside class="character-actions-pill alht-island-pill" aria-label="キャラクター操作">
     {#if store.canWriteRoom}
       <IconButton
         variant="text"
@@ -263,11 +230,9 @@
           <span class="status-empty">ステータスなし</span>
         {:else}
           <div class="status-bar-rows">
-            {#each chunkStatusesInPairs(char.statuses) as pair, rowIdx (rowIdx)}
-              <div class="status-pair-row">
-                {#each pair as st (st.label)}
-                  {@const pct = statusPercent(st)}
-                  <div class={['status-item-bar', char.canWriteStatus && 'status-item-bar-editable']}>
+            {#each char.statuses as st (st.label)}
+              {@const pct = statusPercent(st)}
+              <div class="status-item-bar">
                     {#if st.max !== undefined && st.max > 0}
                       <div class="status-progress-fill" style="width: {pct}%;"></div>
                     {/if}
@@ -331,8 +296,6 @@
                       {/if}
                     {/if}
                   </div>
-                {/each}
-              </div>
             {/each}
           </div>
         {/if}
@@ -373,10 +336,6 @@
     align-items: center;
     gap: 0.375rem;
     padding: 0.375rem;
-    background-color: var(--np-color-surface-container-high);
-    color: var(--np-color-on-surface);
-    border-radius: var(--np-shape-corner-full);
-    box-shadow: var(--np-elevation-2);
     max-height: calc(100dvh - 10rem);
     overflow-y: auto;
     scrollbar-width: none;
@@ -388,10 +347,6 @@
     align-items: center;
     gap: 0.25rem;
     padding: 0.375rem;
-    background-color: var(--np-color-surface-container-high);
-    color: var(--np-color-on-surface);
-    border-radius: var(--np-shape-corner-full);
-    box-shadow: var(--np-elevation-2);
   }
 
   .character-list {
@@ -543,12 +498,6 @@
   }
 
   .status-bar-rows {
-    display: flex;
-    flex-direction: column;
-    gap: 0.375rem;
-  }
-
-  .status-pair-row {
     display: grid;
     grid-template-columns: repeat(2, minmax(0, 1fr));
     gap: 0.375rem;
