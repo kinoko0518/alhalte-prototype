@@ -11,6 +11,7 @@
   import { createLongPress } from '../../utils/longPress';
   import { usePortrait } from '../../utils/viewport.svelte';
   import AdaptiveMenu from '../ui/AdaptiveMenu.svelte';
+  import FieldItemEditDialog, { type FieldItemEditSavePatch } from './FieldItemEditDialog.svelte';
 
   type RenderableItem =
     | {
@@ -179,14 +180,44 @@
   let contextItem = $state<RenderableItem | null>(null);
   let contextAnchorEl = $state<HTMLElement | undefined>(undefined);
   let contextMenuOpen = $state(false);
+  let editingItem = $state<RenderableItem | null>(null);
+  let editDialogOpen = $state(false);
 
   const canWriteField = $derived(store.canWriteTabletop ?? store.canWriteRoom);
+  const canUseAssets = $derived(store.canUseAssets ?? Boolean(store.currentUser));
 
   function openContextMenu(item: RenderableItem, anchor: HTMLElement): void {
     if (!canWriteField) return;
     contextItem = item;
     contextAnchorEl = anchor;
     contextMenuOpen = true;
+  }
+
+  function handleOpenEdit(): void {
+    if (!contextItem || !canWriteField) return;
+    editingItem = contextItem;
+    contextMenuOpen = false;
+    editDialogOpen = true;
+  }
+
+  function handleSaveEdit(patch: FieldItemEditSavePatch): void {
+    if (!editingItem || !activeScene || !canWriteField) return;
+    const latest = sortedItems.find((i) => i.key === editingItem?.key);
+    const basePos = latest?.pos ?? editingItem.pos;
+    emitPatch(
+      activeScene.manifestId,
+      editingItem.kind,
+      editingItem.id,
+      {
+        size: patch.size,
+        pos: { x: basePos.x, y: basePos.y, z: patch.pos.z },
+        locked: patch.locked,
+        ...(editingItem.kind === 'panel' && patch.tin !== undefined
+          ? { tin: patch.tin, mimetype: patch.mimetype }
+          : {}),
+      },
+      true,
+    );
   }
 
   function clampScale(next: number): number {
@@ -491,7 +522,13 @@
 
 {#snippet contextActions()}
   {#if contextItem}
-    <MenuItem disabled={!store.canWriteRoom} onclick={handleToggleLock}>
+    <MenuItem disabled={!canWriteField} onclick={handleOpenEdit}>
+      {#snippet start()}
+        <Icon>edit</Icon>
+      {/snippet}
+      編集
+    </MenuItem>
+    <MenuItem disabled={!canWriteField} onclick={handleToggleLock}>
       {#snippet start()}
         <Icon>{contextItem?.locked ? 'lock_open' : 'lock'}</Icon>
       {/snippet}
@@ -500,7 +537,7 @@
     <Divider />
     <MenuItem
       class="field-action-destructive"
-      disabled={!store.canWriteRoom}
+      disabled={!canWriteField}
       onclick={handleDeleteContextItem}
     >
       {#snippet start()}
@@ -517,7 +554,7 @@
   {portrait}
   headline={contextItem?.label ?? '盤面アイテム'}
   placement="auto"
-  options={{ offset: 6, estimatedWidth: 168, estimatedHeight: 112 }}
+  options={{ offset: 6, estimatedWidth: 168, estimatedHeight: 160 }}
   manual={true}
 >
   {#if portrait}
@@ -528,6 +565,21 @@
     {@render contextActions()}
   {/if}
 </AdaptiveMenu>
+
+<FieldItemEditDialog
+  bind:open={editDialogOpen}
+  kind={editingItem?.kind ?? 'panel'}
+  item={editingItem?.raw ?? null}
+  label={editingItem?.label ?? ''}
+  isPortrait={portrait}
+  {api}
+  {resolveAssetUrl}
+  {canUseAssets}
+  onSave={handleSaveEdit}
+  onClose={() => {
+    editingItem = null;
+  }}
+/>
 
 <style>
   .field-viewport {

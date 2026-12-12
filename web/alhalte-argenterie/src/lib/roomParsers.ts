@@ -271,8 +271,8 @@ export function parseTabletopItems(entries: Record<string, string>): {
     tin: asString(entries, `panels.${id}.tin`) ?? '',
     locked: asBool(entries, `panels.${id}.locked`) ?? false,
     size: {
-      x: asNumber(entries, `panels.${id}.size.x`) ?? 200,
-      y: asNumber(entries, `panels.${id}.size.y`) ?? 200,
+      x: asNumber(entries, `panels.${id}.size.x`) ?? 256,
+      y: asNumber(entries, `panels.${id}.size.y`) ?? 256,
     },
     pos: {
       x: asNumber(entries, `panels.${id}.pos.x`) ?? 0,
@@ -286,8 +286,8 @@ export function parseTabletopItems(entries: Record<string, string>): {
     linkedTo: asString(entries, `pieces.${id}.linkedTo`) ?? '',
     locked: asBool(entries, `pieces.${id}.locked`) ?? false,
     size: {
-      x: asNumber(entries, `pieces.${id}.size.x`) ?? 80,
-      y: asNumber(entries, `pieces.${id}.size.y`) ?? 80,
+      x: asNumber(entries, `pieces.${id}.size.x`) ?? 256,
+      y: asNumber(entries, `pieces.${id}.size.y`) ?? 256,
     },
     pos: {
       x: asNumber(entries, `pieces.${id}.pos.x`) ?? 0,

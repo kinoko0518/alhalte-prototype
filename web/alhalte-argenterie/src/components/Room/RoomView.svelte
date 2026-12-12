@@ -3,7 +3,17 @@
   import { Button, Dialog, IconButton, LinearProgress, List, ListItem, Snackbar } from 'noph-ui';
   import { Icon } from 'noph-ui/icons';
   import { AlhalteApi } from '../../lib/api';
-  import { parseTinMeta, resolveCharacterIconUrl, resolveInitial } from '../../lib/resolvers';
+  import {
+    parseTinMeta,
+    resolveCharacterIconUrl,
+    resolveCharacterPictureUrl,
+    resolveInitial,
+  } from '../../lib/resolvers';
+  import {
+    DEFAULT_BGI_LONG_EDGE,
+    DEFAULT_FIELD_ITEM_LONG_EDGE,
+    measureImageFitSize,
+  } from '../../utils/image';
   import {
     ROOT_MANIFEST_ID,
     createRoomStore,
@@ -184,18 +194,28 @@
 
     try {
       if (target === 'panel' && sceneId) {
+        const size = await measureImageFitSize(
+          api.downloadUrl(tinId),
+          DEFAULT_FIELD_ITEM_LONG_EDGE,
+          { x: DEFAULT_FIELD_ITEM_LONG_EDGE, y: DEFAULT_FIELD_ITEM_LONG_EDGE },
+        );
         await store.addPanel(sceneId, {
           mimetype: mimeType || 'image/webp',
           tin: tinId,
           locked: false,
-          size: { x: 256, y: 256 },
+          size,
           pos: { x: Math.round(-panX + 120), y: Math.round(-panY + 120), z: 1 },
         });
       } else if (target === 'bgi' && sceneId) {
+        const size = await measureImageFitSize(
+          api.downloadUrl(tinId),
+          DEFAULT_BGI_LONG_EDGE,
+          { x: DEFAULT_BGI_LONG_EDGE, y: 1080 },
+        );
         await store.setBgi(sceneId, {
           mimetype: mimeType || 'image/webp',
           tin: tinId,
-          size: { x: 1920, y: 1080 },
+          size,
         });
       } else if (target === 'bgm' && sceneId) {
         const id = Math.floor(Math.random() * 0xffffffff)
@@ -345,11 +365,23 @@
 
   async function handlePlacePiece(characterId: string) {
     if (!store.activeSceneId) return;
-    await store.placeCharacterPiece(store.activeSceneId, characterId, {
-      x: Math.round(-panX + 160),
-      y: Math.round(-panY + 160),
-      z: 2,
-    });
+    const ch = store.characters.find((c) => c.manifestId === characterId);
+    const picUrl = resolveCharacterPictureUrl(ch, undefined, api);
+    const size = await measureImageFitSize(
+      picUrl,
+      DEFAULT_FIELD_ITEM_LONG_EDGE,
+      { x: DEFAULT_FIELD_ITEM_LONG_EDGE, y: DEFAULT_FIELD_ITEM_LONG_EDGE },
+    );
+    await store.placeCharacterPiece(
+      store.activeSceneId,
+      characterId,
+      {
+        x: Math.round(-panX + 160),
+        y: Math.round(-panY + 160),
+        z: 2,
+      },
+      size,
+    );
   }
 
   async function confirmDeleteCharacter() {

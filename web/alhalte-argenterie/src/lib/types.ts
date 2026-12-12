@@ -128,23 +128,23 @@ export interface Vec3 {
   z: number;
 }
 
-/** Screen / field panel item stored in a scene tabletop state. */
-export interface FieldPanelItem {
+/** Common spatial and lock properties shared by tabletop panels and pieces. */
+export interface FieldItemBase {
   id: string;
-  mimetype: string;
-  tin: string;
   locked: boolean;
   size: Vec2;
   pos: Vec3;
 }
 
+/** Screen / field panel item stored in a scene tabletop state. */
+export interface FieldPanelItem extends FieldItemBase {
+  mimetype: string;
+  tin: string;
+}
+
 /** Character token / piece item placed on a scene tabletop. */
-export interface FieldPieceItem {
-  id: string;
+export interface FieldPieceItem extends FieldItemBase {
   linkedTo: string;
-  locked: boolean;
-  size: Vec2;
-  pos: Vec3;
 }
 
 /** BGM audio track attached to a scene. */

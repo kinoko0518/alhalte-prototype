@@ -2,10 +2,13 @@
   import {
     Button,
     ButtonGroup,
+    Card,
     Divider,
     IconButton,
     MenuItem,
     Slider,
+    Switch,
+    TextField,
   } from 'noph-ui';
   import { Icon } from 'noph-ui/icons';
   import type { AlhalteApi } from '../../lib/api';
@@ -23,7 +26,7 @@
     size?: { x: number; y: number };
   }
 
-  type PanelKind = 'bgm' | 'account';
+  type PanelKind = 'bgm' | 'bgi' | 'account';
 
   interface Props {
     store: RoomStore;
@@ -56,7 +59,7 @@
     onOpenMetro,
     onOpenSceneSplit,
     onOpenAssetPicker,
-    onSelectBackground: _onSelectBackground,
+    onSelectBackground,
     onStopBgm,
     onOpenAccountSettings,
     onSignIn,
@@ -90,13 +93,23 @@
   let popoverOpen = $state(false);
 
   let bgmAnchorEl = $state<HTMLElement | undefined>(undefined);
+  let bgiAnchorEl = $state<HTMLElement | undefined>(undefined);
   let accountAnchorEl = $state<HTMLElement | undefined>(undefined);
   let wasOpenSameOnDown = false;
+
+  // Background image editor state
+  let bgiWidthInput = $state<string | number | null>('1920');
+  let bgiHeightInput = $state<string | number | null>('1080');
+  let bgiKeepAspect = $state(true);
+  let bgiAspectRatio = $state(1920 / 1080);
+  let bgiSaveTimer: ReturnType<typeof setTimeout> | null = null;
 
   const currentAnchor = $derived.by<HTMLElement | undefined>(() => {
     switch (activePanel) {
       case 'bgm':
         return bgmAnchorEl;
+      case 'bgi':
+        return bgiAnchorEl;
       case 'account':
         return accountAnchorEl;
       default:
@@ -151,6 +164,110 @@
     }
   }
 
+  function syncBgiInputsFromStore(bgi: BackgroundImage | undefined): void {
+    const w = Math.max(1, Math.round(bgi?.size.x ?? 1920));
+    const h = Math.max(1, Math.round(bgi?.size.y ?? 1080));
+    bgiWidthInput = String(w);
+    bgiHeightInput = String(h);
+    bgiAspectRatio = w > 0 && h > 0 ? w / h : 16 / 9;
+  }
+
+  $effect(() => {
+    const bgi = store.activeBgi;
+    if (popoverOpen && activePanel === 'bgi') {
+      syncBgiInputsFromStore(bgi);
+    }
+  });
+
+  $effect(() => {
+    return () => {
+      if (bgiSaveTimer !== null) {
+        clearTimeout(bgiSaveTimer);
+        bgiSaveTimer = null;
+      }
+    };
+  });
+
+  let prevBgiKeepAspect = true;
+  $effect(() => {
+    if (bgiKeepAspect && !prevBgiKeepAspect) {
+      const w = Number(String(bgiWidthInput ?? '').trim());
+      const h = Number(String(bgiHeightInput ?? '').trim());
+      if (Number.isFinite(w) && Number.isFinite(h) && w > 0 && h > 0) {
+        bgiAspectRatio = w / h;
+      }
+    }
+    prevBgiKeepAspect = bgiKeepAspect;
+  });
+
+  async function commitBgiSize(): Promise<void> {
+    if (bgiSaveTimer !== null) {
+      clearTimeout(bgiSaveTimer);
+      bgiSaveTimer = null;
+    }
+    const current = store.activeBgi;
+    if (!current || !canWriteTabletop) return;
+    const rawW = Number(String(bgiWidthInput ?? '').trim());
+    const rawH = Number(String(bgiHeightInput ?? '').trim());
+    const nextW =
+      Number.isFinite(rawW) && rawW > 0 ? Math.max(1, Math.round(rawW)) : current.size.x;
+    const nextH =
+      Number.isFinite(rawH) && rawH > 0 ? Math.max(1, Math.round(rawH)) : current.size.y;
+    if (nextW === current.size.x && nextH === current.size.y) return;
+    const nextBgi: BackgroundImage = {
+      mimetype: current.mimetype,
+      tin: current.tin,
+      size: { x: nextW, y: nextH },
+    };
+    if (onSelectBackground) {
+      await onSelectBackground(nextBgi);
+    } else if (store.activeScene) {
+      await store.setBgi(store.activeScene.manifestId, nextBgi);
+    }
+  }
+
+  function scheduleBgiSizeCommit(): void {
+    if (bgiSaveTimer !== null) clearTimeout(bgiSaveTimer);
+    bgiSaveTimer = setTimeout(() => {
+      bgiSaveTimer = null;
+      void commitBgiSize();
+    }, 250);
+  }
+
+  function handleBgiHeightInput(): void {
+    if (bgiKeepAspect && bgiAspectRatio > 0) {
+      const h = Number(String(bgiHeightInput ?? '').trim());
+      if (Number.isFinite(h) && h > 0) {
+        bgiWidthInput = String(Math.max(1, Math.round(h * bgiAspectRatio)));
+      }
+    }
+    scheduleBgiSizeCommit();
+  }
+
+  function handleBgiWidthInput(): void {
+    if (bgiKeepAspect && bgiAspectRatio > 0) {
+      const w = Number(String(bgiWidthInput ?? '').trim());
+      if (Number.isFinite(w) && w > 0) {
+        bgiHeightInput = String(Math.max(1, Math.round(w / bgiAspectRatio)));
+      }
+    }
+    scheduleBgiSizeCommit();
+  }
+
+  async function handleClearBgi(event: MouseEvent): Promise<void> {
+    event.stopPropagation();
+    if (!canWriteTabletop) return;
+    if (bgiSaveTimer !== null) {
+      clearTimeout(bgiSaveTimer);
+      bgiSaveTimer = null;
+    }
+    if (onSelectBackground) {
+      await onSelectBackground(null);
+    } else if (store.activeScene) {
+      await store.setBgi(store.activeScene.manifestId, null);
+    }
+  }
+
   async function handleSignOut(): Promise<void> {
     popoverOpen = false;
     if (onSignOut) {
@@ -182,6 +299,8 @@
     switch (activePanel) {
       case 'bgm':
         return 'BGM コントロール';
+      case 'bgi':
+        return '背景画像';
       case 'account':
         return 'アカウント';
       default:
@@ -239,15 +358,17 @@
       <Icon>music_note</Icon>
     </IconButton>
 
-    {#if canPickSceneAsset}
+    {#if canWriteTabletop}
       <IconButton
+        bind:element={bgiAnchorEl}
         variant="text"
         size="s"
         aria-label="背景画像"
+        onpointerdown={() => handleAnchorPointerDown('bgi')}
         onclick={() => {
-          metroOpen = false;
-          popoverOpen = false;
-          onOpenAssetPicker?.('image');
+          bgiKeepAspect = true;
+          syncBgiInputsFromStore(store.activeBgi);
+          togglePanel('bgi');
         }}
       >
         <Icon>image</Icon>
@@ -342,6 +463,78 @@
         ♪ {trackName}
       </div>
     </div>
+  {:else if activePanel === 'bgi'}
+    {@const activeBgi = store.activeBgi}
+    {@const bgiUrl = resolveUrl(activeBgi?.tin)}
+    <!-- svelte-ignore a11y_no_static_element_interactions -->
+    <div class="scene-bgi-panel" onkeydown={(e) => e.stopPropagation()}>
+      <div class="bgi-preview-wrapper">
+        <Card
+          variant="outlined"
+          class="bgi-preview-card"
+          aria-label="背景画像を選択"
+          onclick={() => {
+            if (!canPickSceneAsset) return;
+            popoverOpen = false;
+            onOpenAssetPicker?.('image');
+          }}
+        >
+          {#if bgiUrl}
+            <img class="bgi-preview-img" src={bgiUrl} alt="現在の背景画像" />
+          {:else}
+            <div class="bgi-preview-placeholder">
+              <Icon>add_photo_alternate</Icon>
+              <span>背景画像を選択</span>
+            </div>
+          {/if}
+        </Card>
+        {#if activeBgi && canWriteTabletop}
+          <button
+            type="button"
+            class="corner-clear-badge"
+            aria-label="背景画像を削除"
+            onclick={(e) => void handleClearBgi(e)}
+          >
+            <Icon>close</Icon>
+          </button>
+        {/if}
+      </div>
+
+      <div class="bgi-size-row">
+        <TextField
+          type="number"
+          label="縦幅"
+          variant="outlined"
+          min={1}
+          step={1}
+          disabled={!activeBgi || !canWriteTabletop}
+          bind:value={bgiHeightInput}
+          oninput={handleBgiHeightInput}
+          onchange={() => void commitBgiSize()}
+        />
+        <TextField
+          type="number"
+          label="横幅"
+          variant="outlined"
+          min={1}
+          step={1}
+          disabled={!activeBgi || !canWriteTabletop}
+          bind:value={bgiWidthInput}
+          oninput={handleBgiWidthInput}
+          onchange={() => void commitBgiSize()}
+        />
+      </div>
+
+      <div class="bgi-aspect-row">
+        <span class="bgi-aspect-label">縦横比を固定</span>
+        <Switch
+          bind:selected={bgiKeepAspect}
+          icons="selected"
+          disabled={!activeBgi || !canWriteTabletop}
+          aria-label="縦横比を固定"
+        />
+      </div>
+    </div>
   {:else if activePanel === 'account'}
     {#if store.currentUser}
       <div class="account-profile-header">
@@ -390,8 +583,8 @@
   placement="bottom-end"
   options={{
     offset: 6,
-    estimatedWidth: activePanel === 'bgm' ? 260 : 220,
-    estimatedHeight: 200,
+    estimatedWidth: activePanel === 'bgm' || activePanel === 'bgi' ? 280 : 220,
+    estimatedHeight: activePanel === 'bgi' ? 280 : 200,
   }}
   class="scene-popover"
 >
@@ -461,6 +654,115 @@
     gap: 0.75rem;
     padding: 0.5rem 1rem;
     min-width: 14.5rem;
+  }
+
+  .scene-bgi-panel {
+    display: flex;
+    flex-direction: column;
+    gap: 0.75rem;
+    padding: 0.625rem 0.875rem 0.75rem;
+    min-width: 15.5rem;
+  }
+
+  .bgi-preview-wrapper {
+    position: relative;
+    width: 100%;
+    display: flex;
+  }
+
+  :global(.bgi-preview-card) {
+    width: 100%;
+    aspect-ratio: 16 / 9;
+    padding: 0;
+    overflow: hidden;
+    cursor: pointer;
+    border-radius: var(--np-shape-corner-medium);
+    background-color: var(--np-color-surface-container-low);
+    --np-outlined-card-container-shape: var(--np-shape-corner-medium);
+    --np-outlined-card-container-color: var(--np-color-surface-container-low);
+  }
+
+  :global(.bgi-preview-card .np-card-content) {
+    margin: 0;
+    padding: 0;
+    width: 100%;
+    height: 100%;
+    min-width: 100%;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+  }
+
+  .bgi-preview-img {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    display: block;
+  }
+
+  .bgi-preview-placeholder {
+    width: 100%;
+    height: 100%;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 0.25rem;
+    color: var(--np-color-on-surface-variant);
+    font-size: 0.8125rem;
+  }
+
+  .corner-clear-badge {
+    position: absolute;
+    top: 0;
+    right: 0;
+    transform: translate(35%, -35%);
+    z-index: 2;
+    width: 1.5rem;
+    height: 1.5rem;
+    padding: 0;
+    border-radius: var(--np-shape-corner-full);
+    border: 2px solid var(--np-color-surface-container-high);
+    background: var(--np-color-secondary-container);
+    color: var(--np-color-on-secondary-container);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+    box-shadow: 0 1px 3px rgba(0, 0, 0, 0.22);
+    transition:
+      background-color var(--np-motion-expressive-fast-effects, 150ms ease),
+      transform var(--np-motion-expressive-fast-spatial, 180ms ease);
+  }
+
+  .corner-clear-badge:hover {
+    background: var(--np-color-error-container);
+    color: var(--np-color-on-error-container);
+    transform: translate(35%, -35%) scale(1.08);
+  }
+
+  .corner-clear-badge :global(.np-icon) {
+    font-size: 0.9375rem;
+    width: 0.9375rem;
+    height: 0.9375rem;
+  }
+
+  .bgi-size-row {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 0.5rem;
+  }
+
+  .bgi-aspect-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.75rem;
+  }
+
+  .bgi-aspect-label {
+    font-size: 0.875rem;
+    color: var(--np-color-on-surface);
   }
 
   .bgm-slider-row {
