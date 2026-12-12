@@ -1,5 +1,85 @@
 /* Shared Argenterie UI utility classes (M3 Expressive tokens via noph-ui) */
 
+/* Smooth Material You theme color transitions via CSS @property <color> interpolation */
+@property --np-color-primary { syntax: '<color>'; inherits: true; initial-value: #4f6d8c; }
+@property --np-color-on-primary { syntax: '<color>'; inherits: true; initial-value: #ffffff; }
+@property --np-color-primary-container { syntax: '<color>'; inherits: true; initial-value: #d1e4ff; }
+@property --np-color-on-primary-container { syntax: '<color>'; inherits: true; initial-value: #001d36; }
+@property --np-color-secondary { syntax: '<color>'; inherits: true; initial-value: #535f70; }
+@property --np-color-on-secondary { syntax: '<color>'; inherits: true; initial-value: #ffffff; }
+@property --np-color-secondary-container { syntax: '<color>'; inherits: true; initial-value: #d7e3f7; }
+@property --np-color-on-secondary-container { syntax: '<color>'; inherits: true; initial-value: #101c2b; }
+@property --np-color-tertiary { syntax: '<color>'; inherits: true; initial-value: #6b5778; }
+@property --np-color-on-tertiary { syntax: '<color>'; inherits: true; initial-value: #ffffff; }
+@property --np-color-tertiary-container { syntax: '<color>'; inherits: true; initial-value: #f2daff; }
+@property --np-color-on-tertiary-container { syntax: '<color>'; inherits: true; initial-value: #251431; }
+@property --np-color-error { syntax: '<color>'; inherits: true; initial-value: #ba1a1a; }
+@property --np-color-on-error { syntax: '<color>'; inherits: true; initial-value: #ffffff; }
+@property --np-color-error-container { syntax: '<color>'; inherits: true; initial-value: #ffdad6; }
+@property --np-color-on-error-container { syntax: '<color>'; inherits: true; initial-value: #410002; }
+@property --np-color-background { syntax: '<color>'; inherits: true; initial-value: #fdfcff; }
+@property --np-color-on-background { syntax: '<color>'; inherits: true; initial-value: #1a1c1e; }
+@property --np-color-surface { syntax: '<color>'; inherits: true; initial-value: #fdfcff; }
+@property --np-color-on-surface { syntax: '<color>'; inherits: true; initial-value: #1a1c1e; }
+@property --np-color-surface-variant { syntax: '<color>'; inherits: true; initial-value: #dfe2eb; }
+@property --np-color-on-surface-variant { syntax: '<color>'; inherits: true; initial-value: #43474e; }
+@property --np-color-surface-dim { syntax: '<color>'; inherits: true; initial-value: #d8dae0; }
+@property --np-color-surface-bright { syntax: '<color>'; inherits: true; initial-value: #fdfcff; }
+@property --np-color-surface-container-lowest { syntax: '<color>'; inherits: true; initial-value: #ffffff; }
+@property --np-color-surface-container-low { syntax: '<color>'; inherits: true; initial-value: #f4f5f9; }
+@property --np-color-surface-container { syntax: '<color>'; inherits: true; initial-value: #eef0f4; }
+@property --np-color-surface-container-high { syntax: '<color>'; inherits: true; initial-value: #e8eaef; }
+@property --np-color-surface-container-highest { syntax: '<color>'; inherits: true; initial-value: #e2e4e9; }
+@property --np-color-outline { syntax: '<color>'; inherits: true; initial-value: #73777f; }
+@property --np-color-outline-variant { syntax: '<color>'; inherits: true; initial-value: #c3c7cf; }
+@property --np-color-inverse-surface { syntax: '<color>'; inherits: true; initial-value: #2f3033; }
+@property --np-color-inverse-on-surface { syntax: '<color>'; inherits: true; initial-value: #f1f0f4; }
+@property --np-color-inverse-primary { syntax: '<color>'; inherits: true; initial-value: #9ecaff; }
+@property --np-color-surface-tint { syntax: '<color>'; inherits: true; initial-value: #4f6d8c; }
+
+@media (prefers-reduced-motion: no-preference) {
+  :root {
+    --alht-theme-transition-duration: 450ms;
+    --alht-theme-transition-easing: cubic-bezier(0.2, 0, 0, 1);
+    transition:
+      --np-color-primary var(--alht-theme-transition-duration) var(--alht-theme-transition-easing),
+      --np-color-on-primary var(--alht-theme-transition-duration) var(--alht-theme-transition-easing),
+      --np-color-primary-container var(--alht-theme-transition-duration) var(--alht-theme-transition-easing),
+      --np-color-on-primary-container var(--alht-theme-transition-duration) var(--alht-theme-transition-easing),
+      --np-color-secondary var(--alht-theme-transition-duration) var(--alht-theme-transition-easing),
+      --np-color-on-secondary var(--alht-theme-transition-duration) var(--alht-theme-transition-easing),
+      --np-color-secondary-container var(--alht-theme-transition-duration) var(--alht-theme-transition-easing),
+      --np-color-on-secondary-container var(--alht-theme-transition-duration) var(--alht-theme-transition-easing),
+      --np-color-tertiary var(--alht-theme-transition-duration) var(--alht-theme-transition-easing),
+      --np-color-on-tertiary var(--alht-theme-transition-duration) var(--alht-theme-transition-easing),
+      --np-color-tertiary-container var(--alht-theme-transition-duration) var(--alht-theme-transition-easing),
+      --np-color-on-tertiary-container var(--alht-theme-transition-duration) var(--alht-theme-transition-easing),
+      --np-color-error var(--alht-theme-transition-duration) var(--alht-theme-transition-easing),
+      --np-color-on-error var(--alht-theme-transition-duration) var(--alht-theme-transition-easing),
+      --np-color-error-container var(--alht-theme-transition-duration) var(--alht-theme-transition-easing),
+      --np-color-on-error-container var(--alht-theme-transition-duration) var(--alht-theme-transition-easing),
+      --np-color-background var(--alht-theme-transition-duration) var(--alht-theme-transition-easing),
+      --np-color-on-background var(--alht-theme-transition-duration) var(--alht-theme-transition-easing),
+      --np-color-surface var(--alht-theme-transition-duration) var(--alht-theme-transition-easing),
+      --np-color-on-surface var(--alht-theme-transition-duration) var(--alht-theme-transition-easing),
+      --np-color-surface-variant var(--alht-theme-transition-duration) var(--alht-theme-transition-easing),
+      --np-color-on-surface-variant var(--alht-theme-transition-duration) var(--alht-theme-transition-easing),
+      --np-color-surface-dim var(--alht-theme-transition-duration) var(--alht-theme-transition-easing),
+      --np-color-surface-bright var(--alht-theme-transition-duration) var(--alht-theme-transition-easing),
+      --np-color-surface-container-lowest var(--alht-theme-transition-duration) var(--alht-theme-transition-easing),
+      --np-color-surface-container-low var(--alht-theme-transition-duration) var(--alht-theme-transition-easing),
+      --np-color-surface-container var(--alht-theme-transition-duration) var(--alht-theme-transition-easing),
+      --np-color-surface-container-high var(--alht-theme-transition-duration) var(--alht-theme-transition-easing),
+      --np-color-surface-container-highest var(--alht-theme-transition-duration) var(--alht-theme-transition-easing),
+      --np-color-outline var(--alht-theme-transition-duration) var(--alht-theme-transition-easing),
+      --np-color-outline-variant var(--alht-theme-transition-duration) var(--alht-theme-transition-easing),
+      --np-color-inverse-surface var(--alht-theme-transition-duration) var(--alht-theme-transition-easing),
+      --np-color-inverse-on-surface var(--alht-theme-transition-duration) var(--alht-theme-transition-easing),
+      --np-color-inverse-primary var(--alht-theme-transition-duration) var(--alht-theme-transition-easing),
+      --np-color-surface-tint var(--alht-theme-transition-duration) var(--alht-theme-transition-easing);
+  }
+}
+
 .hidden-file-input {
   display: none;
 }

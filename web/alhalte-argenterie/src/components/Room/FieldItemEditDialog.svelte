@@ -80,8 +80,9 @@
     target: (FieldItemBase & Partial<FieldPanelItem & FieldPieceItem>) | null,
   ): void {
     if (!target) return;
-    const w = Math.max(1, Math.round(target.size.x || 256));
-    const h = Math.max(1, Math.round(target.size.y || 256));
+    const defaultSize = kind === 'piece' ? 128 : 256;
+    const w = Math.max(1, Math.round(target.size.x || defaultSize));
+    const h = Math.max(1, Math.round(target.size.y || defaultSize));
     widthInput = String(w);
     heightInput = String(h);
     zInput = String(Math.round(target.pos.z ?? 0));
@@ -141,8 +142,9 @@
     if (natural && natural.width > 0 && natural.height > 0) {
       aspectRatio = natural.width / natural.height;
       if (keepAspect) {
-        const curW = parsePositiveNumber(widthInput, item?.size.x ?? 256);
-        const curH = parsePositiveNumber(heightInput, item?.size.y ?? 256);
+        const defaultSize = kind === 'piece' ? 128 : 256;
+        const curW = parsePositiveNumber(widthInput, item?.size.x ?? defaultSize);
+        const curH = parsePositiveNumber(heightInput, item?.size.y ?? defaultSize);
         const fitted = fitSizeToLongEdge(
           natural.width,
           natural.height,

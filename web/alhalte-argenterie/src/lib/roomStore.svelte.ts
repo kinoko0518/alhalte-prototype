@@ -289,6 +289,9 @@ interface StateCacheEntry {
 /** Creates a Svelte 5 runes-based reactive room store for a given `roomId`. */
 export function createRoomStore(roomId: string, api: AlhalteApi) {
   let loading = $state(false);
+  let sceneSwitching = $state(false);
+  let sceneSwitchToken = 0;
+  let loadingChannelAddrs = $state<Record<string, number>>({});
   let error = $state<string | null>(null);
   let currentUser = $state<SessionInfo | null>(null);
   let manifests = $state<ParsedManifest[]>([]);
@@ -568,6 +571,14 @@ export function createRoomStore(roomId: string, api: AlhalteApi) {
 
   const activeTabMessages = $derived(
     activeTabAddr ? (channelCache[activeTabAddr]?.messages ?? []) : [],
+  );
+
+  const sceneLoading = $derived(
+    loading ||
+      sceneSwitching ||
+      (Boolean(activeTabAddr) &&
+        (loadingChannelAddrs[activeTabAddr] ?? 0) > 0 &&
+        !(activeTabAddr in channelCache)),
   );
 
   const activeBgms = $derived(activeScene?.bgms ?? []);
@@ -984,48 +995,71 @@ export function createRoomStore(roomId: string, api: AlhalteApi) {
 
   async function catchupChannel(channelAddrHex: string): Promise<ChatMessage[]> {
     const addr = channelAddrHex.toLowerCase();
-    const existing = channelCache[addr] ?? {
-      localHeadSeq: 0,
-      rawItems: new Map<number, CatchupMessageItem>(),
-      messages: [],
+    loadingChannelAddrs = {
+      ...loadingChannelAddrs,
+      [addr]: (loadingChannelAddrs[addr] ?? 0) + 1,
     };
-    const items = await api.catchupChannel(roomId, addr, existing.localHeadSeq);
-    if (items.length === 0 && addr in channelCache) {
-      return existing.messages;
+    try {
+      const existing = channelCache[addr] ?? {
+        localHeadSeq: 0,
+        rawItems: new Map<number, CatchupMessageItem>(),
+        messages: [],
+      };
+      const items = await api.catchupChannel(roomId, addr, existing.localHeadSeq);
+      if (items.length === 0 && addr in channelCache) {
+        return existing.messages;
+      }
+
+      const nextRaw = new Map(existing.rawItems);
+      let maxSeq = existing.localHeadSeq;
+      for (const item of items) {
+        nextRaw.set(item.seq, item);
+        if (item.seq > maxSeq) maxSeq = item.seq;
+      }
+
+      const updatedEntry: ChannelCacheEntry = {
+        localHeadSeq: maxSeq,
+        rawItems: nextRaw,
+        messages: existing.messages,
+      };
+      const messages = await resolveChannelTimeline(createTimelineContext(), addr, updatedEntry);
+      updatedEntry.messages = messages;
+
+      channelCache = {
+        ...channelCache,
+        [addr]: updatedEntry,
+      };
+      return messages;
+    } finally {
+      const nextCount = (loadingChannelAddrs[addr] ?? 1) - 1;
+      if (nextCount <= 0) {
+        const nextMap = { ...loadingChannelAddrs };
+        delete nextMap[addr];
+        loadingChannelAddrs = nextMap;
+      } else {
+        loadingChannelAddrs = { ...loadingChannelAddrs, [addr]: nextCount };
+      }
     }
-
-    const nextRaw = new Map(existing.rawItems);
-    let maxSeq = existing.localHeadSeq;
-    for (const item of items) {
-      nextRaw.set(item.seq, item);
-      if (item.seq > maxSeq) maxSeq = item.seq;
-    }
-
-    const updatedEntry: ChannelCacheEntry = {
-      localHeadSeq: maxSeq,
-      rawItems: nextRaw,
-      messages: existing.messages,
-    };
-    const messages = await resolveChannelTimeline(createTimelineContext(), addr, updatedEntry);
-    updatedEntry.messages = messages;
-
-    channelCache = {
-      ...channelCache,
-      [addr]: updatedEntry,
-    };
-    return messages;
   }
 
   async function setActiveScene(sceneManifestId: string): Promise<void> {
     const id = formatManifestId(sceneManifestId);
+    const token = ++sceneSwitchToken;
     activeSceneId = id;
     const scene = scenes.find((s) => s.manifestId === id);
-    if (scene) {
-      const readableLocal = scene.localTabs.find((t) => t.canRead);
-      if (readableLocal) {
-        await setActiveTab(readableLocal.addrHex);
+    if (!scene) return;
+
+    applyBgiMaterialYouIfNeeded(scene.bgi);
+    const readableLocal = scene.localTabs.find((t) => t.canRead);
+    if (!readableLocal) return;
+
+    sceneSwitching = true;
+    try {
+      await setActiveTab(readableLocal.addrHex);
+    } finally {
+      if (sceneSwitchToken === token) {
+        sceneSwitching = false;
       }
-      applyBgiMaterialYouIfNeeded(scene.bgi);
     }
   }
 
@@ -1952,7 +1986,7 @@ export function createRoomStore(roomId: string, api: AlhalteApi) {
       scene.tabletopStateAddr,
       buildPieceEntries(pieceId, characterManifestId, {
         locked: false,
-        size: { x: size.x ?? 256, y: size.y ?? 256 },
+        size: { x: size.x ?? 128, y: size.y ?? 128 },
         pos: { x: pos.x ?? 120, y: pos.y ?? 120, z: pos.z ?? 1 },
       }),
     );
@@ -2244,6 +2278,9 @@ export function createRoomStore(roomId: string, api: AlhalteApi) {
     },
     get loading() {
       return loading;
+    },
+    get sceneLoading() {
+      return sceneLoading;
     },
     get error() {
       return error;

@@ -18,6 +18,7 @@ import {
 import {
   DEFAULT_BGI_LONG_EDGE,
   DEFAULT_FIELD_ITEM_LONG_EDGE,
+  DEFAULT_PIECE_LONG_EDGE,
   fitSizeToLongEdge,
 } from '../src/utils/image';
 import {
@@ -1224,8 +1225,8 @@ default = 0b0000
       .replace(/\.linkedTo$/, '');
     expect(charPieceMutate!.set[`${placedPrefix}.linkedTo`]).toBe(createdCharId);
     expect(charPieceMutate!.set[`${placedPrefix}.locked`]).toBe(false);
-    expect(charPieceMutate!.set[`${placedPrefix}.size.x`]).toBe(256);
-    expect(charPieceMutate!.set[`${placedPrefix}.size.y`]).toBe(256);
+    expect(charPieceMutate!.set[`${placedPrefix}.size.x`]).toBe(128);
+    expect(charPieceMutate!.set[`${placedPrefix}.size.y`]).toBe(128);
     expect(charPieceMutate!.set[`${placedPrefix}.pos.x`]).toBe(120);
     expect(charPieceMutate!.set[`${placedPrefix}.pos.y`]).toBe(120);
     expect(charPieceMutate!.set[`${placedPrefix}.pos.z`]).toBe(1);
@@ -1784,9 +1785,11 @@ default = 0b0000
     expect(html).toContain('(1D100&lt;=50) ＞ 46 ＞ 成功');
   });
 
-  it('fits image dimensions to long edge 256px (field items) and 1920px (background)', () => {
+  it('fits image dimensions to long edge 256px (panels), 128px (pieces), and 1920px (background)', () => {
     expect(fitSizeToLongEdge(1000, 500, DEFAULT_FIELD_ITEM_LONG_EDGE)).toEqual({ x: 256, y: 128 });
     expect(fitSizeToLongEdge(600, 1200, DEFAULT_FIELD_ITEM_LONG_EDGE)).toEqual({ x: 128, y: 256 });
+    expect(fitSizeToLongEdge(1000, 500, DEFAULT_PIECE_LONG_EDGE)).toEqual({ x: 128, y: 64 });
+    expect(fitSizeToLongEdge(600, 1200, DEFAULT_PIECE_LONG_EDGE)).toEqual({ x: 64, y: 128 });
     expect(fitSizeToLongEdge(3840, 2160, DEFAULT_BGI_LONG_EDGE)).toEqual({ x: 1920, y: 1080 });
     expect(fitSizeToLongEdge(0, 0, DEFAULT_BGI_LONG_EDGE, { x: 1920, y: 1080 })).toEqual({
       x: 1920,
@@ -2021,6 +2024,96 @@ default = 0b0110
     expect(store.templates).toHaveLength(0);
     expect(manifestStore.get(tplId)?.body).toContain(`scheme = "${SCHEME_TOMBSTONE}"`);
 
+    store.dispose();
+  });
+
+  it('tracks sceneLoading while switching scenes and catching up an uncached channel', async () => {
+    const gmUid = '00000000000000000000000000000001';
+    let releaseCatchup: (() => void) | null = null;
+    const catchupPromise = new Promise<void>((resolve) => {
+      releaseCatchup = resolve;
+    });
+
+    const fakeApi = {
+      downloadUrl: (tin: string) => `/cellar/${tin}/download`,
+      current: async () => ({
+        user_id: gmUid,
+        username: 'gm',
+        dispname: 'GM',
+        expired_at: 2000000000,
+      }),
+      listManifests: async () => [
+        {
+          manifest_id: '00000000',
+          timestamp: 1,
+          body: `
+[room.auth]
+default = 0b0110
+"${gmUid}" = 0b0111
+[room.postmask]
+default = 0b00001111
+"${gmUid}" = 0b11111111
+[[state]]
+binding = "argenterie.lobby.roomdata"
+ptr = 1
+[state.auth]
+default = 0b0110
+[[state]]
+binding = "argenterie.scene.tabletop"
+ptr = 2
+[state.auth]
+default = 0b0110
+[[channel]]
+binding = "argenterie.scene.log.シーン"
+ptr = 1
+[channel.auth]
+default = 0b0110
+`,
+        },
+        {
+          manifest_id: '00000001',
+          timestamp: 2,
+          body: `
+[meta]
+scheme = "argenterie.scene"
+name = "重いシーン"
+[meta.auth]
+default = 0b0110
+[[state]]
+binding = "argenterie.scene.tabletop"
+ptr = 1
+[state.auth]
+default = 0b0110
+[[channel]]
+binding = "argenterie.scene.log.メイン"
+ptr = 1
+[channel.auth]
+default = 0b0110
+`,
+        },
+      ],
+      listRoomMembers: async () => [],
+      resolveUsers: async () => [],
+      readState: async () => ({ incrn: '0000000000000001', seq: 1, entries: {} }),
+      catchupChannel: async (_roomId: string, addrHex: string) => {
+        if (addrHex === '0000000100000001') {
+          await catchupPromise;
+        }
+        return [];
+      },
+      subscribeNotify: () => () => {},
+    } as unknown as AlhalteApi;
+
+    const store = createRoomStore('AbCdEf12_', fakeApi);
+    await store.initialize();
+    expect(store.sceneLoading).toBe(false);
+
+    const switchTask = store.setActiveScene('00000001');
+    expect(store.sceneLoading).toBe(true);
+
+    releaseCatchup!();
+    await switchTask;
+    expect(store.sceneLoading).toBe(false);
     store.dispose();
   });
 });

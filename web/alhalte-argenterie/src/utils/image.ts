@@ -1,5 +1,8 @@
-/** Default long-edge dimension (in logical tabletop px) for newly placed panels and pieces. */
+/** Default long-edge dimension (in logical tabletop px) for newly placed panels. */
 export const DEFAULT_FIELD_ITEM_LONG_EDGE = 256;
+
+/** Default long-edge dimension (in logical tabletop px) for newly placed character pieces. */
+export const DEFAULT_PIECE_LONG_EDGE = 128;
 
 /** Default long-edge dimension (in logical tabletop px) for newly selected background images. */
 export const DEFAULT_BGI_LONG_EDGE = 1920;

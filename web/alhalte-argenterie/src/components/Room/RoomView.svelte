@@ -12,6 +12,7 @@
   import {
     DEFAULT_BGI_LONG_EDGE,
     DEFAULT_FIELD_ITEM_LONG_EDGE,
+    DEFAULT_PIECE_LONG_EDGE,
     measureImageFitSize,
   } from '../../utils/image';
   import {
@@ -388,8 +389,8 @@
     const picUrl = resolveCharacterPictureUrl(ch, undefined, api);
     const size = await measureImageFitSize(
       picUrl,
-      DEFAULT_FIELD_ITEM_LONG_EDGE,
-      { x: DEFAULT_FIELD_ITEM_LONG_EDGE, y: DEFAULT_FIELD_ITEM_LONG_EDGE },
+      DEFAULT_PIECE_LONG_EDGE,
+      { x: DEFAULT_PIECE_LONG_EDGE, y: DEFAULT_PIECE_LONG_EDGE },
     );
     await store.placeCharacterPiece(
       store.activeSceneId,
@@ -543,6 +544,7 @@
   <LogPanel
     bind:open={logOpen}
     {isPortrait}
+    loading={store.sceneLoading}
     sceneName={store.activeScene?.name ?? store.roomName}
     canRenameScene={Boolean(
       store.activeScene &&

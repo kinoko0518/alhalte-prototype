@@ -490,7 +490,7 @@
         onpointerdown={() => handleAnchorPointerDown('templates')}
         onclick={() => togglePanel('templates')}
       >
-        <Icon>crop</Icon>
+        <Icon>dashboard</Icon>
       </IconButton>
     {/if}
 
@@ -732,7 +732,7 @@
                   {#if thumbUrl}
                     <img class="template-thumb-img" src={thumbUrl} alt="" />
                   {:else}
-                    <Icon>crop</Icon>
+                    <Icon>dashboard</Icon>
                   {/if}
                 </div>
               {/snippet}

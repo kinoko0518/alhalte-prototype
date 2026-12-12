@@ -499,7 +499,11 @@
             draggable="false"
           />
         {:else}
-          <div class="field-item-fallback">
+          {@const fallbackIconSize = Math.max(
+            24,
+            Math.round(Math.min(item.size.x, item.size.y) * 0.62),
+          )}
+          <div class="field-item-fallback" style="--np-icon-size: {fallbackIconSize}px;">
             <Icon>{item.kind === 'piece' ? 'person' : 'image'}</Icon>
           </div>
         {/if}
@@ -685,6 +689,7 @@
     border: 1px solid var(--np-color-outline-variant);
     border-radius: inherit;
     box-sizing: border-box;
+    --np-icon-settings: 'FILL' 0, 'wght' 300, 'GRAD' 0, 'opsz' 48;
   }
 
   .field-lock-badge {

@@ -286,8 +286,8 @@ export function parseTabletopItems(entries: Record<string, string>): {
     linkedTo: asString(entries, `pieces.${id}.linkedTo`) ?? '',
     locked: asBool(entries, `pieces.${id}.locked`) ?? false,
     size: {
-      x: asNumber(entries, `pieces.${id}.size.x`) ?? 256,
-      y: asNumber(entries, `pieces.${id}.size.y`) ?? 256,
+      x: asNumber(entries, `pieces.${id}.size.x`) ?? 128,
+      y: asNumber(entries, `pieces.${id}.size.y`) ?? 128,
     },
     pos: {
       x: asNumber(entries, `pieces.${id}.pos.x`) ?? 0,
@@ -349,8 +349,8 @@ export function buildPieceEntries(
   return {
     [`${prefix}.linkedTo`]: linkedTo ? formatManifestId(linkedTo) : '',
     [`${prefix}.locked`]: opts.locked ?? false,
-    [`${prefix}.size.x`]: opts.size?.x ?? 256,
-    [`${prefix}.size.y`]: opts.size?.y ?? 256,
+    [`${prefix}.size.x`]: opts.size?.x ?? 128,
+    [`${prefix}.size.y`]: opts.size?.y ?? 128,
     [`${prefix}.pos.x`]: opts.pos?.x ?? 120,
     [`${prefix}.pos.y`]: opts.pos?.y ?? 120,
     [`${prefix}.pos.z`]: opts.pos?.z ?? 1,

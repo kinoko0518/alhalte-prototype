@@ -24,6 +24,7 @@
   export interface LogPanelProps {
     open?: boolean;
     isPortrait?: boolean;
+    loading?: boolean;
     sceneName?: string;
     canRenameScene?: boolean;
     localTabs?: LogTabRef[];
@@ -60,7 +61,16 @@
 
 <script lang="ts">
   import { tick } from 'svelte';
-  import { Button, Divider, IconButton, MenuItem, Sheet, Snackbar, TextField } from 'noph-ui';
+  import {
+    Button,
+    Divider,
+    IconButton,
+    LoadingIndicator,
+    MenuItem,
+    Sheet,
+    Snackbar,
+    TextField,
+  } from 'noph-ui';
   import { Icon } from 'noph-ui/icons';
   import { serializeMessageToml } from '../../lib/roomExport';
   import AdaptiveMenu from '../ui/AdaptiveMenu.svelte';
@@ -71,6 +81,7 @@
   let {
     open = $bindable(true),
     isPortrait = false,
+    loading = false,
     sceneName = '',
     canRenameScene = false,
     localTabs = [],
@@ -638,10 +649,25 @@
     <Divider />
 
     <!-- 4. Message List -->
-    <div class="message-list" bind:this={messageListEl} role="log" aria-live="polite">
-      {#if visibleMessages.length === 0}
+    <div
+      class="message-list"
+      bind:this={messageListEl}
+      role="log"
+      aria-live="polite"
+      aria-busy={loading}
+    >
+      {#if loading && visibleMessages.length === 0}
+        <div class="message-loading" role="status" aria-label="シーンを読み込み中">
+          <LoadingIndicator contained />
+        </div>
+      {:else if visibleMessages.length === 0}
         <div class="message-empty">まだメッセージはありません</div>
       {:else}
+        {#if loading}
+          <div class="message-loading-banner" role="status" aria-label="シーンを読み込み中">
+            <LoadingIndicator contained class="message-loading-compact" />
+          </div>
+        {/if}
         {#each visibleMessages as msg (msg.head)}
           <LogMessageItem
             {msg}
@@ -981,6 +1007,7 @@
 
   /* Message List */
   .message-list {
+    position: relative;
     flex: 1;
     min-height: 0;
     overflow-y: auto;
@@ -989,6 +1016,29 @@
     flex-direction: column;
     gap: 0.5rem;
     overscroll-behavior: contain;
+  }
+
+  .message-loading {
+    margin: auto;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 1rem;
+  }
+
+  .message-loading-banner {
+    position: sticky;
+    top: 0;
+    z-index: 2;
+    display: flex;
+    justify-content: center;
+    pointer-events: none;
+    padding-block: 0.25rem;
+  }
+
+  :global(.message-loading-compact) {
+    --np-loading-indicator-size: 2.25rem;
+    box-shadow: var(--np-elevation-1);
   }
 
   .message-empty {
