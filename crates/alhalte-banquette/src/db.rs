@@ -1,6 +1,6 @@
 //! SQLite persistence and garbage collection for `alhalte-banquette`.
 
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::io::{Cursor, Read};
 use std::path::Path;
 
@@ -69,6 +69,9 @@ pub(crate) fn open_room_db(db_path: &Path) -> Result<Connection, BanquetteError>
             value BLOB NOT NULL,
             PRIMARY KEY (manifest_id, state_id, snap, key)
         );
+        CREATE TABLE IF NOT EXISTS members (
+            account_id BLOB PRIMARY KEY
+        );
         ",
     )?;
     Ok(conn)
@@ -91,10 +94,37 @@ pub(crate) fn init_and_load_manifests(
             "INSERT INTO manifests (manifest_id, timestamp, body) VALUES (?1, ?2, ?3)",
             params![i64::from(ManifestId::ROOT.0), ts, body],
         )?;
+        tx.execute(
+            "INSERT OR IGNORE INTO members (account_id) VALUES (?1)",
+            params![uid.as_bytes().as_slice()],
+        )?;
     }
     tx.commit()?;
 
     load_all_manifests(conn)
+}
+
+/// Loads all recorded room member `UserId`s from the `members` table.
+pub(crate) fn load_all_members(conn: &Connection) -> Result<BTreeSet<UserId>, BanquetteError> {
+    let mut stmt = conn.prepare("SELECT account_id FROM members")?;
+    let rows = stmt.query_map([], |row| row.get::<_, Vec<u8>>(0))?;
+    let mut out = BTreeSet::new();
+    for row in rows {
+        let blob = row?;
+        if let Ok(bytes) = <[u8; 16]>::try_from(blob.as_slice()) {
+            out.insert(UserId(bytes));
+        }
+    }
+    Ok(out)
+}
+
+/// Records an authenticated `UserId` in the `members` table if not already present.
+pub(crate) fn insert_member(conn: &Connection, user_id: UserId) -> Result<(), BanquetteError> {
+    conn.execute(
+        "INSERT OR IGNORE INTO members (account_id) VALUES (?1)",
+        params![user_id.as_bytes().as_slice()],
+    )?;
+    Ok(())
 }
 
 /// Loads and parses all manifests ordered by `manifest_id ASC`.
@@ -1307,6 +1337,11 @@ pub fn import_room_zip(
                 }
             }
         }
+
+        tx.execute(
+            "INSERT OR IGNORE INTO members (account_id) VALUES (?1)",
+            params![creator.as_bytes().as_slice()],
+        )?;
 
         tx.commit()?;
         Ok(())

@@ -139,6 +139,15 @@ pub struct RoomGcReport {
     pub deleted_snapshots: usize,
 }
 
+/// Member entry returned by `GET /banquette/{room}/members`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RoomMember {
+    /// Authenticated account identifier that has accessed this room.
+    pub user_id: UserId,
+    /// Whether the account currently holds at least one live SSE `/notify` connection.
+    pub active: bool,
+}
+
 /// Summary report returned by [`crate::import_room_zip`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub struct ImportRoomReport {

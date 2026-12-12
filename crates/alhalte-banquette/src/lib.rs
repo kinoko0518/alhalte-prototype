@@ -14,5 +14,5 @@ pub use db::{gc_room_db, import_room_zip};
 pub use error::BanquetteError;
 pub use types::{
     AppendResult, ChannelMessage, ImportRoomReport, ManifestRecord, NotifyEvent, RoomGcReport,
-    SnapshotRecord, StateMutateResult, StateReadResult,
+    RoomMember, SnapshotRecord, StateMutateResult, StateReadResult,
 };

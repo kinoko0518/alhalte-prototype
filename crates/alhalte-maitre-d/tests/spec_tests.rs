@@ -2250,3 +2250,102 @@ async fn spec_update_room_meta_owner_only_and_limits() {
 
     maitre.shutdown_all().await;
 }
+
+#[tokio::test]
+async fn banquette_members_endpoint_lists_visitors_and_active_flag() {
+    // spec: GET /banquette/{room}/members
+    let dir = TempDir::new().unwrap();
+    let cfg = test_config(&dir);
+    let maitre = MaitreD::open(cfg, TEST_PEPPER.to_vec()).unwrap();
+    let app = maitre.router();
+
+    let (st, _, _) = send(
+        &app,
+        Method::POST,
+        "/maitre-d/register",
+        vec![("Content-Type", "application/toml")],
+        "username = \"alice\"\npassword = \"pw\"\ndispname = \"Alice\"",
+    )
+    .await;
+    assert_eq!(st, StatusCode::CREATED);
+    let (st, _, b) = send(
+        &app,
+        Method::POST,
+        "/maitre-d/auth",
+        vec![("Content-Type", "application/toml")],
+        "username = \"alice\"\npassword = \"pw\"",
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    let alice: AuthResponse = parse_toml(&b);
+    let alice_bearer = format!("Bearer {}", alice.session_id.to_hex());
+
+    let (st, _, _) = send(
+        &app,
+        Method::POST,
+        "/maitre-d/register",
+        vec![("Content-Type", "application/toml")],
+        "username = \"bob\"\npassword = \"pw\"\ndispname = \"Bob\"",
+    )
+    .await;
+    assert_eq!(st, StatusCode::CREATED);
+    let (st, _, b) = send(
+        &app,
+        Method::POST,
+        "/maitre-d/auth",
+        vec![("Content-Type", "application/toml")],
+        "username = \"bob\"\npassword = \"pw\"",
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    let bob: AuthResponse = parse_toml(&b);
+    let bob_bearer = format!("Bearer {}", bob.session_id.to_hex());
+
+    let (st, _, b) = send(
+        &app,
+        Method::POST,
+        "/maitre-d/new-room",
+        vec![("Authorization", &alice_bearer), ("X-Alhalte-CSRF", "1")],
+        Body::empty(),
+    )
+    .await;
+    assert_eq!(st, StatusCode::CREATED);
+    let created: NewRoomResponse = parse_toml(&b);
+    let room_id_str = created.room_id.to_string();
+
+    // Bob accesses the room -> recorded automatically in `members`
+    let (st, _, _) = send(
+        &app,
+        Method::GET,
+        &format!("/banquette/{room_id_str}/manifest/list"),
+        vec![("Authorization", &bob_bearer)],
+        Body::empty(),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+
+    // GET /banquette/{room}/members returns both Alice and Bob
+    let (st, _, b) = send(
+        &app,
+        Method::GET,
+        &format!("/banquette/{room_id_str}/members"),
+        vec![("Authorization", &alice_bearer)],
+        Body::empty(),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    let parsed: toml::Value = parse_toml(&b);
+    let members = parsed
+        .get("members")
+        .and_then(toml::Value::as_array)
+        .expect("members array");
+    assert_eq!(members.len(), 2);
+    let ids: Vec<&str> = members
+        .iter()
+        .filter_map(|m| m.get("user_id").and_then(toml::Value::as_str))
+        .collect();
+    assert!(ids.contains(&alice.user_id.to_hex().as_str()));
+    assert!(ids.contains(&bob.user_id.to_hex().as_str()));
+
+    maitre.shutdown_all().await;
+}

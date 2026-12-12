@@ -1462,3 +1462,78 @@ default = 0b0110
     assert!(matches!(err, BanquetteError::BadRequest(_)));
     assert!(!lockout_db.exists());
 }
+
+#[tokio::test]
+async fn members_table_persists_authenticated_visitors_and_tracks_live_sse_activity() {
+    // spec: banquette members tracking & active SSE presence
+    let dir = TempDir::new().unwrap();
+    let db_path = dir.path().join("members.db");
+    let gm = uid(1);
+    let pl = uid(2);
+    let outsider = uid(9);
+
+    let handle = BanquetteHandle::spawn(
+        rid(99),
+        db_path.clone(),
+        BanquetteConfig::default(),
+        Some(gm),
+    )
+    .unwrap();
+
+    // Creator is recorded automatically on initialization
+    let initial = handle.members(Some(gm)).await.unwrap();
+    assert_eq!(initial.len(), 1);
+    assert_eq!(initial[0].user_id, gm);
+    assert!(!initial[0].active);
+
+    // Default room auth allows pl to read -> pl gets recorded on first request
+    let _ = handle.manifest_list(Some(pl)).await.unwrap();
+    let after_visit = handle.members(Some(gm)).await.unwrap();
+    assert_eq!(after_visit.len(), 2);
+    assert!(after_visit.iter().any(|m| m.user_id == pl && !m.active));
+
+    // Live SSE connections mark member active (multi-tab refcount)
+    let rx1 = handle.subscribe_notify(Some(pl)).await.unwrap();
+    let rx2 = handle.subscribe_notify(Some(pl)).await.unwrap();
+    let while_online = handle.members(Some(gm)).await.unwrap();
+    assert!(while_online.iter().any(|m| m.user_id == pl && m.active));
+
+    drop(rx1);
+    let still_online = handle.members(Some(gm)).await.unwrap();
+    assert!(still_online.iter().any(|m| m.user_id == pl && m.active));
+
+    drop(rx2);
+    let after_offline = handle.members(Some(gm)).await.unwrap();
+    assert!(after_offline.iter().any(|m| m.user_id == pl && !m.active));
+
+    // Lock room default to 0b0000 so outsider is forbidden and NOT recorded
+    let locked_m0 = format!(
+        r#"[room.auth]
+default = 0b0000
+"{gm_hex}" = 0b0111
+
+[room.postmask]
+default = 0b00001111
+"{gm_hex}" = 0b11111111
+"#,
+        gm_hex = gm.to_hex()
+    );
+    handle
+        .manifest_set(Some(gm), ManifestId::ROOT, locked_m0)
+        .await
+        .unwrap();
+    let err = handle.manifest_list(Some(outsider)).await.unwrap_err();
+    assert!(matches!(err, BanquetteError::Forbidden));
+
+    handle.shutdown().await.unwrap();
+
+    // Reopen DB: persisted members remain and outsider was not added
+    let reopened =
+        BanquetteHandle::spawn(rid(99), db_path, BanquetteConfig::default(), None).unwrap();
+    let persisted = reopened.members(Some(gm)).await.unwrap();
+    assert_eq!(persisted.len(), 2);
+    assert!(persisted.iter().any(|m| m.user_id == gm));
+    assert!(persisted.iter().any(|m| m.user_id == pl));
+    assert!(!persisted.iter().any(|m| m.user_id == outsider));
+    reopened.shutdown().await.unwrap();
+}

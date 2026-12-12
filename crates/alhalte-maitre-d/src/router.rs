@@ -121,6 +121,7 @@ pub(crate) fn build_router(state: MaitreD) -> Router {
         )
         .route("/banquette/{room}/backup", get(handle_backup))
         .route("/banquette/{room}/notify", get(handle_notify))
+        .route("/banquette/{room}/members", get(handle_members))
         .layer(middleware::from_fn(csrf_middleware))
         .with_state(state)
 }
@@ -985,6 +986,27 @@ async fn handle_state_snapshot_get(
         .collect();
 
     toml_response(StatusCode::OK, &SnapshotGetResponse { snapshots })
+}
+
+#[derive(Serialize)]
+struct MembersResponse {
+    members: Vec<alhalte_banquette::RoomMember>,
+}
+
+async fn handle_members(
+    State(state): State<MaitreD>,
+    headers: HeaderMap,
+    Path(room): Path<String>,
+) -> Result<Response, MaitreDError> {
+    let room_id: RoomId = parse_hex_id(&room, "room_id")?;
+    let user = optional_session(&state, &headers)?.map(|s| s.user_id);
+
+    let handle = state.rooms().get_or_spawn(state.db(), room_id).await?;
+    let members = handle
+        .members(user)
+        .await
+        .map_err(|e| MaitreDError::from_banquette(e, false))?;
+    toml_response(StatusCode::OK, &MembersResponse { members })
 }
 
 async fn handle_backup(

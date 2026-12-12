@@ -1,6 +1,6 @@
 //! Per-room tokio actor task, handle, in-memory caches, and SSE notification filtering.
 
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex as StdMutex, RwLock as StdRwLock};
 use std::time::{Duration, Instant};
@@ -17,13 +17,14 @@ use crate::backup::build_backup_zip;
 use crate::db::{
     DirtyStates, append_message_with_piggyback, catchup_messages, channel_stats,
     collect_channel_account_ids, flush_all_dirty, flush_single_state, get_snapshots,
-    init_and_load_manifests, insert_manifest_with_piggyback, open_room_db, read_all_snapshots,
-    read_committed_state, read_committed_state_keys, take_snapshot, update_manifest_with_piggyback,
+    init_and_load_manifests, insert_manifest_with_piggyback, insert_member, load_all_members,
+    open_room_db, read_all_snapshots, read_committed_state, read_committed_state_keys,
+    take_snapshot, update_manifest_with_piggyback,
 };
 use crate::error::BanquetteError;
 use crate::types::{
-    AppendResult, ChannelMessage, ManifestRecord, NotifyEvent, SnapshotRecord, StateMutateResult,
-    StateReadResult,
+    AppendResult, ChannelMessage, ManifestRecord, NotifyEvent, RoomMember, SnapshotRecord,
+    StateMutateResult, StateReadResult,
 };
 
 const COMMAND_CHANNEL_CAPACITY: usize = 256;
@@ -207,6 +208,10 @@ enum Command {
         user: Option<UserId>,
         reply: oneshot::Sender<Result<NotifyReceiver, BanquetteError>>,
     },
+    MembersList {
+        user: Option<UserId>,
+        reply: oneshot::Sender<Result<Vec<RoomMember>, BanquetteError>>,
+    },
     Shutdown {
         reply: oneshot::Sender<Result<(), BanquetteError>>,
     },
@@ -241,9 +246,11 @@ impl BanquetteHandle {
     ) -> Result<Self, BanquetteError> {
         let mut conn = open_room_db(&db_path)?;
         let loaded = init_and_load_manifests(&mut conn, creator)?;
+        let members = load_all_members(&conn)?;
         let cache = Arc::new(StdRwLock::new(ManifestCache::from_loaded(loaded)));
         let incrn = random_u64()?;
         let last_activity = Arc::new(StdMutex::new(Instant::now()));
+        let active_counts = Arc::new(StdMutex::new(BTreeMap::new()));
 
         let (tx, rx) = mpsc::channel(COMMAND_CHANNEL_CAPACITY);
         let (notify_tx, _) = broadcast::channel(NOTIFY_CHANNEL_CAPACITY);
@@ -252,6 +259,8 @@ impl BanquetteHandle {
             conn,
             config,
             cache,
+            members,
+            active_counts,
             dirty: DirtyStates::new(),
             state_seqs: BTreeMap::new(),
             incrn,
@@ -503,6 +512,15 @@ impl BanquetteHandle {
             .await
     }
 
+    /// Lists all authenticated accounts recorded in `members` along with their live SSE
+    /// connection (`active`) status.
+    ///
+    /// Requires `r-auth: read`.
+    pub async fn members(&self, user: Option<UserId>) -> Result<Vec<RoomMember>, BanquetteError> {
+        self.call(|reply| Command::MembersList { user, reply })
+            .await
+    }
+
     /// Flushes all dirty state buffers to SQLite and cleanly terminates the room actor task.
     pub async fn shutdown(&self) -> Result<(), BanquetteError> {
         self.call(|reply| Command::Shutdown { reply }).await
@@ -514,6 +532,25 @@ pub struct NotifyReceiver {
     rx: broadcast::Receiver<NotifyEvent>,
     user: Option<UserId>,
     cache: Arc<StdRwLock<ManifestCache>>,
+    active_counts: Arc<StdMutex<BTreeMap<UserId, usize>>>,
+}
+
+impl Drop for NotifyReceiver {
+    fn drop(&mut self) {
+        if let Some(uid) = self.user {
+            let mut guard = self
+                .active_counts
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            if let Some(count) = guard.get_mut(&uid) {
+                if *count <= 1 {
+                    guard.remove(&uid);
+                } else {
+                    *count -= 1;
+                }
+            }
+        }
+    }
 }
 
 impl std::fmt::Debug for NotifyReceiver {
@@ -554,6 +591,8 @@ struct BanquetteActor {
     conn: Connection,
     config: BanquetteConfig,
     cache: Arc<StdRwLock<ManifestCache>>,
+    members: BTreeSet<UserId>,
+    active_counts: Arc<StdMutex<BTreeMap<UserId, usize>>>,
     dirty: DirtyStates,
     state_seqs: BTreeMap<Address64, u64>,
     incrn: u64,
@@ -604,7 +643,42 @@ impl BanquetteActor {
         *guard = Instant::now();
     }
 
+    fn maybe_record_member(&mut self, user: Option<UserId>) {
+        let Some(uid) = user else {
+            return;
+        };
+        if self.members.contains(&uid) {
+            return;
+        }
+        let can_read = self
+            .read_cache(|cache| {
+                Ok::<_, BanquetteError>(cache.require_r_auth_read(Some(uid)).is_ok())
+            })
+            .unwrap_or(false);
+        if can_read && insert_member(&self.conn, uid).is_ok() {
+            self.members.insert(uid);
+        }
+    }
+
     fn handle_command(&mut self, cmd: Command) {
+        let cmd_user = match &cmd {
+            Command::ManifestList { user, .. }
+            | Command::ManifestNew { user, .. }
+            | Command::ManifestSet { user, .. }
+            | Command::ChannelAppend { user, .. }
+            | Command::ChannelCatchup { user, .. }
+            | Command::StateRead { user, .. }
+            | Command::StateMutate { user, .. }
+            | Command::StateSnapshotTake { user, .. }
+            | Command::StateSnapshotGet { user, .. }
+            | Command::ChannelAccountIds { user, .. }
+            | Command::Backup { user, .. }
+            | Command::SubscribeNotify { user, .. }
+            | Command::MembersList { user, .. } => *user,
+            Command::Shutdown { .. } => None,
+        };
+        self.maybe_record_member(cmd_user);
+
         match cmd {
             Command::ManifestList { user, reply } => {
                 let _ = reply.send(self.op_manifest_list(user));
@@ -676,6 +750,9 @@ impl BanquetteActor {
             }
             Command::SubscribeNotify { user, reply } => {
                 let _ = reply.send(self.op_subscribe_notify(user));
+            }
+            Command::MembersList { user, reply } => {
+                let _ = reply.send(self.op_members_list(user));
             }
             Command::Shutdown { .. } => {}
         }
@@ -1247,11 +1324,46 @@ impl BanquetteActor {
             Ok::<_, BanquetteError>(())
         })?;
 
+        if let Some(uid) = user {
+            let mut guard = self
+                .active_counts
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            *guard.entry(uid).or_insert(0) += 1;
+        }
+
         Ok(NotifyReceiver {
             rx: self.notify_tx.subscribe(),
             user,
             cache: Arc::clone(&self.cache),
+            active_counts: Arc::clone(&self.active_counts),
         })
+    }
+
+    fn op_members_list(&self, user: Option<UserId>) -> Result<Vec<RoomMember>, BanquetteError> {
+        self.read_cache(|cache| {
+            cache.require_r_auth_read(user)?;
+            Ok::<_, BanquetteError>(())
+        })?;
+
+        let active_set: BTreeSet<UserId> = {
+            let guard = self
+                .active_counts
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            guard.keys().copied().collect()
+        };
+
+        let mut all_ids = self.members.clone();
+        all_ids.extend(active_set.iter().copied());
+
+        Ok(all_ids
+            .into_iter()
+            .map(|uid| RoomMember {
+                user_id: uid,
+                active: active_set.contains(&uid),
+            })
+            .collect())
     }
 }
 
