@@ -3,8 +3,8 @@ import type { AlhalteApi } from './api';
 import {
   declareJargon,
   executeJargon,
-  loadCellarJargon,
-  loadOfficialJargon,
+  isOfficialJargonId,
+  loadJargonEntry,
   type JargonScript,
   type OfficialJargonId,
 } from './jargon';
@@ -359,21 +359,57 @@ export function createRoomStore(roomId: string, api: AlhalteApi) {
   );
   const roomName = $derived(asString(roomData, 'name') ?? 'Alhalte Room');
 
-  const activeJargonPresets = $derived.by<OfficialJargonId[]>(() => {
-    const raw = parseStateLeaf(roomData['jargon.presets']);
-    if (Array.isArray(raw)) {
-      return raw.filter((v): v is OfficialJargonId => typeof v === 'string');
+  const DEFAULT_JARGON_EXTENSIONS: string[] = ['coc6', 'cccl', 'aozora'];
+
+  const activeJargonExtensions = $derived.by<string[]>(() => {
+    const extRaw = parseStateLeaf(roomData.extensions);
+    if (Array.isArray(extRaw)) {
+      const seen = new Set<string>();
+      const out: string[] = [];
+      for (const item of extRaw) {
+        if (typeof item === 'string' && item.length > 0 && !seen.has(item)) {
+          seen.add(item);
+          out.push(item);
+        }
+      }
+      return out;
     }
-    return ['coc6', 'cccl', 'aozora'];
+
+    // Legacy fallback for rooms written with separate `jargon.presets` / `jargon.custom_tins`
+    const hasLegacyPresets = 'jargon.presets' in roomData;
+    const hasLegacyCustom = 'jargon.custom_tins' in roomData;
+    if (!hasLegacyPresets && !hasLegacyCustom) {
+      return [...DEFAULT_JARGON_EXTENSIONS];
+    }
+
+    const presetsRaw = parseStateLeaf(roomData['jargon.presets']);
+    const customRaw = parseStateLeaf(roomData['jargon.custom_tins']);
+    const merged: string[] = [];
+    const seen = new Set<string>();
+    const pushUnique = (val: unknown) => {
+      if (typeof val === 'string' && val.length > 0 && !seen.has(val)) {
+        seen.add(val);
+        merged.push(val);
+      }
+    };
+    if (Array.isArray(presetsRaw)) {
+      for (const v of presetsRaw) pushUnique(v);
+    } else if (!hasLegacyPresets) {
+      for (const v of DEFAULT_JARGON_EXTENSIONS) pushUnique(v);
+    }
+    if (Array.isArray(customRaw)) {
+      for (const v of customRaw) pushUnique(v);
+    }
+    return merged;
   });
 
-  const activeJargonCustomTins = $derived.by<string[]>(() => {
-    const raw = parseStateLeaf(roomData['jargon.custom_tins']);
-    if (Array.isArray(raw)) {
-      return raw.filter((v): v is string => typeof v === 'string' && v.length > 0);
-    }
-    return [];
-  });
+  const activeJargonPresets = $derived.by<OfficialJargonId[]>(() =>
+    activeJargonExtensions.filter((v): v is OfficialJargonId => isOfficialJargonId(v)),
+  );
+
+  const activeJargonCustomTins = $derived.by<string[]>(() =>
+    activeJargonExtensions.filter((v) => !isOfficialJargonId(v)),
+  );
 
   function buildTabRef(
     manifestId: string,
@@ -531,18 +567,11 @@ export function createRoomStore(roomId: string, api: AlhalteApi) {
 
   async function resolveActiveJargonScripts(): Promise<JargonScript[]> {
     const scripts: JargonScript[] = [];
-    for (const preset of activeJargonPresets) {
+    for (const entry of activeJargonExtensions) {
       try {
-        scripts.push(await loadOfficialJargon(preset));
+        scripts.push(await loadJargonEntry(entry, api));
       } catch {
-        // Ignore unavailable preset in offline/test environments
-      }
-    }
-    for (const tin of activeJargonCustomTins) {
-      try {
-        scripts.push(await loadCellarJargon(tin, api));
-      } catch {
-        // Ignore missing cellar tin
+        // Ignore unavailable official preset or missing cellar tin
       }
     }
     return scripts;
@@ -1897,15 +1926,29 @@ export function createRoomStore(roomId: string, api: AlhalteApi) {
     await mutateState(scene.tabletopStateAddr, setMap, filteredDeletes);
   }
 
+  async function setRoomJargonExtensions(extensions: string[]): Promise<void> {
+    if (!lobbyRoomDataAddr) throw new Error('Lobby roomdata state is not declared');
+    const seen = new Set<string>();
+    const normalized: string[] = [];
+    for (const entry of extensions) {
+      const trimmed = entry.trim();
+      if (trimmed && !seen.has(trimmed)) {
+        seen.add(trimmed);
+        normalized.push(trimmed);
+      }
+    }
+    await mutateState(
+      lobbyRoomDataAddr,
+      { extensions: JSON.stringify(normalized) },
+      ['jargon.presets', 'jargon.custom_tins'],
+    );
+  }
+
   async function setRoomJargon(
     presets: OfficialJargonId[],
     customTins: string[] = [],
   ): Promise<void> {
-    if (!lobbyRoomDataAddr) throw new Error('Lobby roomdata state is not declared');
-    await mutateState(lobbyRoomDataAddr, {
-      'jargon.presets': JSON.stringify(presets),
-      'jargon.custom_tins': JSON.stringify(customTins),
-    });
+    await setRoomJargonExtensions([...presets, ...customTins]);
   }
 
   async function exportLog(
@@ -1953,6 +1996,9 @@ export function createRoomStore(roomId: string, api: AlhalteApi) {
     },
     get roomName() {
       return roomName;
+    },
+    get activeJargonExtensions() {
+      return activeJargonExtensions;
     },
     get activeJargonPresets() {
       return activeJargonPresets;
@@ -2061,6 +2107,7 @@ export function createRoomStore(roomId: string, api: AlhalteApi) {
     placeCharacterPiece,
     setBgi,
     setBgm,
+    setRoomJargonExtensions,
     setRoomJargon,
     exportLog,
   };

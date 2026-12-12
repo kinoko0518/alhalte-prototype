@@ -5,7 +5,7 @@ import { fileURLToPath } from "node:url";
 import createJargonModule from "./dist/jargon.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const officialDir = path.resolve(__dirname, "../official");
+const officialDir = path.resolve(__dirname, "../../web/alhalte-argenterie/public/jargon/official");
 
 function loadOfficial(name) {
   return {

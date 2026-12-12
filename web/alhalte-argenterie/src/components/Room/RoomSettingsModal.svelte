@@ -16,11 +16,11 @@
     OFFICIAL_JARGON_IDS,
     inspectCellarJargon,
     inspectOfficialJargon,
+    isOfficialJargonId,
     type JargonScriptMeta,
     type OfficialJargonId,
   } from '../../lib/jargon';
   import {
-    BINDING_LOBBY_ROOMDATA,
     PERM_ALL,
     PERM_OWNERSHIP,
     PERM_READ_WRITE,
@@ -122,61 +122,13 @@
     userPermissionEntries.filter((u) => u.isOwner).length,
   );
 
-  const lobbyRoomDataAddr = $derived(
-    rootManifest?.states.find((s) => s.binding === BINDING_LOBBY_ROOMDATA)?.addrHex ?? '',
+  const jargonItems = $derived.by<JargonListItem[]>(() =>
+    store.activeJargonExtensions.map((entry) =>
+      isOfficialJargonId(entry)
+        ? { key: `preset:${entry}`, kind: 'preset', id: entry }
+        : { key: `custom:${entry}`, kind: 'custom', tin: entry, name: customTinNames[entry] },
+    ),
   );
-
-  const jargonItems = $derived.by<JargonListItem[]>(() => {
-    const extRaw = store.roomData.extensions;
-    if (typeof extRaw === 'string' && extRaw.trim().startsWith('[')) {
-      try {
-        const parsed = JSON.parse(extRaw) as unknown;
-        if (Array.isArray(parsed)) {
-          const items: JargonListItem[] = [];
-          const seen = new Set<string>();
-          for (const entry of parsed) {
-            if (typeof entry !== 'string' || !entry) continue;
-            if ((OFFICIAL_IDS as string[]).includes(entry)) {
-              const id = entry as OfficialJargonId;
-              const key = `preset:${id}`;
-              if (!seen.has(key)) {
-                seen.add(key);
-                items.push({ key, kind: 'preset', id });
-              }
-            } else {
-              const key = `custom:${entry}`;
-              if (!seen.has(key)) {
-                seen.add(key);
-                items.push({
-                  key,
-                  kind: 'custom',
-                  tin: entry,
-                  name: customTinNames[entry],
-                });
-              }
-            }
-          }
-          return items;
-        }
-      } catch {
-        // Fallback to activeJargonPresets + activeJargonCustomTins
-      }
-    }
-
-    const items: JargonListItem[] = [];
-    for (const id of store.activeJargonPresets) {
-      items.push({ key: `preset:${id}`, kind: 'preset', id });
-    }
-    for (const tin of store.activeJargonCustomTins) {
-      items.push({
-        key: `custom:${tin}`,
-        kind: 'custom',
-        tin,
-        name: customTinNames[tin],
-      });
-    }
-    return items;
-  });
 
   $effect(() => {
     if (!open) return;
@@ -384,24 +336,8 @@
     busy = true;
     errorMessage = null;
     try {
-      const presets: OfficialJargonId[] = [];
-      const customTins: string[] = [];
-      const extensions: string[] = [];
-      for (const item of nextItems) {
-        if (item.kind === 'preset') {
-          presets.push(item.id);
-          extensions.push(item.id);
-        } else {
-          customTins.push(item.tin);
-          extensions.push(item.tin);
-        }
-      }
-      await store.setRoomJargon(presets, customTins);
-      if (lobbyRoomDataAddr) {
-        await store.mutateState(lobbyRoomDataAddr, {
-          extensions: JSON.stringify(extensions),
-        });
-      }
+      const extensions = nextItems.map((item) => (item.kind === 'preset' ? item.id : item.tin));
+      await store.setRoomJargonExtensions(extensions);
     } catch (err) {
       errorMessage = err instanceof Error ? err.message : 'Jargon 設定の保存に失敗しました';
     } finally {

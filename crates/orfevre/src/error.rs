@@ -34,12 +34,17 @@ pub enum OrfevreError {
     InvalidInput(String),
 
     /// ZIP archive reading or writing error.
-    #[cfg(any(feature = "exotique", feature = "emporter"))]
+    #[cfg(feature = "emporter")]
     #[error("ZIP archive error: {0}")]
     Zip(#[from] zip::result::ZipError),
 
     /// I/O error when reading or writing archive entries.
-    #[cfg(any(feature = "exotique", feature = "emporter"))]
+    #[cfg(feature = "emporter")]
     #[error("I/O error: {0}")]
     Io(#[from] std::io::Error),
+
+    /// External importer error delegated from `apporter`.
+    #[cfg(feature = "exotique")]
+    #[error("importer error: {0}")]
+    Apporter(#[from] apporter::ApporterError),
 }

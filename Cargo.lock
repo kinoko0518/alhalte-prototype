@@ -176,6 +176,24 @@ dependencies = [
 ]
 
 [[package]]
+name = "apporter"
+version = "0.1.0"
+dependencies = [
+ "alhalte-banquette",
+ "alhalte-core",
+ "base64",
+ "blake3",
+ "clap",
+ "hex",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror",
+ "toml",
+ "zip",
+]
+
+[[package]]
 name = "arbitrary"
 version = "1.5.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -932,6 +950,7 @@ name = "orfevre"
 version = "0.1.0"
 dependencies = [
  "alhalte-core",
+ "apporter",
  "hex",
  "html-escape",
  "serde",

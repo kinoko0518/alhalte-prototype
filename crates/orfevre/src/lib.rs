@@ -13,6 +13,8 @@ pub mod cuisinier;
 pub mod emporter;
 #[cfg(feature = "exotique")]
 pub mod exotique;
+#[cfg(feature = "exotique")]
+pub use exotique as apporter;
 #[cfg(feature = "garcon")]
 pub mod garcon;
 #[cfg(feature = "hotesse")]

@@ -638,9 +638,8 @@ fn emporter_build_default_room_zip_and_inspect_and_remap_accounts() {
         .read_to_string(&mut rd_str)
         .unwrap();
     assert!(rd_str.contains("卓の部屋"));
-    assert!(rd_str.contains("jargon.presets"));
+    assert!(rd_str.contains("extensions"));
     assert!(rd_str.contains("coc6"));
-    assert!(rd_str.contains("jargon.custom_tins"));
 
     // Build a room backup ZIP with a non-speaking owner in manifests + a speaking player + a removed user
     let old_owner = uid(0x11);

@@ -8,8 +8,20 @@ export interface JargonScript {
 }
 
 /** Supported official Jargon preset identifiers (metadata is self-introduced by each `.luau` file). */
-export const OFFICIAL_JARGON_IDS = ['coc6', 'coc7', 'emoklore', 'cccl', 'aozora'] as const;
+export const OFFICIAL_JARGON_IDS = [
+  'frozen_roll',
+  'coc6',
+  'coc7',
+  'emoklore',
+  'cccl',
+  'aozora',
+] as const;
 export type OfficialJargonId = (typeof OFFICIAL_JARGON_IDS)[number];
+
+/** Returns true when `entry` is a built-in official Jargon preset identifier. */
+export function isOfficialJargonId(entry: string): entry is OfficialJargonId {
+  return (OFFICIAL_JARGON_IDS as readonly string[]).includes(entry);
+}
 
 /** URL entry for an official Jargon script bundled under `/jargon/official/`. */
 export interface OfficialJargonPreset {
@@ -231,6 +243,22 @@ export async function loadCellarJargon(
   const script: JargonScript = { name: name ?? `tin_${tinId.slice(0, 8)}`, code };
   cellarCache.set(tinId, script);
   return script;
+}
+
+/**
+ * Loads a single Jargon entry from a unified pipeline list:
+ * official preset IDs (e.g. `coc6`) and cellar `tin_id` strings are resolved
+ * identically in list order without special priority.
+ */
+export async function loadJargonEntry(
+  entry: string,
+  api: AlhalteApi,
+  fetchImpl: typeof fetch = globalThis.fetch,
+): Promise<JargonScript> {
+  if (isOfficialJargonId(entry)) {
+    return loadOfficialJargon(entry, fetchImpl);
+  }
+  return loadCellarJargon(entry, api);
 }
 
 /** Converts a raw `<svg ...>...</svg>` string into a `data:image/svg+xml` URL for `<img>`. */

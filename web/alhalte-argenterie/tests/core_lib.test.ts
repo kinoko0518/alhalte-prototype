@@ -16,10 +16,16 @@ import {
   unflattenToml,
 } from '../src/lib/orfevre';
 import {
+  DEFAULT_BGI_LONG_EDGE,
+  DEFAULT_FIELD_ITEM_LONG_EDGE,
+  fitSizeToLongEdge,
+} from '../src/utils/image';
+import {
   OFFICIAL_JARGON_PRESETS,
   declareJargon,
   executeJargon,
   inspectJargon,
+  isOfficialJargonId,
   loadOfficialJargon,
   svgToDataUrl,
 } from '../src/lib/jargon';
@@ -550,14 +556,17 @@ describe('orfevre wrapper & fallback (orfevre.ts)', () => {
 
 describe('Jargon preset registry & WASM VM (jargon.ts)', () => {
   // spec: ARCHITECTURE.md#Jargon
-  it('registers all 5 official Jargon presets and runs declare/execute on WASM VM', async () => {
+  it('registers all 6 official Jargon presets and runs declare/execute on WASM VM', async () => {
     expect(Object.keys(OFFICIAL_JARGON_PRESETS)).toEqual([
+      'frozen_roll',
       'coc6',
       'coc7',
       'emoklore',
       'cccl',
       'aozora',
     ]);
+    expect(isOfficialJargonId('frozen_roll')).toBe(true);
+    expect(isOfficialJargonId('a'.repeat(64))).toBe(false);
 
     const mockFetch = vi.fn(
       async () =>
@@ -602,7 +611,7 @@ describe('Jargon preset registry & WASM VM (jargon.ts)', () => {
 
     const fs = await import('node:fs');
     const path = await import('node:path');
-    const officialIds = ['coc6', 'coc7', 'emoklore', 'cccl', 'aozora'] as const;
+    const officialIds = ['frozen_roll', 'coc6', 'coc7', 'emoklore', 'cccl', 'aozora'] as const;
     const scripts = officialIds.map((id) => ({
       name: id,
       code: fs.readFileSync(
@@ -1735,5 +1744,50 @@ default = 0b0000
     expect(tomlOut.content).toContain('entropy = "abcdef0123456789abcdef0123456789"');
     expect(tomlOut.content).toContain('0000000200000002');
     expect(tomlOut.content).toContain('"argenterie.status.HP.value" = "10"');
+  });
+
+  it('freezes imported {{roll|...}} outcomes before coc6/aozora run in jargon.wasm', async () => {
+    const fs = await import('node:fs');
+    const path = await import('node:path');
+    const frozenCode = fs.readFileSync(
+      path.resolve(process.cwd(), 'public/jargon/official/frozen_roll.luau'),
+      'utf8',
+    );
+    const coc6Code = fs.readFileSync(
+      path.resolve(process.cwd(), 'public/jargon/official/coc6.luau'),
+      'utf8',
+    );
+    const aozoraCode = fs.readFileSync(
+      path.resolve(process.cwd(), 'public/jargon/official/aozora.luau'),
+      'utf8',
+    );
+
+    const input = '{{roll|1d100<=50 【正気度ロール】|(1D100<=50) ＞ 46 ＞ 成功|success}}';
+    const out = await executeJargon(
+      [
+        { name: 'frozen_roll', code: frozenCode },
+        { name: 'coc6', code: coc6Code },
+        { name: 'aozora', code: aozoraCode },
+      ],
+      {
+        input,
+        entropy: 'deadbeefdeadbeefdeadbeefdeadbeef',
+      },
+    );
+    expect(out.ok).toBe(true);
+    expect(out.ast[0]?.type).toBe('Freeze');
+    const html = await renderGenerastHtml(out.ast);
+    expect(html).toContain('1d100&lt;=50 【正気度ロール】');
+    expect(html).toContain('(1D100&lt;=50) ＞ 46 ＞ 成功');
+  });
+
+  it('fits image dimensions to long edge 256px (field items) and 1920px (background)', () => {
+    expect(fitSizeToLongEdge(1000, 500, DEFAULT_FIELD_ITEM_LONG_EDGE)).toEqual({ x: 256, y: 128 });
+    expect(fitSizeToLongEdge(600, 1200, DEFAULT_FIELD_ITEM_LONG_EDGE)).toEqual({ x: 128, y: 256 });
+    expect(fitSizeToLongEdge(3840, 2160, DEFAULT_BGI_LONG_EDGE)).toEqual({ x: 1920, y: 1080 });
+    expect(fitSizeToLongEdge(0, 0, DEFAULT_BGI_LONG_EDGE, { x: 1920, y: 1080 })).toEqual({
+      x: 1920,
+      y: 1080,
+    });
   });
 });

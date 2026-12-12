@@ -6,7 +6,7 @@
 
 local ok_g, generast = pcall(require, "generast")
 if not ok_g then
-	generast = require("../lib/generast")
+	generast = require("../../../../../jargon/lib/generast")
 end
 
 local aozora = {

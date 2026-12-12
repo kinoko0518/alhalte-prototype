@@ -6,6 +6,7 @@ members = [
     "crates/alhalte-banquette",
     "crates/alhalte-maitre-d",
     "crates/alhalte-bistrot",
+    "crates/apporter",
     "crates/orfevre",
 ]
 

@@ -85,10 +85,9 @@ default = 0b0110
         roomdata_entries.insert("name".to_string(), room_name.to_string());
     }
     roomdata_entries.insert(
-        "jargon.presets".to_string(),
+        "extensions".to_string(),
         r#"["coc6", "cccl", "aozora"]"#.to_string(),
     );
-    roomdata_entries.insert("jargon.custom_tins".to_string(), "[]".to_string());
     let roomdata_toml = toml::to_string(&DefaultStateZipToml {
         address: "0000000000000001",
         entries: roomdata_entries,

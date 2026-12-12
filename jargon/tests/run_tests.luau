@@ -2,11 +2,12 @@
 
 local generast = require("../lib/generast")
 local abcd = require("../lib/abcd")
-local coc6 = require("../official/coc6")
-local coc7 = require("../official/coc7")
-local emoklore = require("../official/emoklore")
-local cccl = require("../official/cccl")
-local aozora = require("../official/aozora")
+local frozen_roll = require("../../web/alhalte-argenterie/public/jargon/official/frozen_roll")
+local coc6 = require("../../web/alhalte-argenterie/public/jargon/official/coc6")
+local coc7 = require("../../web/alhalte-argenterie/public/jargon/official/coc7")
+local emoklore = require("../../web/alhalte-argenterie/public/jargon/official/emoklore")
+local cccl = require("../../web/alhalte-argenterie/public/jargon/official/cccl")
+local aozora = require("../../web/alhalte-argenterie/public/jargon/official/aozora")
 
 local passed = 0
 local failed = 0
