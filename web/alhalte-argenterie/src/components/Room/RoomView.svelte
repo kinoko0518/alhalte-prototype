@@ -513,6 +513,7 @@
           }}
           onSignIn={() => onNavigateHome?.()}
           onSignOut={handleSignOut}
+          onFeedback={showToast}
         />
       </div>
 

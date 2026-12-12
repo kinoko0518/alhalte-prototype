@@ -236,6 +236,19 @@ export interface SceneView {
   bgi?: BackgroundImage;
 }
 
+/** Resolved view of an `argenterie.template` manifest and its saved tabletop snapshot. */
+export interface TabletopTemplateView {
+  manifestId: string;
+  name: string;
+  tabletopStateAddr: string;
+  panels: FieldPanelItem[];
+  pieces: FieldPieceItem[];
+  bgms: BgmTrack[];
+  bgi?: BackgroundImage;
+  canWrite: boolean;
+  canDelete: boolean;
+}
+
 /** Resolved chat message in a log tab channel. */
 export interface ChatMessage {
   head: string;

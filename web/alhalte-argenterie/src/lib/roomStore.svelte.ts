@@ -43,6 +43,7 @@ import {
   ROOT_MANIFEST_ID,
   SCHEME_CHARACTER,
   SCHEME_SCENE,
+  SCHEME_TEMPLATE,
   SCHEME_TOMBSTONE,
   detectRolePreset,
   evalCAuth,
@@ -71,10 +72,13 @@ import {
   asString,
   buildPanelEntries,
   buildPieceEntries,
+  buildTabletopReplaceDiff,
   createThrottle,
   decodeBase64Bytes,
+  extractTabletopDataEntries,
   getHeadScenes,
   getScenePieceCharacterIds,
+  isTabletopDataKey,
   panelDeleteKeys,
   parseCcfoliaProfileToml,
   parseCharacterProfile,
@@ -114,6 +118,7 @@ import type {
   RoomRolePreset,
   SceneView,
   SessionInfo,
+  TabletopTemplateView,
   UserProfile,
   Vec2,
   Vec3,
@@ -142,12 +147,14 @@ export {
   ROOT_MANIFEST_ID,
   SCHEME_CHARACTER,
   SCHEME_SCENE,
+  SCHEME_TEMPLATE,
   SCHEME_TOMBSTONE,
   asBool,
   asNumber,
   asString,
   buildPanelEntries,
   buildPieceEntries,
+  buildTabletopReplaceDiff,
   buildWorldFromLocks,
   createThrottle,
   decodeBase64Bytes,
@@ -155,10 +162,12 @@ export {
   evalCAuth,
   evalPostmask,
   evalRAuth,
+  extractTabletopDataEntries,
   formatAddress64,
   formatManifestId,
   getHeadScenes,
   getScenePieceCharacterIds,
+  isTabletopDataKey,
   panelDeleteKeys,
   parseAddress64,
   parseAuthMap,
@@ -457,6 +466,35 @@ export function createRoomStore(roomId: string, api: AlhalteApi) {
   const activeScene = $derived(
     scenes.find((s) => s.manifestId === activeSceneId) ?? scenes[0],
   );
+
+  const templates = $derived.by<TabletopTemplateView[]>(() => {
+    const list: Array<{ manifestNum: number; view: TabletopTemplateView }> = [];
+    for (const m of manifests) {
+      if (m.scheme !== SCHEME_TEMPLATE) continue;
+      const tabletopEntry = m.states.find((s) => s.binding === BINDING_SCENE_TABLETOP);
+      const tabletopAddr = tabletopEntry?.addrHex ?? formatAddress64(m.manifestId, 1);
+      const ttEntries = stateCache[tabletopAddr]?.entries ?? {};
+      const parsedTt = parseTabletopItems(ttEntries);
+      const tplName =
+        m.name?.trim() || asString(ttEntries, 'name')?.trim() || `テンプレート ${m.manifestNum}`;
+      list.push({
+        manifestNum: m.manifestNum,
+        view: {
+          manifestId: m.manifestId,
+          name: tplName,
+          tabletopStateAddr: tabletopAddr,
+          panels: parsedTt.panels,
+          pieces: parsedTt.pieces,
+          bgms: parsedTt.bgms,
+          bgi: parsedTt.bgi,
+          canWrite: canWriteState(tabletopAddr),
+          canDelete: canWriteRoom && canOwnManifest(m.manifestId),
+        },
+      });
+    }
+    list.sort((a, b) => a.manifestNum - b.manifestNum);
+    return list.map((item) => item.view);
+  });
 
   const characters = $derived.by<CharacterView[]>(() => {
     const list: CharacterView[] = [];
@@ -1285,10 +1323,13 @@ export function createRoomStore(roomId: string, api: AlhalteApi) {
 
     const initialSet: Record<string, unknown> = {};
     if (options.copyTabletopFrom) {
-      const src = scenes.find((s) => s.manifestId === formatManifestId(options.copyTabletopFrom!));
+      const copyId = formatManifestId(options.copyTabletopFrom);
+      const src =
+        scenes.find((s) => s.manifestId === copyId) ??
+        templates.find((t) => t.manifestId === copyId);
       if (src && stateCache[src.tabletopStateAddr]) {
         for (const [k, v] of Object.entries(stateCache[src.tabletopStateAddr].entries)) {
-          if (k === 'name' || k.startsWith('argenterie.meta.users.')) {
+          if (!isTabletopDataKey(k)) {
             continue;
           }
           if (options.initialPieces !== undefined && k.startsWith('pieces.')) {
@@ -1972,6 +2013,166 @@ export function createRoomStore(roomId: string, api: AlhalteApi) {
     await mutateState(scene.tabletopStateAddr, setMap, filteredDeletes);
   }
 
+  function flushTabletopThrottles(tabletopAddr: string): void {
+    const prefix = `${tabletopAddr}:`;
+    for (const [key, throttled] of panelThrottleMap.entries()) {
+      if (key.startsWith(prefix)) {
+        throttled.flush();
+      }
+    }
+  }
+
+  function cancelTabletopThrottles(tabletopAddr: string): void {
+    const prefix = `${tabletopAddr}:`;
+    for (const [key, throttled] of [...panelThrottleMap.entries()]) {
+      if (key.startsWith(prefix)) {
+        throttled.cancel();
+        panelThrottleMap.delete(key);
+      }
+    }
+  }
+
+  async function saveTabletopTemplate(
+    name?: string,
+    sourceSceneManifestId?: string,
+  ): Promise<string> {
+    const sourceScene = sourceSceneManifestId
+      ? scenes.find((s) => s.manifestId === formatManifestId(sourceSceneManifestId))
+      : activeScene;
+    if (!sourceScene || !sourceScene.tabletopStateAddr) {
+      throw new Error('Active scene tabletop is not available');
+    }
+    flushTabletopThrottles(sourceScene.tabletopStateAddr);
+
+    const trimmedInput = name?.trim() ?? '';
+    const resolvedName =
+      trimmedInput || sourceScene.name.trim() || `テンプレート ${templates.length + 1}`;
+    const creatorUid = currentUserId ? currentUserId.toLowerCase() : null;
+    const ownerUsers: Record<string, number> = creatorUid ? { [creatorUid]: PERM_ALL } : {};
+
+    const manifestBody = serializeManifestBody({
+      meta: {
+        scheme: SCHEME_TEMPLATE,
+        name: resolvedName,
+        auth: { default: PERM_READ_WRITE, users: { ...ownerUsers } },
+      },
+      states: [
+        {
+          binding: BINDING_SCENE_TABLETOP,
+          ptr: 1,
+          auth: { default: PERM_READ_WRITE, users: { ...ownerUsers } },
+        },
+      ],
+    });
+
+    const { manifest_id } = await api.newManifest(roomId, manifestBody);
+    const newId = formatManifestId(manifest_id);
+    const tplTabletopAddr = formatAddress64(newId, 1);
+
+    const srcEntries = stateCache[sourceScene.tabletopStateAddr]?.entries ?? {};
+    const initialSet = extractTabletopDataEntries(srcEntries);
+    if (Object.keys(initialSet).length > 0) {
+      await api.mutateState(roomId, tplTabletopAddr, initialSet);
+    }
+    await reloadManifests();
+    return newId;
+  }
+
+  async function overwriteTabletopTemplate(
+    templateManifestId: string,
+    sourceSceneManifestId?: string,
+  ): Promise<void> {
+    const tplId = formatManifestId(templateManifestId);
+    const tpl = templates.find((t) => t.manifestId === tplId);
+    if (!tpl || !tpl.tabletopStateAddr) {
+      throw new Error(`Template ${templateManifestId} not found`);
+    }
+    const sourceScene = sourceSceneManifestId
+      ? scenes.find((s) => s.manifestId === formatManifestId(sourceSceneManifestId))
+      : activeScene;
+    if (!sourceScene || !sourceScene.tabletopStateAddr) {
+      throw new Error('Active scene tabletop is not available');
+    }
+    flushTabletopThrottles(sourceScene.tabletopStateAddr);
+
+    const tplEntries = stateCache[tpl.tabletopStateAddr]?.entries ?? {};
+    const srcEntries = stateCache[sourceScene.tabletopStateAddr]?.entries ?? {};
+    const { set, deleteKeys } = buildTabletopReplaceDiff(tplEntries, srcEntries);
+    if (Object.keys(set).length > 0 || deleteKeys.length > 0) {
+      await mutateState(tpl.tabletopStateAddr, set, deleteKeys);
+    }
+  }
+
+  async function applyTabletopTemplate(
+    templateManifestId: string,
+    targetSceneManifestId?: string,
+  ): Promise<void> {
+    const tplId = formatManifestId(templateManifestId);
+    const tpl = templates.find((t) => t.manifestId === tplId);
+    if (!tpl || !tpl.tabletopStateAddr) {
+      throw new Error(`Template ${templateManifestId} not found`);
+    }
+    const targetScene = targetSceneManifestId
+      ? scenes.find((s) => s.manifestId === formatManifestId(targetSceneManifestId))
+      : activeScene;
+    if (!targetScene || !targetScene.tabletopStateAddr) {
+      throw new Error('Active scene tabletop is not available');
+    }
+
+    cancelTabletopThrottles(targetScene.tabletopStateAddr);
+    const targetEntries = stateCache[targetScene.tabletopStateAddr]?.entries ?? {};
+    const tplEntries = stateCache[tpl.tabletopStateAddr]?.entries ?? {};
+    const { set, deleteKeys } = buildTabletopReplaceDiff(targetEntries, tplEntries);
+    if (Object.keys(set).length > 0 || deleteKeys.length > 0) {
+      await mutateState(targetScene.tabletopStateAddr, set, deleteKeys);
+    }
+
+    if (targetScene.manifestId === activeScene?.manifestId) {
+      applyBgiMaterialYouIfNeeded(tpl.bgi);
+      if (isRoomOwner && currentUser && typeof api.updateRoomMeta === 'function') {
+        void api
+          .updateRoomMeta(
+            roomId,
+            serializeRoomMeta({
+              name: roomName,
+              ...(tpl.bgi ? { thumbnail: tpl.bgi.tin } : {}),
+            }),
+          )
+          .catch(() => {});
+      }
+    }
+  }
+
+  async function deleteTabletopTemplate(templateManifestId: string): Promise<void> {
+    const tplId = formatManifestId(templateManifestId);
+    const existing = manifests.find((m) => m.manifestId === tplId);
+    const ownerUsers: Record<string, number> = {};
+    if (existing?.metaAuth?.users) {
+      for (const [uid, bits] of Object.entries(existing.metaAuth.users)) {
+        if ((bits & PERM_OWNERSHIP) !== 0) {
+          const norm = uid.trim().toLowerCase();
+          if (norm) ownerUsers[norm] = bits;
+        }
+      }
+    }
+    if (currentUserId) {
+      const normSelf = currentUserId.trim().toLowerCase();
+      if (normSelf) ownerUsers[normSelf] = PERM_ALL;
+    }
+
+    const tombstoneBody = serializeManifestBody({
+      meta: {
+        scheme: SCHEME_TOMBSTONE,
+        auth: { default: PERM_READ, users: ownerUsers },
+      },
+      states: [],
+      channels: [],
+    });
+
+    await api.setManifest(roomId, tplId, tombstoneBody);
+    await reloadManifests();
+  }
+
   async function setRoomJargonExtensions(extensions: string[]): Promise<void> {
     if (!lobbyRoomDataAddr) throw new Error('Lobby roomdata state is not declared');
     const seen = new Set<string>();
@@ -2063,6 +2264,9 @@ export function createRoomStore(roomId: string, api: AlhalteApi) {
     },
     get activeScene() {
       return activeScene;
+    },
+    get templates() {
+      return templates;
     },
     get characters() {
       return characters;
@@ -2163,6 +2367,10 @@ export function createRoomStore(roomId: string, api: AlhalteApi) {
     placeCharacterPiece,
     setBgi,
     setBgm,
+    saveTabletopTemplate,
+    overwriteTabletopTemplate,
+    applyTabletopTemplate,
+    deleteTabletopTemplate,
     setRoomJargonExtensions,
     setRoomJargon,
     exportLog,

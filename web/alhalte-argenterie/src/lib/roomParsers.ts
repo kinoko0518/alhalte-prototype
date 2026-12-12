@@ -367,6 +367,52 @@ export function pieceDeleteKeys(pieceId: string): string[] {
   return PIECE_FIELD_SUFFIXES.map((s) => `pieces.${pieceId}.${s}`);
 }
 
+/**
+ * Returns `true` when `key` belongs to transferable tabletop board data
+ * (panels, pieces, BGMs, BGI, etc.) rather than per-scene metadata (`name`, `argenterie.meta.*`).
+ */
+export function isTabletopDataKey(key: string): boolean {
+  return key !== 'name' && !key.startsWith('argenterie.meta.');
+}
+
+/** Extracts only transferable tabletop data entries from a tabletop state KV map. */
+export function extractTabletopDataEntries(
+  entries: Record<string, string>,
+): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const [k, v] of Object.entries(entries)) {
+    if (isTabletopDataKey(k)) {
+      out[k] = v;
+    }
+  }
+  return out;
+}
+
+/**
+ * Computes the minimal `{ set, deleteKeys }` mutation needed to replace all
+ * transferable tabletop keys in `currentEntries` with those from `sourceEntries`,
+ * while leaving per-scene metadata (`name`, `argenterie.meta.*`) intact.
+ */
+export function buildTabletopReplaceDiff(
+  currentEntries: Record<string, string>,
+  sourceEntries: Record<string, string>,
+): { set: Record<string, string>; deleteKeys: string[] } {
+  const nextData = extractTabletopDataEntries(sourceEntries);
+  const set: Record<string, string> = {};
+  for (const [k, v] of Object.entries(nextData)) {
+    if (currentEntries[k] !== v) {
+      set[k] = v;
+    }
+  }
+  const deleteKeys: string[] = [];
+  for (const k of Object.keys(currentEntries)) {
+    if (isTabletopDataKey(k) && !(k in nextData)) {
+      deleteKeys.push(k);
+    }
+  }
+  return { set, deleteKeys };
+}
+
 // ============================================================================
 // Character Profile & Status Parsers (Canonical v2 Keys Only)
 // ============================================================================

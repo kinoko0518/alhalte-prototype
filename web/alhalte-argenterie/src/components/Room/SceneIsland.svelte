@@ -4,6 +4,8 @@
     Card,
     Divider,
     IconButton,
+    List,
+    ListItem,
     MenuItem,
     Slider,
     Switch,
@@ -12,7 +14,7 @@
   import { Icon } from 'noph-ui/icons';
   import type { AlhalteApi } from '../../lib/api';
   import type { RoomStore } from '../../lib/roomStore.svelte';
-  import type { BackgroundImage } from '../../lib/types';
+  import type { BackgroundImage, TabletopTemplateView } from '../../lib/types';
   import { usePortrait } from '../../utils/viewport.svelte';
   import AdaptiveMenu from '../ui/AdaptiveMenu.svelte';
   import SceneMetroPopover from './SceneMetroPopover.svelte';
@@ -25,7 +27,7 @@
     size?: { x: number; y: number };
   }
 
-  type PanelKind = 'bgm' | 'bgi' | 'account';
+  type PanelKind = 'bgm' | 'bgi' | 'templates' | 'account';
 
   interface Props {
     store: RoomStore;
@@ -44,6 +46,7 @@
     onOpenAccountSettings?: () => void;
     onSignIn?: () => void;
     onSignOut?: () => void | Promise<void>;
+    onFeedback?: (message: string) => void;
   }
 
   let {
@@ -63,6 +66,7 @@
     onOpenAccountSettings,
     onSignIn,
     onSignOut,
+    onFeedback,
   }: Props = $props();
 
   const portraitState = usePortrait(() => isPortrait);
@@ -93,8 +97,13 @@
 
   let bgmAnchorEl = $state<HTMLElement | undefined>(undefined);
   let bgiAnchorEl = $state<HTMLElement | undefined>(undefined);
+  let templatesAnchorEl = $state<HTMLElement | undefined>(undefined);
   let accountAnchorEl = $state<HTMLElement | undefined>(undefined);
   let wasOpenSameOnDown = false;
+
+  // Tabletop templates state
+  let templateNameInput = $state<string | number | null>('');
+  let templateBusy = $state(false);
 
   // Background image editor state
   let bgiWidthInput = $state<string | number | null>('1920');
@@ -109,6 +118,8 @@
         return bgmAnchorEl;
       case 'bgi':
         return bgiAnchorEl;
+      case 'templates':
+        return templatesAnchorEl;
       case 'account':
         return accountAnchorEl;
       default:
@@ -276,6 +287,76 @@
     }
   }
 
+  const defaultTemplateName = $derived.by(() => {
+    const sceneName = store.activeScene?.name.trim();
+    if (sceneName) return sceneName;
+    return `テンプレート ${store.templates.length + 1}`;
+  });
+
+  function formatTemplateSummary(tpl: TabletopTemplateView): string {
+    const parts: string[] = [];
+    if (tpl.bgi) parts.push('背景');
+    if (tpl.panels.length > 0) parts.push(`パネル ${tpl.panels.length}`);
+    if (tpl.pieces.length > 0) parts.push(`駒 ${tpl.pieces.length}`);
+    if (tpl.bgms.length > 0) parts.push(`BGM ${tpl.bgms.length}`);
+    return parts.length > 0 ? parts.join('・') : '空の盤面';
+  }
+
+  async function handleCreateTemplate(): Promise<void> {
+    if (templateBusy || !store.canWriteRoom || !store.activeScene) return;
+    const name = String(templateNameInput ?? '').trim() || defaultTemplateName;
+    templateBusy = true;
+    try {
+      await store.saveTabletopTemplate(name);
+      templateNameInput = '';
+      onFeedback?.(`テンプレート「${name}」を保存しました`);
+    } catch (err) {
+      onFeedback?.(err instanceof Error ? err.message : String(err));
+    } finally {
+      templateBusy = false;
+    }
+  }
+
+  async function handleApplyTemplate(tpl: TabletopTemplateView): Promise<void> {
+    if (templateBusy || !canWriteTabletop) return;
+    templateBusy = true;
+    try {
+      await store.applyTabletopTemplate(tpl.manifestId);
+      popoverOpen = false;
+      onFeedback?.(`テンプレート「${tpl.name}」を適用しました`);
+    } catch (err) {
+      onFeedback?.(err instanceof Error ? err.message : String(err));
+    } finally {
+      templateBusy = false;
+    }
+  }
+
+  async function handleOverwriteTemplate(tpl: TabletopTemplateView): Promise<void> {
+    if (templateBusy || !tpl.canWrite) return;
+    templateBusy = true;
+    try {
+      await store.overwriteTabletopTemplate(tpl.manifestId);
+      onFeedback?.(`テンプレート「${tpl.name}」を上書き保存しました`);
+    } catch (err) {
+      onFeedback?.(err instanceof Error ? err.message : String(err));
+    } finally {
+      templateBusy = false;
+    }
+  }
+
+  async function handleDeleteTemplate(tpl: TabletopTemplateView): Promise<void> {
+    if (templateBusy || !tpl.canDelete) return;
+    templateBusy = true;
+    try {
+      await store.deleteTabletopTemplate(tpl.manifestId);
+      onFeedback?.(`テンプレート「${tpl.name}」を削除しました`);
+    } catch (err) {
+      onFeedback?.(err instanceof Error ? err.message : String(err));
+    } finally {
+      templateBusy = false;
+    }
+  }
+
   const canWriteTabletop = $derived(store.canWriteTabletop ?? store.canWriteRoom);
   const canUseAssets = $derived(store.canUseAssets ?? Boolean(store.currentUser));
   const canPickSceneAsset = $derived(canWriteTabletop && canUseAssets);
@@ -292,6 +373,8 @@
         return 'BGM コントロール';
       case 'bgi':
         return '背景画像';
+      case 'templates':
+        return 'テンプレート';
       case 'account':
         return 'アカウント';
       default:
@@ -339,6 +422,17 @@
         }}
       >
         <Icon>image</Icon>
+      </IconButton>
+
+      <IconButton
+        bind:element={templatesAnchorEl}
+        variant="text"
+        size="s"
+        aria-label="テンプレート"
+        onpointerdown={() => handleAnchorPointerDown('templates')}
+        onclick={() => togglePanel('templates')}
+      >
+        <Icon>dashboard</Icon>
       </IconButton>
     {/if}
 
@@ -502,6 +596,114 @@
         />
       </div>
     </div>
+  {:else if activePanel === 'templates'}
+    <!-- svelte-ignore a11y_no_static_element_interactions -->
+    <div class="scene-templates-panel" onkeydown={(e) => e.stopPropagation()}>
+      <div class="templates-create-row">
+        <TextField
+          class="templates-name-input"
+          variant="outlined"
+          label="テンプレート名"
+          placeholder={defaultTemplateName}
+          bind:value={templateNameInput}
+          disabled={templateBusy || !store.canWriteRoom}
+          onkeydown={(e) => {
+            if (e.key === 'Enter' && !e.isComposing) {
+              e.preventDefault();
+              void handleCreateTemplate();
+            }
+          }}
+        />
+        <IconButton
+          variant="tonal"
+          size="s"
+          aria-label="現在の盤面をテンプレート保存"
+          disabled={templateBusy || !store.canWriteRoom || !store.activeScene}
+          onclick={() => void handleCreateTemplate()}
+        >
+          <Icon>add</Icon>
+        </IconButton>
+      </div>
+
+      {#if store.templates.length === 0}
+        <p class="templates-empty">
+          テンプレートがありません。＋ボタンで現在の盤面を保存できます。
+        </p>
+      {:else}
+        <div class="templates-list-scroll">
+          <List class="templates-list">
+            {#each store.templates as tpl (tpl.manifestId)}
+              {@const thumbUrl = resolveUrl(tpl.bgi?.tin)}
+              {@const summary = formatTemplateSummary(tpl)}
+              <ListItem
+                type="text"
+                role="button"
+                tabindex={0}
+                class="template-list-item"
+                supportingText={summary}
+                onclick={() => {
+                  if (!templateBusy && canWriteTabletop) {
+                    void handleApplyTemplate(tpl);
+                  }
+                }}
+                onkeydown={(e) => {
+                  if ((e.key === 'Enter' || e.key === ' ') && e.target === e.currentTarget) {
+                    e.preventDefault();
+                    if (!templateBusy && canWriteTabletop) {
+                      void handleApplyTemplate(tpl);
+                    }
+                  }
+                }}
+              >
+                {#snippet start()}
+                  <div class="template-thumb" aria-hidden="true">
+                    {#if thumbUrl}
+                      <img class="template-thumb-img" src={thumbUrl} alt="" />
+                    {:else}
+                      <Icon>dashboard</Icon>
+                    {/if}
+                  </div>
+                {/snippet}
+                <span class="template-item-name">{tpl.name}</span>
+                {#snippet end()}
+                  <div class="template-row-actions">
+                    {#if tpl.canWrite}
+                      <IconButton
+                        variant="text"
+                        size="xs"
+                        aria-label={`${tpl.name} を上書き保存`}
+                        disabled={templateBusy}
+                        onclick={(e) => {
+                          e.stopPropagation();
+                          void handleOverwriteTemplate(tpl);
+                        }}
+                      >
+                        <Icon>save</Icon>
+                      </IconButton>
+                    {/if}
+                    {#if tpl.canDelete}
+                      <IconButton
+                        variant="text"
+                        size="xs"
+                        class="template-delete-btn"
+                        aria-label={`${tpl.name} を削除`}
+                        disabled={templateBusy}
+                        onclick={(e) => {
+                          e.stopPropagation();
+                          void handleDeleteTemplate(tpl);
+                        }}
+                      >
+                        <Icon>delete</Icon>
+                      </IconButton>
+                    {/if}
+                  </div>
+                {/snippet}
+              </ListItem>
+            {/each}
+          </List>
+        </div>
+      {/if}
+    </div>
   {:else if activePanel === 'account'}
     {#if store.currentUser}
       <div class="account-profile-header">
@@ -550,10 +752,22 @@
   placement="bottom-end"
   options={{
     offset: 6,
-    estimatedWidth: activePanel === 'bgm' || activePanel === 'bgi' ? 280 : 220,
-    estimatedHeight: activePanel === 'bgi' ? 280 : 200,
+    estimatedWidth:
+      activePanel === 'templates'
+        ? 320
+        : activePanel === 'bgm' || activePanel === 'bgi'
+          ? 280
+          : 220,
+    estimatedHeight:
+      activePanel === 'templates'
+        ? Math.min(380, Math.max(160, store.templates.length * 64 + 100))
+        : activePanel === 'bgi'
+          ? 280
+          : 200,
   }}
-  class="scene-popover"
+  role={activePanel === 'account' ? 'menu' : 'dialog'}
+  ariaLabel={panelHeadline || undefined}
+  class={activePanel === 'templates' ? 'scene-popover scene-templates-popover' : 'scene-popover'}
 >
   {@render panelBody()}
 </AdaptiveMenu>
@@ -588,6 +802,100 @@
   :global(.scene-popover) {
     --np-menu-min-width: 14rem;
     --np-menu-max-width: 18rem;
+  }
+
+  :global(.scene-templates-popover) {
+    --np-menu-min-width: 18rem;
+    --np-menu-max-width: 22rem;
+  }
+
+  .scene-templates-panel {
+    display: flex;
+    flex-direction: column;
+    gap: 0.5rem;
+    padding: 0.5rem 0.75rem 0.625rem;
+    min-width: 16.5rem;
+  }
+
+  .templates-create-row {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+  }
+
+  :global(.templates-name-input) {
+    flex: 1 1 auto;
+    min-width: 0;
+  }
+
+  .templates-empty {
+    margin: 0.25rem 0.25rem 0.375rem;
+    font-size: 0.8125rem;
+    line-height: 1.45;
+    color: var(--np-color-on-surface-variant);
+  }
+
+  .templates-list-scroll {
+    max-height: 18rem;
+    overflow-y: auto;
+    margin-inline: -0.25rem;
+    padding-inline: 0.25rem;
+  }
+
+  :global(.templates-list) {
+    padding-block: 0;
+  }
+
+  :global(.template-list-item) {
+    cursor: pointer;
+    border-radius: var(--np-shape-corner-medium);
+    --np-list-item-leading-space: 0.5rem;
+    --np-list-item-trailing-space: 0.25rem;
+    transition: background-color var(--np-motion-expressive-fast-effects, 150ms ease);
+  }
+
+  :global(.template-list-item:hover) {
+    background-color: color-mix(in srgb, var(--np-color-on-surface) 8%, transparent);
+  }
+
+  .template-thumb {
+    width: 2.75rem;
+    height: 2rem;
+    border-radius: var(--np-shape-corner-small);
+    overflow: hidden;
+    background-color: var(--np-color-surface-container-low);
+    color: var(--np-color-on-surface-variant);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+    border: 1px solid var(--np-color-outline-variant);
+  }
+
+  .template-thumb-img {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    display: block;
+  }
+
+  .template-item-name {
+    display: block;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-weight: 500;
+  }
+
+  .template-row-actions {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.125rem;
+    flex-shrink: 0;
+  }
+
+  :global(.template-delete-btn) {
+    --np-icon-button-icon-color: var(--np-color-error);
   }
 
   .scene-bgm-panel {

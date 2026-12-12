@@ -52,11 +52,14 @@ import {
   POSTMASK_OMNISCIENT_SPECTATOR,
   POSTMASK_PASSTHROUGH,
   POSTMASK_SPECTATOR,
+  SCHEME_TEMPLATE,
   SCHEME_TOMBSTONE,
+  buildTabletopReplaceDiff,
   createRoomStore,
   detectRolePreset,
   evalCAuth,
   evalRAuth,
+  extractTabletopDataEntries,
   getScenePieceCharacterIds,
   parseManifestRecord,
   rolePresetValues,
@@ -1789,5 +1792,231 @@ default = 0b0000
       x: 1920,
       y: 1080,
     });
+  });
+
+  it('computes minimal tabletop replace diff while preserving scene metadata', () => {
+    const current = {
+      name: '現在のシーン',
+      'argenterie.meta.users.00000000000000000000000000000001': 'true',
+      'bgi.tin': 'old_bgi_tin',
+      'bgi.mimetype': 'image/png',
+      'bgi.size.x': '1920',
+      'bgi.size.y': '1080',
+      'panels.p1.tin': 'same_panel_tin',
+      'panels.p2.tin': 'removed_panel_tin',
+    };
+    const source = {
+      name: 'テンプレート元シーン',
+      'argenterie.meta.users.00000000000000000000000000000002': 'true',
+      'bgi.tin': 'new_bgi_tin',
+      'bgi.mimetype': 'image/png',
+      'bgi.size.x': '1920',
+      'bgi.size.y': '1080',
+      'panels.p1.tin': 'same_panel_tin',
+      'pieces.pc1.linkedTo': '00000002',
+    };
+
+    expect(extractTabletopDataEntries(source)).not.toHaveProperty('name');
+    expect(extractTabletopDataEntries(source)).not.toHaveProperty(
+      'argenterie.meta.users.00000000000000000000000000000002',
+    );
+
+    const diff = buildTabletopReplaceDiff(current, source);
+    expect(diff.set).toEqual({
+      'bgi.tin': 'new_bgi_tin',
+      'pieces.pc1.linkedTo': '00000002',
+    });
+    expect(diff.deleteKeys).toEqual(['panels.p2.tin']);
+  });
+
+  it('saves, applies, overwrites, and deletes tabletop templates via roomStore', async () => {
+    const gmUid = '00000000000000000000000000000001';
+    const plUid = '00000000000000000000000000000002';
+
+    const manifestStore = new Map<string, { manifest_id: string; timestamp: number; body: string }>([
+      [
+        '00000000',
+        {
+          manifest_id: '00000000',
+          timestamp: 1,
+          body: `
+[room.auth]
+default = 0b0110
+"${gmUid}" = 0b0111
+
+[room.postmask]
+default = 0b00001111
+"${gmUid}" = 0b11111111
+
+[[state]]
+binding = "argenterie.lobby.roomdata"
+ptr = 1
+[state.auth]
+default = 0b0100
+"${gmUid}" = 0b0111
+
+[[state]]
+binding = "argenterie.scene.tabletop"
+ptr = 2
+[state.auth]
+default = 0b0110
+`,
+        },
+      ],
+      [
+        '00000001',
+        {
+          manifest_id: '00000001',
+          timestamp: 2,
+          body: `
+[meta]
+scheme = "argenterie.scene"
+name = "捜査会議"
+[meta.auth]
+default = 0b0110
+
+[[state]]
+binding = "argenterie.scene.tabletop"
+ptr = 1
+[state.auth]
+default = 0b0110
+`,
+        },
+      ],
+    ]);
+
+    const stateStore = new Map<string, { seq: number; entries: Record<string, string> }>([
+      ['0000000000000001', { seq: 1, entries: { name: 'テスト卓', extensions: '[]' } }],
+      [
+        '0000000000000002',
+        {
+          seq: 1,
+          entries: {
+            name: 'ロビー',
+            [`argenterie.meta.users.${gmUid}`]: 'true',
+            'bgi.tin': 'lobby_bgi',
+            'bgi.mimetype': 'image/png',
+            'bgi.size.x': '1920',
+            'bgi.size.y': '1080',
+            'panels.p1.tin': 'panel_tin_1',
+            'panels.p1.mimetype': 'image/png',
+            'panels.p1.locked': 'false',
+            'panels.p1.size.x': '256',
+            'panels.p1.size.y': '128',
+            'panels.p1.pos.x': '10',
+            'panels.p1.pos.y': '20',
+            'panels.p1.pos.z': '1',
+          },
+        },
+      ],
+      [
+        '0000000100000001',
+        {
+          seq: 1,
+          entries: {
+            name: '捜査会議',
+            [`argenterie.meta.users.${plUid}`]: 'true',
+            'bgi.tin': 'meeting_bgi',
+            'bgi.mimetype': 'image/webp',
+            'bgi.size.x': '1600',
+            'bgi.size.y': '900',
+          },
+        },
+      ],
+    ]);
+
+    let nextManifestNum = 2;
+
+    const fakeApi = {
+      downloadUrl: (tin: string) => `/cellar/${tin}/download`,
+      current: async () => ({
+        user_id: gmUid,
+        username: 'gm',
+        dispname: 'GameMaster',
+        expired_at: 2000000000,
+      }),
+      listManifests: async () => [...manifestStore.values()],
+      listRoomMembers: async () => [{ user_id: gmUid, active: true }],
+      resolveUsers: async () => [],
+      newManifest: async (_roomId: string, body: string) => {
+        const id = (nextManifestNum++).toString(16).padStart(8, '0');
+        manifestStore.set(id, { manifest_id: id, timestamp: 100 + nextManifestNum, body });
+        return { manifest_id: id };
+      },
+      setManifest: async (_roomId: string, manifestId: string, body: string) => {
+        manifestStore.set(manifestId, { manifest_id: manifestId, timestamp: 200, body });
+      },
+      readState: async (_roomId: string, addrHex: string) => {
+        const st = stateStore.get(addrHex) ?? { seq: 0, entries: {} };
+        return { incrn: '0000000000000001', seq: st.seq, entries: { ...st.entries } };
+      },
+      mutateState: async (
+        _roomId: string,
+        addrHex: string,
+        setMap: Record<string, unknown>,
+        deleteKeys: string[] = [],
+      ) => {
+        const cur = stateStore.get(addrHex) ?? { seq: 0, entries: {} };
+        const nextEntries = { ...cur.entries };
+        for (const [k, v] of Object.entries(setMap)) {
+          nextEntries[k] = typeof v === 'string' ? v : JSON.stringify(v);
+        }
+        for (const k of deleteKeys) {
+          delete nextEntries[k];
+        }
+        const nextSeq = cur.seq + 1;
+        stateStore.set(addrHex, { seq: nextSeq, entries: nextEntries });
+        return { incrn: '0000000000000001', seq: nextSeq };
+      },
+      catchupChannel: async () => [],
+      subscribeNotify: () => () => {},
+    } as unknown as AlhalteApi;
+
+    const store = createRoomStore('AbCdEf12_', fakeApi);
+    await store.initialize();
+    await store.setActiveScene('00000000');
+
+    // 1. Save active scene (lobby) as a new template
+    const tplId = await store.saveTabletopTemplate('ロビー盤面');
+    expect(store.scenes.map((s) => s.manifestId)).toEqual(['00000000', '00000001']);
+    expect(store.templates).toHaveLength(1);
+    expect(store.templates[0]).toMatchObject({
+      manifestId: tplId,
+      name: 'ロビー盤面',
+      bgi: { tin: 'lobby_bgi', mimetype: 'image/png', size: { x: 1920, y: 1080 } },
+      canWrite: true,
+      canDelete: true,
+    });
+    expect(store.templates[0].panels).toHaveLength(1);
+    expect(manifestStore.get(tplId)?.body).toContain(`scheme = "${SCHEME_TEMPLATE}"`);
+
+    // 2. Switch to 捜査会議 and apply template — board updates, scene name & assigned users preserved
+    await store.setActiveScene('00000001');
+    await store.applyTabletopTemplate(tplId);
+    const updatedScene = store.scenes.find((s) => s.manifestId === '00000001');
+    expect(updatedScene?.name).toBe('捜査会議');
+    expect(updatedScene?.userIds).toEqual([plUid]);
+    expect(updatedScene?.bgi?.tin).toBe('lobby_bgi');
+    expect(updatedScene?.panels.map((p) => p.tin)).toEqual(['panel_tin_1']);
+
+    // 3. Modify active scene BGI and overwrite the template
+    await store.setBgi('00000001', {
+      tin: 'updated_bgi',
+      mimetype: 'image/webp',
+      size: { x: 1920, y: 1200 },
+    });
+    await store.overwriteTabletopTemplate(tplId);
+    expect(store.templates[0].bgi).toEqual({
+      tin: 'updated_bgi',
+      mimetype: 'image/webp',
+      size: { x: 1920, y: 1200 },
+    });
+
+    // 4. Delete template -> tombstoned and removed from store.templates
+    await store.deleteTabletopTemplate(tplId);
+    expect(store.templates).toHaveLength(0);
+    expect(manifestStore.get(tplId)?.body).toContain(`scheme = "${SCHEME_TOMBSTONE}"`);
+
+    store.dispose();
   });
 });

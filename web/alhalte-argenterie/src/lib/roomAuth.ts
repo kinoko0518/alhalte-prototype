@@ -24,6 +24,7 @@ export const POSTMASK_SPECTATOR = 0b00000100;
 export const POSTMASK_OMNISCIENT_SPECTATOR = 0b01000100;
 
 export const SCHEME_SCENE = 'argenterie.scene';
+export const SCHEME_TEMPLATE = 'argenterie.template';
 export const SCHEME_CHARACTER = 'argenterie.character';
 export const SCHEME_TOMBSTONE = 'argenterie.tombstone';
 
