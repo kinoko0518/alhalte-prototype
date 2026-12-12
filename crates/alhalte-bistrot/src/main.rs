@@ -58,23 +58,19 @@ async fn run(cli: Cli) -> Result<(), BistrotError> {
             let listen_addr = cfg.restaurant.listen.clone();
 
             let maitre = MaitreD::open(cfg, pepper)?;
-            let reaper_handle = maitre.start_reaper(std::time::Duration::from_secs(30))?;
             let app = build_app(maitre.clone());
 
             let listener = tokio::net::TcpListener::bind(&listen_addr).await?;
             tracing::info!(listen = %listen_addr, "alht bistrot server listening");
 
-            let shutdown_maitre = maitre.clone();
             axum::serve(listener, app)
                 .with_graceful_shutdown(async move {
                     wait_for_shutdown_signal().await;
                     tracing::info!("shutdown signal received, flushing rooms...");
-                    shutdown_maitre.shutdown_all().await;
+                    maitre.shutdown_all().await;
                 })
                 .await?;
 
-            reaper_handle.abort();
-            maitre.shutdown_all().await;
             Ok(())
         }
         Commands::Gbgc { config } => {

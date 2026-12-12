@@ -32,6 +32,16 @@ pub fn validate_username(username: &str) -> bool {
         .all(|b| matches!(b, b'a'..=b'z' | b'0'..=b'9' | b'_'))
 }
 
+fn argon2_instance(pepper: &[u8]) -> Result<Argon2<'_>, MaitreDError> {
+    Argon2::new_with_secret(
+        pepper,
+        Algorithm::Argon2id,
+        Version::V0x13,
+        Params::default(),
+    )
+    .map_err(|e| MaitreDError::PasswordHash(e.to_string()))
+}
+
 /// Hashes `password` with Argon2id (`Version::V0x13`), a 16-byte CSPRNG salt, and `pepper`.
 ///
 /// Returns the PHC-formatted hash string encoded as UTF-8 bytes for storage in `accounts.pwdhash`.
@@ -41,15 +51,7 @@ pub(crate) fn hash_password(password: &str, pepper: &[u8]) -> Result<Vec<u8>, Ma
     let salt = SaltString::encode_b64(&salt_bytes)
         .map_err(|e| MaitreDError::PasswordHash(e.to_string()))?;
 
-    let argon2 = Argon2::new_with_secret(
-        pepper,
-        Algorithm::Argon2id,
-        Version::V0x13,
-        Params::default(),
-    )
-    .map_err(|e| MaitreDError::PasswordHash(e.to_string()))?;
-
-    let phc = argon2
+    let phc = argon2_instance(pepper)?
         .hash_password(password.as_bytes(), &salt)
         .map_err(|e| MaitreDError::PasswordHash(e.to_string()))?;
     Ok(phc.to_string().into_bytes())
@@ -66,15 +68,7 @@ pub(crate) fn verify_password(
     let parsed =
         PasswordHash::new(phc_str).map_err(|e| MaitreDError::PasswordHash(e.to_string()))?;
 
-    let argon2 = Argon2::new_with_secret(
-        pepper,
-        Algorithm::Argon2id,
-        Version::V0x13,
-        Params::default(),
-    )
-    .map_err(|e| MaitreDError::PasswordHash(e.to_string()))?;
-
-    match argon2.verify_password(password.as_bytes(), &parsed) {
+    match argon2_instance(pepper)?.verify_password(password.as_bytes(), &parsed) {
         Ok(()) => Ok(true),
         Err(argon2::password_hash::Error::Password) => Ok(false),
         Err(e) => Err(MaitreDError::PasswordHash(e.to_string())),
@@ -116,30 +110,22 @@ fn parse_bearer_session(headers: &HeaderMap) -> Option<SessionId> {
     token.trim().parse::<SessionId>().ok()
 }
 
+fn format_session_cookie(value: &str, clear: bool, secure: bool) -> String {
+    let max_age = if clear { "; Max-Age=0" } else { "" };
+    let sec = if secure { "; Secure" } else { "" };
+    format!("{SESSION_COOKIE_NAME}={value}; HttpOnly; SameSite=Lax; Path=/{max_age}{sec}")
+}
+
 /// Formats the `Set-Cookie` header value for a newly issued session.
 #[must_use]
 pub(crate) fn build_session_cookie(session_id: SessionId, secure: bool) -> String {
-    if secure {
-        format!(
-            "{SESSION_COOKIE_NAME}={}; HttpOnly; SameSite=Lax; Path=/; Secure",
-            session_id.to_hex()
-        )
-    } else {
-        format!(
-            "{SESSION_COOKIE_NAME}={}; HttpOnly; SameSite=Lax; Path=/",
-            session_id.to_hex()
-        )
-    }
+    format_session_cookie(&session_id.to_hex(), false, secure)
 }
 
 /// Formats the `Set-Cookie` header value to clear the session cookie on logout.
 #[must_use]
 pub(crate) fn build_clear_session_cookie(secure: bool) -> String {
-    if secure {
-        format!("{SESSION_COOKIE_NAME}=; HttpOnly; SameSite=Lax; Path=/; Max-Age=0; Secure")
-    } else {
-        format!("{SESSION_COOKIE_NAME}=; HttpOnly; SameSite=Lax; Path=/; Max-Age=0")
-    }
+    format_session_cookie("", true, secure)
 }
 
 /// Verifies CSRF protections on state-mutating `POST` / `PUT` / `DELETE` requests.

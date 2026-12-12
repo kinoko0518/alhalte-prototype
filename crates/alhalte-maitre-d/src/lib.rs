@@ -94,15 +94,6 @@ impl MaitreD {
         Ok(maitre_d)
     }
 
-    /// Spawns the background idle-room reaper task on the current Tokio runtime and returns its
-    /// [`JoinHandle`]. The task exits automatically when [`Self::shutdown_all`] is called or when
-    /// all [`MaitreD`] clones are dropped.
-    pub fn start_reaper(&self, interval: Duration) -> Result<JoinHandle<()>, MaitreDError> {
-        let rt = Handle::try_current()
-            .map_err(|_| MaitreDError::Internal("no active tokio runtime for reaper".into()))?;
-        Ok(self.spawn_reaper_on(&rt, interval))
-    }
-
     fn spawn_reaper_on(&self, rt: &Handle, interval: Duration) -> JoinHandle<()> {
         let weak = Arc::downgrade(&self.inner);
         let mut stop_rx = self.inner.rooms.subscribe_stop();

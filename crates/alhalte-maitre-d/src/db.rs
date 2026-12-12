@@ -29,6 +29,47 @@ pub(crate) struct ActiveSession {
     pub expired_at: i64,
 }
 
+fn parse_opt_tin(bytes: Option<Vec<u8>>) -> Result<Option<TinId>, MaitreDError> {
+    Ok(bytes.map(|b| TinId::from_slice(&b)).transpose()?)
+}
+
+fn query_profile_row(
+    conn: &Connection,
+    user_id: UserId,
+) -> Result<Option<UserProfile>, MaitreDError> {
+    let mut stmt =
+        conn.prepare_cached("SELECT username, dispname, icon FROM accounts WHERE user_id = ?1")?;
+    let row = stmt
+        .query_row([user_id.as_bytes().as_slice()], |r| {
+            Ok((
+                r.get::<_, String>(0)?,
+                r.get::<_, String>(1)?,
+                r.get::<_, Option<Vec<u8>>>(2)?,
+            ))
+        })
+        .optional()?;
+    row.map(|(username, dispname, icon_bytes)| {
+        Ok(UserProfile {
+            user_id,
+            username,
+            dispname,
+            icon: parse_opt_tin(icon_bytes)?,
+        })
+    })
+    .transpose()
+}
+
+fn check_room_capacity_on(conn: &Connection, capacity: usize) -> Result<(), MaitreDError> {
+    let count_i64: i64 = conn.query_row("SELECT COUNT(*) FROM room", [], |r| r.get(0))?;
+    let count = usize::try_from(count_i64).unwrap_or(usize::MAX);
+    if count >= capacity {
+        return Err(MaitreDError::InsufficientStorage(format!(
+            "room capacity {capacity} reached"
+        )));
+    }
+    Ok(())
+}
+
 /// Thread-safe handle to `<data-dir>/maitre-d/maitre-d.db`.
 #[derive(Debug)]
 pub(crate) struct MaitreDDb {
@@ -139,28 +180,24 @@ impl MaitreDDb {
                  WHERE username = ?1",
                 [username],
                 |r| {
-                    let user_bytes: Vec<u8> = r.get(0)?;
-                    let username: String = r.get(1)?;
-                    let pwdhash: Vec<u8> = r.get(2)?;
-                    let dispname: String = r.get(3)?;
-                    let icon_bytes: Option<Vec<u8>> = r.get(4)?;
-                    Ok((user_bytes, username, pwdhash, dispname, icon_bytes))
+                    Ok((
+                        r.get::<_, Vec<u8>>(0)?,
+                        r.get::<_, String>(1)?,
+                        r.get::<_, Vec<u8>>(2)?,
+                        r.get::<_, String>(3)?,
+                        r.get::<_, Option<Vec<u8>>>(4)?,
+                    ))
                 },
             )
             .optional()?;
 
         row.map(|(user_bytes, username, pwdhash, dispname, icon_bytes)| {
-            let user_id = UserId::from_slice(&user_bytes)?;
-            let icon = match icon_bytes {
-                Some(b) => Some(TinId::from_slice(&b)?),
-                None => None,
-            };
             Ok(AccountRecord {
-                user_id,
+                user_id: UserId::from_slice(&user_bytes)?,
                 username,
                 pwdhash,
                 dispname,
-                icon,
+                icon: parse_opt_tin(icon_bytes)?,
             })
         })
         .transpose()
@@ -172,34 +209,7 @@ impl MaitreDDb {
         user_id: UserId,
     ) -> Result<Option<UserProfile>, MaitreDError> {
         let conn = self.lock()?;
-        let row = conn
-            .query_row(
-                "SELECT username, dispname, icon
-                 FROM accounts
-                 WHERE user_id = ?1",
-                [user_id.as_bytes().as_slice()],
-                |r| {
-                    let username: String = r.get(0)?;
-                    let dispname: String = r.get(1)?;
-                    let icon_bytes: Option<Vec<u8>> = r.get(2)?;
-                    Ok((username, dispname, icon_bytes))
-                },
-            )
-            .optional()?;
-
-        row.map(|(username, dispname, icon_bytes)| {
-            let icon = match icon_bytes {
-                Some(b) => Some(TinId::from_slice(&b)?),
-                None => None,
-            };
-            Ok(UserProfile {
-                user_id,
-                username,
-                dispname,
-                icon,
-            })
-        })
-        .transpose()
+        query_profile_row(&conn, user_id)
     }
 
     /// Updates `dispname` and/or `icon` for an existing account and returns the updated [`UserProfile`].
@@ -211,32 +221,10 @@ impl MaitreDDb {
     ) -> Result<UserProfile, MaitreDError> {
         let mut conn = self.lock()?;
         let tx = conn.transaction()?;
-        let row = tx
-            .query_row(
-                "SELECT username, dispname, icon FROM accounts WHERE user_id = ?1",
-                [user_id.as_bytes().as_slice()],
-                |r| {
-                    let username: String = r.get(0)?;
-                    let dispname: String = r.get(1)?;
-                    let icon_bytes: Option<Vec<u8>> = r.get(2)?;
-                    Ok((username, dispname, icon_bytes))
-                },
-            )
-            .optional()?;
+        let current = query_profile_row(&tx, user_id)?.ok_or(MaitreDError::Unauthorized)?;
 
-        let Some((username, current_dispname, current_icon_bytes)) = row else {
-            return Err(MaitreDError::Unauthorized);
-        };
-
-        let current_icon = match current_icon_bytes {
-            Some(b) => Some(TinId::from_slice(&b)?),
-            None => None,
-        };
-        let next_dispname = dispname.unwrap_or(&current_dispname).to_string();
-        let next_icon = match icon {
-            Some(v) => v,
-            None => current_icon,
-        };
+        let next_dispname = dispname.map_or(current.dispname, str::to_owned);
+        let next_icon = icon.unwrap_or(current.icon);
 
         if dispname.is_some() || icon.is_some() {
             let icon_blob: Option<&[u8]> = next_icon.as_ref().map(|t| t.as_bytes().as_slice());
@@ -249,7 +237,7 @@ impl MaitreDDb {
 
         Ok(UserProfile {
             user_id,
-            username,
+            username: current.username,
             dispname: next_dispname,
             icon: next_icon,
         })
@@ -261,35 +249,14 @@ impl MaitreDDb {
         user_ids: &[UserId],
     ) -> Result<Vec<UserProfile>, MaitreDError> {
         let conn = self.lock()?;
-        let mut stmt = conn
-            .prepare_cached("SELECT username, dispname, icon FROM accounts WHERE user_id = ?1")?;
         let mut seen = HashSet::with_capacity(user_ids.len());
         let mut out = Vec::with_capacity(user_ids.len());
 
         for &uid in user_ids {
-            if !seen.insert(uid) {
-                continue;
-            }
-            let row = stmt
-                .query_row([uid.as_bytes().as_slice()], |r| {
-                    let username: String = r.get(0)?;
-                    let dispname: String = r.get(1)?;
-                    let icon_bytes: Option<Vec<u8>> = r.get(2)?;
-                    Ok((username, dispname, icon_bytes))
-                })
-                .optional()?;
-
-            if let Some((username, dispname, icon_bytes)) = row {
-                let icon = match icon_bytes {
-                    Some(b) => Some(TinId::from_slice(&b)?),
-                    None => None,
-                };
-                out.push(UserProfile {
-                    user_id: uid,
-                    username,
-                    dispname,
-                    icon,
-                });
+            if seen.insert(uid)
+                && let Some(profile) = query_profile_row(&conn, uid)?
+            {
+                out.push(profile);
             }
         }
         Ok(out)
@@ -383,14 +350,7 @@ impl MaitreDDb {
     /// Checks whether inserting another room would stay strictly below `capacity`.
     pub(crate) fn check_room_capacity(&self, capacity: usize) -> Result<(), MaitreDError> {
         let conn = self.lock()?;
-        let count_i64: i64 = conn.query_row("SELECT COUNT(*) FROM room", [], |r| r.get(0))?;
-        let count = usize::try_from(count_i64).unwrap_or(usize::MAX);
-        if count >= capacity {
-            return Err(MaitreDError::InsufficientStorage(format!(
-                "room capacity {capacity} reached"
-            )));
-        }
-        Ok(())
+        check_room_capacity_on(&conn, capacity)
     }
 
     /// Atomically checks `COUNT(*) < capacity` and inserts a new room record.
@@ -403,13 +363,7 @@ impl MaitreDDb {
     ) -> Result<(), MaitreDError> {
         let mut conn = self.lock()?;
         let tx = conn.transaction()?;
-        let count_i64: i64 = tx.query_row("SELECT COUNT(*) FROM room", [], |r| r.get(0))?;
-        let count = usize::try_from(count_i64).unwrap_or(usize::MAX);
-        if count >= capacity {
-            return Err(MaitreDError::InsufficientStorage(format!(
-                "room capacity {capacity} reached"
-            )));
-        }
+        check_room_capacity_on(&tx, capacity)?;
 
         tx.execute(
             "INSERT INTO room (room_id, room_meta, owner) VALUES (?1, ?2, ?3)",
@@ -446,18 +400,18 @@ impl MaitreDDb {
         Ok(owner_bytes.map(|b| UserId::from_slice(&b)).transpose()?)
     }
 
-    /// Updates `room_meta` for `room_id`. Returns `true` if a row was updated.
+    /// Updates `room_meta` for `room_id`.
     pub(crate) fn update_room_meta(
         &self,
         room_id: RoomId,
         room_meta: &str,
-    ) -> Result<bool, MaitreDError> {
+    ) -> Result<(), MaitreDError> {
         let conn = self.lock()?;
-        let affected = conn.execute(
+        conn.execute(
             "UPDATE room SET room_meta = ?1 WHERE room_id = ?2",
             params![room_meta, room_id.as_bytes().as_slice()],
         )?;
-        Ok(affected > 0)
+        Ok(())
     }
 
     /// Lists all rooms owned by `owner`.
@@ -470,16 +424,16 @@ impl MaitreDDb {
             "SELECT room_id, room_meta FROM room WHERE owner = ?1 ORDER BY rowid ASC",
         )?;
         let rows = stmt.query_map([owner.as_bytes().as_slice()], |r| {
-            let room_bytes: Vec<u8> = r.get(0)?;
-            let room_meta: String = r.get(1)?;
-            Ok((room_bytes, room_meta))
+            Ok((r.get::<_, Vec<u8>>(0)?, r.get::<_, String>(1)?))
         })?;
 
         let mut out = Vec::new();
         for row in rows {
             let (room_bytes, room_meta) = row?;
-            let room_id = RoomId::from_slice(&room_bytes)?;
-            out.push(RoomSummary { room_id, room_meta });
+            out.push(RoomSummary {
+                room_id: RoomId::from_slice(&room_bytes)?,
+                room_meta,
+            });
         }
         Ok(out)
     }

@@ -45,13 +45,6 @@ pub(crate) fn room_db_path(banquette_dir: &Path, room_id: RoomId) -> PathBuf {
     banquette_dir.join(format!("{}.db", room_id.to_base64url()))
 }
 
-/// Removes a per-room SQLite database file and its WAL/SHM sidecars if present.
-pub(crate) fn cleanup_room_db_files(db_path: &Path) {
-    let _ = std::fs::remove_file(db_path);
-    let _ = std::fs::remove_file(db_path.with_extension("db-wal"));
-    let _ = std::fs::remove_file(db_path.with_extension("db-shm"));
-}
-
 /// Manages active [`BanquetteHandle`] instances with `banquette-limit` and `banquette-idle-timeout`.
 #[derive(Debug)]
 pub(crate) struct RoomManager {

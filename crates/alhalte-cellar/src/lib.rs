@@ -43,7 +43,7 @@ pub struct OwnedTin {
     /// Size of the object in bytes.
     pub size: u64,
     /// Optional owner-scoped TOML metadata (e.g. `filename`, `mimetype`).
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "String::is_empty")]
     pub meta: String,
 }
 
@@ -113,7 +113,6 @@ impl Cellar {
              );
              CREATE INDEX IF NOT EXISTS idx_ownerships_tin_id ON ownerships(tin_id);",
         )?;
-        ensure_ownerships_meta_column(&conn)?;
 
         Ok(Self {
             inner: Arc::new(CellarInner {
@@ -460,26 +459,6 @@ impl Cellar {
         }
         write_result
     }
-}
-
-fn ensure_ownerships_meta_column(conn: &Connection) -> Result<(), CellarError> {
-    let mut stmt = conn.prepare("PRAGMA table_info(ownerships)")?;
-    let mut has_meta = false;
-    let rows = stmt.query_map([], |row| row.get::<_, String>(1))?;
-    for col in rows {
-        if col? == "meta" {
-            has_meta = true;
-            break;
-        }
-    }
-    drop(stmt);
-    if !has_meta {
-        conn.execute(
-            "ALTER TABLE ownerships ADD COLUMN meta TEXT NOT NULL DEFAULT ''",
-            [],
-        )?;
-    }
-    Ok(())
 }
 
 fn has_ownership(conn: &Connection, owner: UserId, tin_id: TinId) -> Result<bool, CellarError> {

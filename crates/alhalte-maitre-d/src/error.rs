@@ -84,24 +84,12 @@ impl MaitreDError {
     /// manifest operations as `400 Bad Request` per `ARCHITECTURE.md`.
     pub(crate) fn from_banquette(err: BanquetteError, is_manifest_op: bool) -> Self {
         match err {
-            BanquetteError::Forbidden => Self::Forbidden("insufficient room permissions".into()),
-            BanquetteError::NotFound(msg) => Self::NotFound(msg),
-            BanquetteError::BadRequest(msg) => Self::BadRequest(msg),
-            BanquetteError::LimitExceeded(msg) => {
-                if is_manifest_op {
-                    Self::BadRequest(msg)
-                } else if msg.contains("size") {
-                    Self::PayloadTooLarge(msg)
-                } else {
-                    Self::InsufficientStorage(msg)
-                }
+            BanquetteError::LimitExceeded(msg) if is_manifest_op => Self::BadRequest(msg),
+            BanquetteError::LimitExceeded(msg) if msg.contains("size") => {
+                Self::PayloadTooLarge(msg)
             }
-            BanquetteError::RateLimited => Self::RateLimited,
-            BanquetteError::Closed => {
-                Self::ServiceUnavailable("banquette room actor closed".into())
-            }
-            BanquetteError::Core(e) => Self::BadRequest(e.to_string()),
-            other @ (BanquetteError::Db(_) | BanquetteError::Io(_)) => Self::Banquette(other),
+            BanquetteError::LimitExceeded(msg) => Self::InsufficientStorage(msg),
+            other => Self::Banquette(other),
         }
     }
 
@@ -122,15 +110,6 @@ impl MaitreDError {
                     Self::InsufficientStorage(reason)
                 }
             }
-            CellarError::InvalidMeta(msg) => Self::BadRequest(msg),
-            other => Self::Cellar(other),
-        }
-    }
-
-    /// Converts a non-store [`CellarError`] into [`MaitreDError`].
-    pub(crate) fn from_cellar(err: CellarError) -> Self {
-        match err {
-            CellarError::InvalidMeta(msg) => Self::BadRequest(msg),
             other => Self::Cellar(other),
         }
     }

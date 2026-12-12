@@ -845,10 +845,13 @@ default = 0b0110
     let catchup: ChannelCatchupResponse = parse_toml(&b);
     assert_eq!(catchup.messages.len(), 2);
     assert_eq!(catchup.messages[0].payload.as_deref(), Some("hello world"));
+    assert_eq!(catchup.messages[0].payload_b64, None);
     assert_eq!(catchup.messages[0].account_id, Some(alice.user_id));
     assert_eq!(catchup.messages[1].payload, None);
     assert_eq!(
-        STANDARD.decode(&catchup.messages[1].payload_b64).unwrap(),
+        STANDARD
+            .decode(catchup.messages[1].payload_b64.as_deref().unwrap())
+            .unwrap(),
         vec![0xff, 0x00, 0xfe]
     );
     assert_eq!(catchup.messages[1].account_id, None);

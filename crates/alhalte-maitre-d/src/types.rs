@@ -66,19 +66,22 @@ pub struct RegisterRequest {
     pub icon: Option<String>,
 }
 
-/// Response payload for `POST /maitre-d/register`.
+/// Public user profile returned by `/maitre-d/register`, `/maitre-d/user/{username}`, and `/maitre-d/users`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct RegisterResponse {
-    /// Newly assigned 128-bit `UserId`.
+pub struct UserProfile {
+    /// 128-bit `UserId`.
     pub user_id: UserId,
-    /// Registered username.
+    /// Account username.
     pub username: String,
-    /// Registered display name.
+    /// Account display name.
     pub dispname: String,
-    /// Optional `TinId` of the stored icon in `cellar`.
+    /// Optional `TinId` of the account icon.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub icon: Option<TinId>,
 }
+
+/// Response payload for `POST /maitre-d/register`.
+pub type RegisterResponse = UserProfile;
 
 /// Request payload for `POST /maitre-d/auth`.
 #[derive(Clone, Debug, Deserialize)]
@@ -107,7 +110,7 @@ pub struct AuthResponse {
     pub expired_at: i64,
 }
 
-/// Response payload for `GET /maitre-d/current`.
+/// Response payload for `GET /maitre-d/current` and `PUT /maitre-d/account`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CurrentResponse {
     /// Authenticated `UserId`.
@@ -133,23 +136,18 @@ pub struct UpdateAccountRequest {
     pub icon: Option<String>,
 }
 
-/// Request payload for `POST /maitre-d/new-room`.
+/// Request payload for `POST /maitre-d/new-room` and `PUT /maitre-d/room/{room}/meta`.
 #[derive(Clone, Debug, Default, Deserialize)]
 #[serde(default)]
 pub struct NewRoomRequest {
-    /// Optional room metadata text stored in the `room` table.
+    /// Room metadata text stored in the `room` table.
     pub room_meta: String,
 }
 
 /// Request payload for `PUT /maitre-d/room/{room}/meta`.
-#[derive(Clone, Debug, Default, Deserialize)]
-#[serde(default)]
-pub struct UpdateRoomMetaRequest {
-    /// Updated room metadata text stored in the `room` table.
-    pub room_meta: String,
-}
+pub type UpdateRoomMetaRequest = NewRoomRequest;
 
-/// Response payload for `POST /maitre-d/new-room`.
+/// Response payload for `POST /maitre-d/new-room` and `POST /maitre-d/import-room`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct NewRoomResponse {
     /// Newly created 64-bit `RoomId` (54-bit entropy, 9-char Base64URL).
@@ -172,20 +170,6 @@ pub struct RoomListResponse {
     pub rooms: Vec<RoomSummary>,
 }
 
-/// Public user profile returned by `GET /maitre-d/user/{username}` and `POST /maitre-d/users`.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct UserProfile {
-    /// 128-bit `UserId`.
-    pub user_id: UserId,
-    /// Account username.
-    pub username: String,
-    /// Account display name.
-    pub dispname: String,
-    /// Optional `TinId` of the account icon.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub icon: Option<TinId>,
-}
-
 /// Request payload for `POST /maitre-d/users`.
 #[derive(Clone, Debug, Deserialize)]
 pub struct UsersBatchRequest {
@@ -201,27 +185,10 @@ pub struct UsersBatchResponse {
 }
 
 /// Response payload for `POST /cellar/store`.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct CellarStoreResponse {
-    /// BLAKE3-256 `TinId` of the stored blob.
-    pub tin_id: TinId,
-    /// Byte length of the stored blob.
-    pub size: u64,
-}
+pub type CellarStoreResponse = alhalte_cellar::StoreResult;
 
 /// Owned tin record in `GET /cellar/list`.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct CellarTinItem {
-    /// BLAKE3-256 `TinId`.
-    pub tin_id: TinId,
-    /// UNIX timestamp (seconds) when ownership was recorded.
-    pub timestamp: i64,
-    /// Byte length of the blob.
-    pub size: u64,
-    /// Per-owner TOML metadata string.
-    #[serde(default, skip_serializing_if = "String::is_empty")]
-    pub meta: String,
-}
+pub type CellarTinItem = alhalte_cellar::OwnedTin;
 
 /// Response payload for `GET /cellar/list`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -231,15 +198,7 @@ pub struct CellarListResponse {
 }
 
 /// Manifest record in `GET /banquette/{room}/manifest/list`.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct ManifestListItem {
-    /// 32-bit `ManifestId`.
-    pub manifest_id: ManifestId,
-    /// UNIX timestamp (seconds) of creation or last update.
-    pub timestamp: i64,
-    /// Raw TOML body of the manifest.
-    pub body: String,
-}
+pub type ManifestListItem = alhalte_banquette::ManifestRecord;
 
 /// Response payload for `GET /banquette/{room}/manifest/list`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -256,23 +215,12 @@ pub struct ManifestNewResponse {
 }
 
 /// Response payload for `POST /banquette/{room}/channel/{hex}/append`.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct ChannelAppendResponse {
-    /// 96-bit message head.
-    pub head: Head96,
-    /// Monotonic sequence number assigned to the message.
-    pub seq: u32,
-    /// Server-assigned UNIX timestamp (seconds).
-    pub timestamp: i64,
-    /// Server-generated 128-bit cryptographic entropy.
-    pub entropy: Entropy,
-}
+pub type ChannelAppendResponse = alhalte_banquette::AppendResult;
 
 /// Single channel message item in `GET /banquette/{room}/channel/{hex}/catchup`.
 ///
-/// If `payload` bytes are valid UTF-8, `payload` contains the UTF-8 string; in all cases,
-/// `payload_b64` contains the standard base64 encoding of the raw payload bytes so arbitrary
-/// binary payloads are lossless over TOML.
+/// Valid UTF-8 payloads are serialized in `payload` (with `payload_b64` omitted);
+/// non-UTF-8 binary payloads are base64-encoded in `payload_b64` (with `payload` omitted).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CatchupMessageItem {
     /// 96-bit message head.
@@ -289,8 +237,9 @@ pub struct CatchupMessageItem {
     /// UTF-8 message payload when valid UTF-8.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub payload: Option<String>,
-    /// Base64-encoded raw payload bytes.
-    pub payload_b64: String,
+    /// Base64-encoded raw payload bytes (present only when payload is non-UTF-8).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub payload_b64: Option<String>,
 }
 
 /// Response payload for `GET /banquette/{room}/channel/{hex}/catchup`.
@@ -390,4 +339,11 @@ pub struct SnapshotItem {
 pub struct SnapshotGetResponse {
     /// Retrieved snapshots.
     pub snapshots: Vec<SnapshotItem>,
+}
+
+/// Response payload for `GET /banquette/{room}/members`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MembersResponse {
+    /// Recorded members and their live SSE connection status.
+    pub members: Vec<alhalte_banquette::RoomMember>,
 }

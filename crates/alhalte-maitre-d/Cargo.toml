@@ -12,10 +12,8 @@ alhalte-core = { path = "../alhalte-core" }
 argon2 = "0.5"
 axum = { version = "0.8", features = ["macros"] }
 base64 = "0.22"
-bytes = "1"
 futures-util = "0.3"
 getrandom = "0.3"
-hex = "0.4"
 http = "1"
 jiff = "0.2"
 rusqlite = { version = "0.32", features = ["bundled"] }
@@ -23,10 +21,7 @@ serde = { version = "1.0", features = ["derive"] }
 serde_json = "1"
 thiserror = "2.0"
 tokio = { version = "1", features = ["rt", "sync", "time", "macros", "signal"] }
-tokio-stream = "0.1"
 toml = "0.8"
-tower = "0.5"
-tower-http = { version = "0.6", features = ["fs", "cors", "trace"] }
 tracing = "0.1"
 
 [dev-dependencies]

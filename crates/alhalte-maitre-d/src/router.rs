@@ -3,9 +3,8 @@
 
 use std::collections::BTreeMap;
 use std::convert::Infallible;
-use std::pin::Pin;
-use std::task::{Context, Poll};
 
+use alhalte_banquette::{BanquetteHandle, remove_sqlite_files, split_utf8_and_b64};
 use alhalte_core::config::AccessPolicy;
 use alhalte_core::{Address64, ManifestId, RoomId, SessionId, TinId, UserId};
 use axum::Router;
@@ -19,7 +18,6 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::{delete, get, post, put};
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
-use futures_util::Stream;
 use jiff::Timestamp;
 use serde::Serialize;
 
@@ -30,15 +28,13 @@ use crate::auth::{
 };
 use crate::db::ActiveSession;
 use crate::error::MaitreDError;
-use crate::rooms::cleanup_room_db_files;
 use crate::types::{
     AuthRequest, AuthResponse, CatchupMessageItem, CatchupQuery, CellarListResponse,
-    CellarStoreResponse, CellarTinItem, ChannelAppendResponse, ChannelCatchupResponse,
-    CurrentResponse, ManifestListItem, ManifestListResponse, ManifestNewResponse, NewRoomRequest,
-    NewRoomResponse, RegisterRequest, RegisterResponse, RequirementResponse, RoomListResponse,
-    SnapshotGetRequest, SnapshotGetResponse, SnapshotItem, SnapshotTakeRequest,
-    SnapshotTakeResponse, StateMutateRequest, StateMutateResponse, StateReadResponse,
-    UpdateAccountRequest, UpdateRoomMetaRequest, UserProfile, UsersBatchRequest,
+    ChannelCatchupResponse, CurrentResponse, ManifestListResponse, ManifestNewResponse,
+    MembersResponse, NewRoomRequest, NewRoomResponse, RegisterRequest, RegisterResponse,
+    RequirementResponse, RoomListResponse, SnapshotGetRequest, SnapshotGetResponse, SnapshotItem,
+    SnapshotTakeRequest, SnapshotTakeResponse, StateMutateRequest, StateMutateResponse,
+    StateReadResponse, UpdateAccountRequest, UpdateRoomMetaRequest, UserProfile, UsersBatchRequest,
     UsersBatchResponse,
 };
 
@@ -150,6 +146,60 @@ fn require_session(state: &MaitreD, headers: &HeaderMap) -> Result<ActiveSession
     optional_session(state, headers)?.ok_or(MaitreDError::Unauthorized)
 }
 
+fn require_public_policy(policy: AccessPolicy, message: &str) -> Result<(), MaitreDError> {
+    if policy == AccessPolicy::Private {
+        return Err(MaitreDError::Forbidden(message.to_string()));
+    }
+    Ok(())
+}
+
+fn require_room_owner(
+    state: &MaitreD,
+    headers: &HeaderMap,
+    room: &str,
+    forbidden_msg: &str,
+) -> Result<RoomId, MaitreDError> {
+    let session = require_session(state, headers)?;
+    let room_id: RoomId = parse_hex_id(room, "room_id")?;
+    let owner = state
+        .db()
+        .find_room_owner(room_id)?
+        .ok_or_else(|| MaitreDError::NotFound(format!("room {room_id} not found")))?;
+    if owner != session.user_id {
+        return Err(MaitreDError::Forbidden(forbidden_msg.to_string()));
+    }
+    Ok(room_id)
+}
+
+async fn resolve_room(
+    state: &MaitreD,
+    headers: &HeaderMap,
+    room: &str,
+) -> Result<(RoomId, Option<UserId>, BanquetteHandle), MaitreDError> {
+    let room_id: RoomId = parse_hex_id(room, "room_id")?;
+    let user = optional_session(state, headers)?.map(|s| s.user_id);
+    let handle = state.rooms().get_or_spawn(state.db(), room_id).await?;
+    Ok((room_id, user, handle))
+}
+
+async fn resolve_room_addr(
+    state: &MaitreD,
+    headers: &HeaderMap,
+    room: &str,
+    hex: &str,
+) -> Result<(Address64, Option<UserId>, BanquetteHandle), MaitreDError> {
+    let (_, user, handle) = resolve_room(state, headers, room).await?;
+    let addr: Address64 = parse_hex_id(hex, "address64")?;
+    Ok((addr, user, handle))
+}
+
+fn attach_cookie(mut resp: Response, cookie: &str) -> Result<Response, MaitreDError> {
+    let val = HeaderValue::from_str(cookie)
+        .map_err(|e| MaitreDError::Internal(format!("invalid Set-Cookie header: {e}")))?;
+    resp.headers_mut().append(SET_COOKIE, val);
+    Ok(resp)
+}
+
 fn parse_toml_body<T: serde::de::DeserializeOwned>(bytes: &[u8]) -> Result<T, MaitreDError> {
     let s = std::str::from_utf8(bytes)
         .map_err(|e| MaitreDError::BadRequest(format!("request body is not valid UTF-8: {e}")))?;
@@ -211,16 +261,25 @@ fn store_account_icon(
     Ok(stored.tin_id)
 }
 
+fn current_response_from(profile: UserProfile, expired_at: i64) -> CurrentResponse {
+    CurrentResponse {
+        user_id: profile.user_id,
+        username: profile.username,
+        dispname: profile.dispname,
+        icon: profile.icon,
+        expired_at,
+    }
+}
+
 // ---------------------------------------------------------------------------
 // maitre-d handlers
 // ---------------------------------------------------------------------------
 
 async fn handle_requirement(State(state): State<MaitreD>) -> Result<Response, MaitreDError> {
-    if state.config().maitre_d.account_policy == AccessPolicy::Private {
-        return Err(MaitreDError::Forbidden(
-            "account registration is disabled (account-policy = private)".into(),
-        ));
-    }
+    require_public_policy(
+        state.config().maitre_d.account_policy,
+        "account registration is disabled (account-policy = private)",
+    )?;
     toml_response(StatusCode::OK, &RequirementResponse::default())
 }
 
@@ -228,11 +287,10 @@ async fn handle_register(
     State(state): State<MaitreD>,
     body: Bytes,
 ) -> Result<Response, MaitreDError> {
-    if state.config().maitre_d.account_policy == AccessPolicy::Private {
-        return Err(MaitreDError::Forbidden(
-            "account registration is disabled (account-policy = private)".into(),
-        ));
-    }
+    require_public_policy(
+        state.config().maitre_d.account_policy,
+        "account registration is disabled (account-policy = private)",
+    )?;
 
     let req: RegisterRequest = parse_toml_body(&body)?;
     if !validate_username(&req.username) {
@@ -258,18 +316,13 @@ async fn handle_register(
         )));
     }
 
-    let icon_bytes = match req.icon.as_deref() {
-        Some(raw) => Some(decode_icon_base64(raw)?),
-        None => None,
-    };
-
+    let icon_bytes = req.icon.as_deref().map(decode_icon_base64).transpose()?;
     let user_id = UserId::random()?;
     let pwdhash = hash_password(&req.password, state.pepper())?;
-
-    let icon_tin = match icon_bytes {
-        Some(ref bytes) => Some(store_account_icon(&state, user_id, bytes)?),
-        None => None,
-    };
+    let icon_tin = icon_bytes
+        .as_deref()
+        .map(|bytes| store_account_icon(&state, user_id, bytes))
+        .transpose()?;
 
     if let Err(err) =
         state
@@ -295,27 +348,25 @@ async fn handle_register(
 
 async fn handle_auth(State(state): State<MaitreD>, body: Bytes) -> Result<Response, MaitreDError> {
     let req: AuthRequest = parse_toml_body(&body)?;
-    let Some(account) = state.db().find_account_by_username(&req.username)? else {
-        return Err(MaitreDError::Unauthorized);
-    };
+    let account = state
+        .db()
+        .find_account_by_username(&req.username)?
+        .ok_or(MaitreDError::Unauthorized)?;
 
-    let valid = verify_password(&req.password, &account.pwdhash, state.pepper())?;
-    if !valid {
+    if !verify_password(&req.password, &account.pwdhash, state.pepper())? {
         return Err(MaitreDError::Unauthorized);
     }
 
     let session_id = SessionId::random()?;
-    let now = Timestamp::now().as_second();
-    let expired_at = now.saturating_add(state.config().maitre_d.session_ttl_secs);
+    let expired_at = Timestamp::now()
+        .as_second()
+        .saturating_add(state.config().maitre_d.session_ttl_secs);
     state
         .db()
         .insert_session(session_id, account.user_id, expired_at)?;
 
     let cookie = build_session_cookie(session_id, state.config().restaurant.secure_cookie);
-    let cookie_val = HeaderValue::from_str(&cookie)
-        .map_err(|e| MaitreDError::Internal(format!("invalid Set-Cookie header: {e}")))?;
-
-    let mut resp = toml_response(
+    let resp = toml_response(
         StatusCode::OK,
         &AuthResponse {
             session_id,
@@ -326,8 +377,7 @@ async fn handle_auth(State(state): State<MaitreD>, body: Bytes) -> Result<Respon
             expired_at,
         },
     )?;
-    resp.headers_mut().append(SET_COOKIE, cookie_val);
-    Ok(resp)
+    attach_cookie(resp, &cookie)
 }
 
 async fn handle_current(
@@ -342,13 +392,7 @@ async fn handle_current(
 
     toml_response(
         StatusCode::OK,
-        &CurrentResponse {
-            user_id: profile.user_id,
-            username: profile.username,
-            dispname: profile.dispname,
-            icon: profile.icon,
-            expired_at: session.expired_at,
-        },
+        &current_response_from(profile, session.expired_at),
     )
 }
 
@@ -372,8 +416,7 @@ async fn handle_update_account(
         Some(raw) if raw.trim().is_empty() => Some(None),
         Some(raw) => {
             let bytes = decode_icon_base64(raw)?;
-            let tin_id = store_account_icon(&state, session.user_id, &bytes)?;
-            Some(Some(tin_id))
+            Some(Some(store_account_icon(&state, session.user_id, &bytes)?))
         }
     };
 
@@ -384,13 +427,7 @@ async fn handle_update_account(
 
     toml_response(
         StatusCode::OK,
-        &CurrentResponse {
-            user_id: profile.user_id,
-            username: profile.username,
-            dispname: profile.dispname,
-            icon: profile.icon,
-            expired_at: session.expired_at,
-        },
+        &current_response_from(profile, session.expired_at),
     )
 }
 
@@ -402,12 +439,7 @@ async fn handle_logout(
     state.db().delete_session(session.session_id)?;
 
     let clear_cookie = build_clear_session_cookie(state.config().restaurant.secure_cookie);
-    let cookie_val = HeaderValue::from_str(&clear_cookie)
-        .map_err(|e| MaitreDError::Internal(format!("invalid Set-Cookie header: {e}")))?;
-
-    let mut resp = StatusCode::NO_CONTENT.into_response();
-    resp.headers_mut().append(SET_COOKIE, cookie_val);
-    Ok(resp)
+    attach_cookie(StatusCode::NO_CONTENT.into_response(), &clear_cookie)
 }
 
 async fn handle_new_room(
@@ -415,11 +447,10 @@ async fn handle_new_room(
     headers: HeaderMap,
     body: Bytes,
 ) -> Result<Response, MaitreDError> {
-    if state.config().maitre_d.room_policy == AccessPolicy::Private {
-        return Err(MaitreDError::Forbidden(
-            "room creation is disabled (room-policy = private)".into(),
-        ));
-    }
+    require_public_policy(
+        state.config().maitre_d.room_policy,
+        "room creation is disabled (room-policy = private)",
+    )?;
 
     let session = require_session(&state, &headers)?;
     let req: NewRoomRequest = if body.is_empty() {
@@ -449,14 +480,18 @@ async fn handle_import_room(
     headers: HeaderMap,
     body: Bytes,
 ) -> Result<Response, MaitreDError> {
-    if state.config().maitre_d.room_policy == AccessPolicy::Private {
-        return Err(MaitreDError::Forbidden(
-            "room creation is disabled (room-policy = private)".into(),
-        ));
-    }
+    require_public_policy(
+        state.config().maitre_d.room_policy,
+        "room creation is disabled (room-policy = private)",
+    )?;
 
     let session = require_session(&state, &headers)?;
-    let room_meta = decode_room_meta_header(&headers)?;
+    let room_meta = decode_base64_utf8_header(
+        &headers,
+        "x-alhalte-room-meta",
+        "X-Alhalte-Room-Meta",
+        Some(MAX_ROOM_META_BYTES),
+    )?;
     let limit_bytes = state.config().maitre_d.import_zip_limit_bytes();
     if body.len() > limit_bytes {
         return Err(MaitreDError::PayloadTooLarge(format!(
@@ -478,7 +513,7 @@ async fn handle_import_room(
         .db()
         .create_room(room_id, &room_meta, session.user_id, capacity)
     {
-        cleanup_room_db_files(&db_path);
+        remove_sqlite_files(&db_path);
         return Err(err);
     }
 
@@ -500,22 +535,17 @@ async fn handle_update_room_meta(
     Path(room): Path<String>,
     body: Bytes,
 ) -> Result<Response, MaitreDError> {
-    let session = require_session(&state, &headers)?;
-    let room_id: RoomId = parse_hex_id(&room, "room_id")?;
+    let room_id = require_room_owner(
+        &state,
+        &headers,
+        &room,
+        "only the room owner can update room metadata",
+    )?;
     let req: UpdateRoomMetaRequest = parse_toml_body(&body)?;
     if req.room_meta.len() > MAX_ROOM_META_BYTES {
         return Err(MaitreDError::BadRequest(format!(
             "room_meta exceeds {MAX_ROOM_META_BYTES} bytes"
         )));
-    }
-
-    let Some(owner) = state.db().find_room_owner(room_id)? else {
-        return Err(MaitreDError::NotFound(format!("room {room_id} not found")));
-    };
-    if owner != session.user_id {
-        return Err(MaitreDError::Forbidden(
-            "only the room owner can update room metadata".into(),
-        ));
     }
 
     state.db().update_room_meta(room_id, &req.room_meta)?;
@@ -527,23 +557,18 @@ async fn handle_delete_room(
     headers: HeaderMap,
     Path(room): Path<String>,
 ) -> Result<Response, MaitreDError> {
-    let session = require_session(&state, &headers)?;
-    let room_id: RoomId = parse_hex_id(&room, "room_id")?;
-
-    let Some(owner) = state.db().find_room_owner(room_id)? else {
-        return Err(MaitreDError::NotFound(format!("room {room_id} not found")));
-    };
-    if owner != session.user_id {
-        return Err(MaitreDError::Forbidden(
-            "only the room owner can delete this room".into(),
-        ));
-    }
+    let room_id = require_room_owner(
+        &state,
+        &headers,
+        &room,
+        "only the room owner can delete this room",
+    )?;
 
     // Delete the DB row first so concurrent requests cannot respawn the actor,
     // then shut down the active actor before removing its SQLite files.
     state.db().delete_room(room_id)?;
     state.rooms().evict_room(room_id).await;
-    cleanup_room_db_files(&state.rooms().db_path(room_id));
+    remove_sqlite_files(&state.rooms().db_path(room_id));
 
     Ok(StatusCode::NO_CONTENT.into_response())
 }
@@ -623,39 +648,20 @@ fn decode_base64_utf8_header(
     })
 }
 
-fn decode_meta_header(headers: &HeaderMap) -> Result<String, MaitreDError> {
-    decode_base64_utf8_header(headers, "x-alhalte-meta", "X-Alhalte-Meta", None)
-}
-
-fn decode_room_meta_header(headers: &HeaderMap) -> Result<String, MaitreDError> {
-    decode_base64_utf8_header(
-        headers,
-        "x-alhalte-room-meta",
-        "X-Alhalte-Room-Meta",
-        Some(MAX_ROOM_META_BYTES),
-    )
-}
-
 async fn handle_cellar_store(
     State(state): State<MaitreD>,
     headers: HeaderMap,
     body: Bytes,
 ) -> Result<Response, MaitreDError> {
     let session = require_session(&state, &headers)?;
-    let meta_str = decode_meta_header(&headers)?;
+    let meta_str = decode_base64_utf8_header(&headers, "x-alhalte-meta", "X-Alhalte-Meta", None)?;
     let limit = state.cellar().config().bindable_bytes_limit();
     let res = state
         .cellar()
         .store_with_meta(session.user_id, &body, &meta_str)
         .map_err(|e| MaitreDError::from_cellar_store(e, body.len(), limit))?;
 
-    toml_response(
-        StatusCode::OK,
-        &CellarStoreResponse {
-            tin_id: res.tin_id,
-            size: res.size,
-        },
-    )
+    toml_response(StatusCode::OK, &res)
 }
 
 async fn handle_cellar_set_meta(
@@ -668,10 +674,7 @@ async fn handle_cellar_set_meta(
     let tin_id: TinId = parse_hex_id(&hex, "tin_id")?;
     let meta_str = std::str::from_utf8(&body)
         .map_err(|e| MaitreDError::BadRequest(format!("metadata body is not valid UTF-8: {e}")))?;
-    state
-        .cellar()
-        .set_meta(session.user_id, tin_id, meta_str)
-        .map_err(MaitreDError::from_cellar)?;
+    state.cellar().set_meta(session.user_id, tin_id, meta_str)?;
     Ok(StatusCode::OK.into_response())
 }
 
@@ -719,16 +722,7 @@ async fn handle_cellar_list(
     headers: HeaderMap,
 ) -> Result<Response, MaitreDError> {
     let session = require_session(&state, &headers)?;
-    let owned = state.cellar().list(session.user_id)?;
-    let tins = owned
-        .into_iter()
-        .map(|t| CellarTinItem {
-            tin_id: t.tin_id,
-            timestamp: t.timestamp,
-            size: t.size,
-            meta: t.meta,
-        })
-        .collect();
+    let tins = state.cellar().list(session.user_id)?;
     toml_response(StatusCode::OK, &CellarListResponse { tins })
 }
 
@@ -757,23 +751,11 @@ async fn handle_manifest_list(
     headers: HeaderMap,
     Path(room): Path<String>,
 ) -> Result<Response, MaitreDError> {
-    let room_id: RoomId = parse_hex_id(&room, "room_id")?;
-    let user = optional_session(&state, &headers)?.map(|s| s.user_id);
-    let handle = state.rooms().get_or_spawn(state.db(), room_id).await?;
-
-    let records = handle
+    let (_, user, handle) = resolve_room(&state, &headers, &room).await?;
+    let manifests = handle
         .manifest_list(user)
         .await
         .map_err(|e| MaitreDError::from_banquette(e, true))?;
-    let manifests = records
-        .into_iter()
-        .map(|r| ManifestListItem {
-            manifest_id: r.manifest_id,
-            timestamp: r.timestamp,
-            body: r.body,
-        })
-        .collect();
-
     toml_response(StatusCode::OK, &ManifestListResponse { manifests })
 }
 
@@ -783,12 +765,10 @@ async fn handle_manifest_new(
     Path(room): Path<String>,
     body: Bytes,
 ) -> Result<Response, MaitreDError> {
-    let room_id: RoomId = parse_hex_id(&room, "room_id")?;
-    let user = optional_session(&state, &headers)?.map(|s| s.user_id);
+    let (_, user, handle) = resolve_room(&state, &headers, &room).await?;
     let body_str = String::from_utf8(body.to_vec())
         .map_err(|e| MaitreDError::BadRequest(format!("manifest must be valid UTF-8: {e}")))?;
 
-    let handle = state.rooms().get_or_spawn(state.db(), room_id).await?;
     let manifest_id = handle
         .manifest_new(user, body_str)
         .await
@@ -803,13 +783,11 @@ async fn handle_manifest_set(
     Path((room, hex)): Path<(String, String)>,
     body: Bytes,
 ) -> Result<Response, MaitreDError> {
-    let room_id: RoomId = parse_hex_id(&room, "room_id")?;
+    let (_, user, handle) = resolve_room(&state, &headers, &room).await?;
     let manifest_id: ManifestId = parse_hex_id(&hex, "manifest_id")?;
-    let user = optional_session(&state, &headers)?.map(|s| s.user_id);
     let body_str = String::from_utf8(body.to_vec())
         .map_err(|e| MaitreDError::BadRequest(format!("manifest must be valid UTF-8: {e}")))?;
 
-    let handle = state.rooms().get_or_spawn(state.db(), room_id).await?;
     handle
         .manifest_set(user, manifest_id, body_str)
         .await
@@ -824,25 +802,12 @@ async fn handle_channel_append(
     Path((room, hex)): Path<(String, String)>,
     body: Bytes,
 ) -> Result<Response, MaitreDError> {
-    let room_id: RoomId = parse_hex_id(&room, "room_id")?;
-    let addr: Address64 = parse_hex_id(&hex, "address64")?;
-    let user = optional_session(&state, &headers)?.map(|s| s.user_id);
-
-    let handle = state.rooms().get_or_spawn(state.db(), room_id).await?;
+    let (addr, user, handle) = resolve_room_addr(&state, &headers, &room, &hex).await?;
     let res = handle
         .channel_append(user, addr, body.to_vec())
         .await
         .map_err(|e| MaitreDError::from_banquette(e, false))?;
-
-    toml_response(
-        StatusCode::CREATED,
-        &ChannelAppendResponse {
-            head: res.head,
-            seq: res.seq,
-            timestamp: res.timestamp,
-            entropy: res.entropy,
-        },
-    )
+    toml_response(StatusCode::CREATED, &res)
 }
 
 async fn handle_channel_catchup(
@@ -851,11 +816,7 @@ async fn handle_channel_catchup(
     Path((room, hex)): Path<(String, String)>,
     Query(query): Query<CatchupQuery>,
 ) -> Result<Response, MaitreDError> {
-    let room_id: RoomId = parse_hex_id(&room, "room_id")?;
-    let addr: Address64 = parse_hex_id(&hex, "address64")?;
-    let user = optional_session(&state, &headers)?.map(|s| s.user_id);
-
-    let handle = state.rooms().get_or_spawn(state.db(), room_id).await?;
+    let (addr, user, handle) = resolve_room_addr(&state, &headers, &room, &hex).await?;
     let msgs = handle
         .channel_catchup(user, addr, query.after)
         .await
@@ -864,8 +825,10 @@ async fn handle_channel_catchup(
     let messages = msgs
         .into_iter()
         .map(|m| {
-            let payload_b64 = STANDARD.encode(&m.payload);
-            let payload = String::from_utf8(m.payload).ok();
+            let (payload, payload_b64) = match String::from_utf8(m.payload) {
+                Ok(s) => (Some(s), None),
+                Err(err) => (None, Some(STANDARD.encode(err.into_bytes()))),
+            };
             CatchupMessageItem {
                 head: m.head,
                 seq: m.seq,
@@ -886,17 +849,13 @@ async fn handle_state_read(
     headers: HeaderMap,
     Path((room, hex)): Path<(String, String)>,
 ) -> Result<Response, MaitreDError> {
-    let room_id: RoomId = parse_hex_id(&room, "room_id")?;
-    let addr: Address64 = parse_hex_id(&hex, "address64")?;
-    let user = optional_session(&state, &headers)?.map(|s| s.user_id);
-
-    let handle = state.rooms().get_or_spawn(state.db(), room_id).await?;
+    let (addr, user, handle) = resolve_room_addr(&state, &headers, &room, &hex).await?;
     let res = handle
         .state_read(user, addr)
         .await
         .map_err(|e| MaitreDError::from_banquette(e, false))?;
 
-    let (entries, entries_b64) = split_utf8_and_b64(res.entries);
+    let (entries, entries_b64) = split_utf8_and_b64(&res.entries);
     toml_response(
         StatusCode::OK,
         &StateReadResponse {
@@ -914,14 +873,10 @@ async fn handle_state_mutate(
     Path((room, hex)): Path<(String, String)>,
     body: Bytes,
 ) -> Result<Response, MaitreDError> {
-    let room_id: RoomId = parse_hex_id(&room, "room_id")?;
-    let addr: Address64 = parse_hex_id(&hex, "address64")?;
-    let user = optional_session(&state, &headers)?.map(|s| s.user_id);
-
+    let (addr, user, handle) = resolve_room_addr(&state, &headers, &room, &hex).await?;
     let req: StateMutateRequest = parse_toml_body(&body)?;
     let set_bytes = convert_mutate_set(req.set, req.set_b64)?;
 
-    let handle = state.rooms().get_or_spawn(state.db(), room_id).await?;
     let res = handle
         .state_mutate(user, addr, set_bytes, req.delete)
         .await
@@ -942,12 +897,8 @@ async fn handle_state_snapshot_take(
     Path((room, hex)): Path<(String, String)>,
     body: Bytes,
 ) -> Result<Response, MaitreDError> {
-    let room_id: RoomId = parse_hex_id(&room, "room_id")?;
-    let addr: Address64 = parse_hex_id(&hex, "address64")?;
-    let user = optional_session(&state, &headers)?.map(|s| s.user_id);
-
+    let (addr, user, handle) = resolve_room_addr(&state, &headers, &room, &hex).await?;
     let req: SnapshotTakeRequest = parse_toml_body(&body)?;
-    let handle = state.rooms().get_or_spawn(state.db(), room_id).await?;
     let snap = handle
         .state_snapshot_take(user, addr, req.keys)
         .await
@@ -962,12 +913,8 @@ async fn handle_state_snapshot_get(
     Path((room, hex)): Path<(String, String)>,
     body: Bytes,
 ) -> Result<Response, MaitreDError> {
-    let room_id: RoomId = parse_hex_id(&room, "room_id")?;
-    let addr: Address64 = parse_hex_id(&hex, "address64")?;
-    let user = optional_session(&state, &headers)?.map(|s| s.user_id);
-
+    let (addr, user, handle) = resolve_room_addr(&state, &headers, &room, &hex).await?;
     let req: SnapshotGetRequest = parse_toml_body(&body)?;
-    let handle = state.rooms().get_or_spawn(state.db(), room_id).await?;
     let recs = handle
         .state_snapshot_get(user, addr, req.snaps)
         .await
@@ -976,7 +923,7 @@ async fn handle_state_snapshot_get(
     let snapshots = recs
         .into_iter()
         .map(|rec| {
-            let (entries, entries_b64) = split_utf8_and_b64(rec.entries);
+            let (entries, entries_b64) = split_utf8_and_b64(&rec.entries);
             SnapshotItem {
                 snap: rec.snap,
                 entries,
@@ -988,20 +935,12 @@ async fn handle_state_snapshot_get(
     toml_response(StatusCode::OK, &SnapshotGetResponse { snapshots })
 }
 
-#[derive(Serialize)]
-struct MembersResponse {
-    members: Vec<alhalte_banquette::RoomMember>,
-}
-
 async fn handle_members(
     State(state): State<MaitreD>,
     headers: HeaderMap,
     Path(room): Path<String>,
 ) -> Result<Response, MaitreDError> {
-    let room_id: RoomId = parse_hex_id(&room, "room_id")?;
-    let user = optional_session(&state, &headers)?.map(|s| s.user_id);
-
-    let handle = state.rooms().get_or_spawn(state.db(), room_id).await?;
+    let (_, user, handle) = resolve_room(&state, &headers, &room).await?;
     let members = handle
         .members(user)
         .await
@@ -1014,10 +953,7 @@ async fn handle_backup(
     headers: HeaderMap,
     Path(room): Path<String>,
 ) -> Result<Response, MaitreDError> {
-    let room_id: RoomId = parse_hex_id(&room, "room_id")?;
-    let user = optional_session(&state, &headers)?.map(|s| s.user_id);
-
-    let handle = state.rooms().get_or_spawn(state.db(), room_id).await?;
+    let (room_id, user, handle) = resolve_room(&state, &headers, &room).await?;
     let account_ids = handle
         .channel_account_ids(user)
         .await
@@ -1047,10 +983,7 @@ async fn handle_notify(
     headers: HeaderMap,
     Path(room): Path<String>,
 ) -> Result<Response, MaitreDError> {
-    let room_id: RoomId = parse_hex_id(&room, "room_id")?;
-    let user = optional_session(&state, &headers)?.map(|s| s.user_id);
-
-    let handle = state.rooms().get_or_spawn(state.db(), room_id).await?;
+    let (_, user, handle) = resolve_room(&state, &headers, &room).await?;
     let rx = handle
         .subscribe_notify(user)
         .await
@@ -1074,38 +1007,9 @@ async fn handle_notify(
         }
     });
 
-    Ok(Sse::new(NotifyStream(Box::pin(stream)))
+    Ok(Sse::new(Box::pin(stream))
         .keep_alive(KeepAlive::default())
         .into_response())
-}
-
-struct NotifyStream(Pin<Box<dyn Stream<Item = Result<Event, Infallible>> + Send>>);
-
-impl Stream for NotifyStream {
-    type Item = Result<Event, Infallible>;
-
-    fn poll_next(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Option<Self::Item>> {
-        self.0.as_mut().poll_next(cx)
-    }
-}
-
-fn split_utf8_and_b64(
-    raw: BTreeMap<String, Vec<u8>>,
-) -> (BTreeMap<String, String>, BTreeMap<String, String>) {
-    let mut entries = BTreeMap::new();
-    let mut entries_b64 = BTreeMap::new();
-    for (k, v) in raw {
-        match String::from_utf8(v) {
-            Ok(s) => {
-                entries.insert(k, s);
-            }
-            Err(err) => {
-                let bytes = err.into_bytes();
-                entries_b64.insert(k, STANDARD.encode(&bytes));
-            }
-        }
-    }
-    (entries, entries_b64)
 }
 
 #[derive(Serialize)]
@@ -1149,7 +1053,7 @@ impl SseNotifyPayload {
                 set,
                 delete,
             } => {
-                let (set_utf8, set_b64) = split_utf8_and_b64(set);
+                let (set_utf8, set_b64) = split_utf8_and_b64(&set);
                 Self::StateDelta {
                     state,
                     incrn: format!("{incrn:016x}"),
