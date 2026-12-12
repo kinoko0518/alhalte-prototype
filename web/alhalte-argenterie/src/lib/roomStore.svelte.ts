@@ -1888,10 +1888,31 @@ export function createRoomStore(roomId: string, api: AlhalteApi) {
     const scene = scenes.find((s) => s.manifestId === id);
     if (!scene || !scene.tabletopStateAddr) return;
     const trimmed = nextName.trim();
+    const manifest = manifests.find((m) => m.manifestId === id);
+    const canSyncManifest = id !== ROOT_MANIFEST_ID && Boolean(manifest) && canOwnManifest(id);
+
     if (trimmed) {
       await mutateState(scene.tabletopStateAddr, { name: trimmed }, []);
+    } else if (manifest?.name && !canSyncManifest) {
+      // Explicitly shadow manifest [meta].name with empty string when caller cannot edit manifest
+      await mutateState(scene.tabletopStateAddr, { name: '' }, []);
     } else {
       await mutateState(scene.tabletopStateAddr, {}, ['name']);
+    }
+
+    if (canSyncManifest && manifest) {
+      const nextMetaName = trimmed || undefined;
+      if (manifest.name !== nextMetaName) {
+        await persistManifestFrom(manifest, {
+          meta: {
+            scheme: manifest.scheme ?? SCHEME_SCENE,
+            name: nextMetaName,
+            parents: manifest.parents,
+            extra: manifest.extraMeta,
+            auth: manifest.metaAuth ?? { default: PERM_READ_WRITE, users: {} },
+          },
+        });
+      }
     }
   }
 

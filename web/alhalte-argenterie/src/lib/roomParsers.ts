@@ -736,7 +736,8 @@ export function parseSceneDag(
       }
     }
 
-    const sceneName = m.name ?? asString(ttEntries, 'name') ?? '';
+    const sceneName =
+      'name' in ttEntries ? (asString(ttEntries, 'name') ?? '') : (m.name ?? '');
 
     list.push({
       manifestId: m.manifestId,

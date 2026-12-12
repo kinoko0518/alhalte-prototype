@@ -2116,4 +2116,126 @@ default = 0b0110
     expect(store.sceneLoading).toBe(false);
     store.dispose();
   });
+
+  it('renames imported scenes that have [meta].name as well as the lobby scene', async () => {
+    const gmUid = '00000000000000000000000000000001';
+    const plUid = '00000000000000000000000000000002';
+
+    const manifestStore = new Map<string, { manifest_id: string; timestamp: number; body: string }>([
+      [
+        '00000000',
+        {
+          manifest_id: '00000000',
+          timestamp: 1,
+          body: `
+[room.auth]
+default = 0b0110
+"${gmUid}" = 0b0111
+[room.postmask]
+default = 0b00001111
+"${gmUid}" = 0b11111111
+[[state]]
+binding = "argenterie.lobby.roomdata"
+ptr = 1
+[state.auth]
+default = 0b0110
+[[state]]
+binding = "argenterie.scene.tabletop"
+ptr = 2
+[state.auth]
+default = 0b0110
+`,
+        },
+      ],
+      [
+        '00000001',
+        {
+          manifest_id: '00000001',
+          timestamp: 2,
+          body: `
+[meta]
+scheme = "argenterie.scene"
+name = "インポート元シーン名"
+parents = ["00000000"]
+[meta.auth]
+default = 0b0110
+"${gmUid}" = 0b0111
+[[state]]
+binding = "argenterie.scene.tabletop"
+ptr = 1
+[state.auth]
+default = 0b0110
+`,
+        },
+      ],
+    ]);
+
+    const stateStore = new Map<string, { seq: number; entries: Record<string, string> }>([
+      ['0000000000000001', { seq: 1, entries: { name: 'VOID', extensions: '[]' } }],
+      ['0000000000000002', { seq: 1, entries: { name: 'オープニング' } }],
+      ['0000000100000001', { seq: 1, entries: { name: 'インポート元シーン名' } }],
+    ]);
+
+    let activeUid = plUid;
+
+    const fakeApi = {
+      downloadUrl: (tin: string) => `/cellar/${tin}/download`,
+      current: async () => ({
+        user_id: activeUid,
+        username: activeUid === gmUid ? 'gm' : 'pl',
+        dispname: activeUid === gmUid ? 'GM' : 'PL',
+        expired_at: 2000000000,
+      }),
+      listManifests: async () => [...manifestStore.values()],
+      listRoomMembers: async () => [],
+      resolveUsers: async () => [],
+      setManifest: async (_roomId: string, manifestId: string, body: string) => {
+        manifestStore.set(manifestId, { manifest_id: manifestId, timestamp: 10, body });
+      },
+      readState: async (_roomId: string, addrHex: string) => {
+        const st = stateStore.get(addrHex) ?? { seq: 0, entries: {} };
+        return { incrn: '0000000000000001', seq: st.seq, entries: { ...st.entries } };
+      },
+      mutateState: async (
+        _roomId: string,
+        addrHex: string,
+        setMap: Record<string, unknown>,
+        deleteKeys: string[] = [],
+      ) => {
+        const cur = stateStore.get(addrHex) ?? { seq: 0, entries: {} };
+        const nextEntries = { ...cur.entries };
+        for (const [k, v] of Object.entries(setMap)) {
+          nextEntries[k] = typeof v === 'string' ? v : JSON.stringify(v);
+        }
+        for (const k of deleteKeys) {
+          delete nextEntries[k];
+        }
+        const nextSeq = cur.seq + 1;
+        stateStore.set(addrHex, { seq: nextSeq, entries: nextEntries });
+        return { incrn: '0000000000000001', seq: nextSeq };
+      },
+      catchupChannel: async () => [],
+      subscribeNotify: () => () => {},
+    } as unknown as AlhalteApi;
+
+    // Non-owner PL with tabletop write permission can rename imported scene & clear its name
+    const plStore = createRoomStore('AbCdEf12_', fakeApi);
+    await plStore.initialize();
+    await plStore.renameScene('00000001', '改名後のシーン');
+    expect(plStore.scenes.find((s) => s.manifestId === '00000001')?.name).toBe('改名後のシーン');
+    await plStore.renameScene('00000001', '');
+    expect(plStore.scenes.find((s) => s.manifestId === '00000001')?.name).toBe('');
+    await plStore.renameScene('00000000', '導入オープニング');
+    expect(plStore.scenes.find((s) => s.manifestId === '00000000')?.name).toBe('導入オープニング');
+    plStore.dispose();
+
+    // Owner GM also syncs manifest [meta].name
+    activeUid = gmUid;
+    const gmStore = createRoomStore('AbCdEf12_', fakeApi);
+    await gmStore.initialize();
+    await gmStore.renameScene('00000001', 'GM確定名');
+    expect(gmStore.scenes.find((s) => s.manifestId === '00000001')?.name).toBe('GM確定名');
+    expect(manifestStore.get('00000001')?.body).toContain('name = "GM確定名"');
+    gmStore.dispose();
+  });
 });

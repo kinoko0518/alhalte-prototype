@@ -546,11 +546,7 @@
     {isPortrait}
     loading={store.sceneLoading}
     sceneName={store.activeScene?.name ?? store.roomName}
-    canRenameScene={Boolean(
-      store.activeScene &&
-        store.activeScene.manifestId !== ROOT_MANIFEST_ID &&
-        store.canWriteTabletop,
-    )}
+    canRenameScene={Boolean(store.activeScene && store.canWriteTabletop)}
     localTabs={store.activeScene?.localTabs ?? []}
     globalTabs={store.globalTabs}
     activeTabAddr={store.activeTabAddr}
