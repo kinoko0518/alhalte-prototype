@@ -9,7 +9,6 @@ rust-version.workspace = true
 alhalte-core = { path = "../alhalte-core" }
 base64 = "0.22"
 getrandom = "0.3"
-hex = "0.4"
 jiff = "0.2"
 rusqlite = { version = "0.32", features = ["bundled"] }
 serde = { version = "1.0", features = ["derive"] }

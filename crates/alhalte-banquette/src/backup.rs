@@ -20,9 +20,11 @@ struct ChannelBackupToml<'a> {
 }
 
 #[derive(Serialize)]
-struct StateBackupToml<'a> {
+struct StateBackupToml {
     address: String,
-    entries: &'a BTreeMap<String, Vec<u8>>,
+    entries: BTreeMap<String, String>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    entries_b64: BTreeMap<String, String>,
 }
 
 #[derive(Serialize)]
@@ -55,8 +57,7 @@ pub(crate) fn build_backup_zip(
 
         for rec in manifests {
             let path = format!("manifests/{}.toml", rec.manifest_id.to_hex());
-            zip.start_file(path, options).map_err(zip_err_to_io)?;
-            zip.write_all(rec.body.as_bytes())?;
+            write_zip_bytes(&mut zip, &path, options, rec.body.as_bytes())?;
         }
 
         let mut posted_users: BTreeSet<UserId> = BTreeSet::new();
@@ -70,23 +71,27 @@ pub(crate) fn build_backup_zip(
                 address: addr.to_hex(),
                 messages,
             };
-            let toml_str = toml::to_string(&doc)
-                .map_err(|e| BanquetteError::Io(std::io::Error::other(e.to_string())))?;
-            let path = format!("channels/{}.toml", addr.to_hex());
-            zip.start_file(path, options).map_err(zip_err_to_io)?;
-            zip.write_all(toml_str.as_bytes())?;
+            write_zip_toml(
+                &mut zip,
+                &format!("channels/{}.toml", addr.to_hex()),
+                options,
+                &doc,
+            )?;
         }
 
-        for (addr, entries) in states {
+        for (addr, raw_entries) in states {
+            let (entries, entries_b64) = split_utf8_and_b64(raw_entries);
             let doc = StateBackupToml {
                 address: addr.to_hex(),
                 entries,
+                entries_b64,
             };
-            let toml_str = toml::to_string(&doc)
-                .map_err(|e| BanquetteError::Io(std::io::Error::other(e.to_string())))?;
-            let path = format!("states/{}.toml", addr.to_hex());
-            zip.start_file(path, options).map_err(zip_err_to_io)?;
-            zip.write_all(toml_str.as_bytes())?;
+            write_zip_toml(
+                &mut zip,
+                &format!("states/{}.toml", addr.to_hex()),
+                options,
+                &doc,
+            )?;
         }
 
         for (addr, recs) in snapshots {
@@ -105,26 +110,25 @@ pub(crate) fn build_backup_zip(
                 })
                 .collect();
             let doc = SnapshotBackupToml { snapshots: items };
-            let toml_str = toml::to_string(&doc)
-                .map_err(|e| BanquetteError::Io(std::io::Error::other(e.to_string())))?;
-            let path = format!("snapshots/{}.toml", addr.to_hex());
-            zip.start_file(path, options).map_err(zip_err_to_io)?;
-            zip.write_all(toml_str.as_bytes())?;
+            write_zip_toml(
+                &mut zip,
+                &format!("snapshots/{}.toml", addr.to_hex()),
+                options,
+                &doc,
+            )?;
         }
 
-        let mut accounts_map: BTreeMap<String, String> = BTreeMap::new();
-        for uid in posted_users {
-            let dispname = account_names
-                .get(&uid)
-                .cloned()
-                .unwrap_or_else(|| uid.to_hex());
-            accounts_map.insert(uid.to_hex(), dispname);
-        }
-        let accounts_toml = toml::to_string(&accounts_map)
-            .map_err(|e| BanquetteError::Io(std::io::Error::other(e.to_string())))?;
-        zip.start_file("account.toml", options)
-            .map_err(zip_err_to_io)?;
-        zip.write_all(accounts_toml.as_bytes())?;
+        let accounts_map: BTreeMap<String, String> = posted_users
+            .into_iter()
+            .map(|uid| {
+                let dispname = account_names
+                    .get(&uid)
+                    .cloned()
+                    .unwrap_or_else(|| uid.to_hex());
+                (uid.to_hex(), dispname)
+            })
+            .collect();
+        write_zip_toml(&mut zip, "account.toml", options, &accounts_map)?;
 
         zip.finish().map_err(zip_err_to_io)?;
     }
@@ -132,7 +136,10 @@ pub(crate) fn build_backup_zip(
     Ok(cursor.into_inner())
 }
 
-fn split_utf8_and_b64(
+/// Splits raw key-value bytes into UTF-8 string entries (`entries`) and base64-encoded
+/// binary entries (`entries_b64`).
+#[must_use]
+pub fn split_utf8_and_b64(
     raw: &BTreeMap<String, Vec<u8>>,
 ) -> (BTreeMap<String, String>, BTreeMap<String, String>) {
     let mut entries = BTreeMap::new();
@@ -148,6 +155,28 @@ fn split_utf8_and_b64(
         }
     }
     (entries, entries_b64)
+}
+
+fn write_zip_bytes<W: Write + std::io::Seek>(
+    zip: &mut ZipWriter<W>,
+    path: &str,
+    options: SimpleFileOptions,
+    bytes: &[u8],
+) -> Result<(), BanquetteError> {
+    zip.start_file(path, options).map_err(zip_err_to_io)?;
+    zip.write_all(bytes)?;
+    Ok(())
+}
+
+fn write_zip_toml<W: Write + std::io::Seek, T: Serialize>(
+    zip: &mut ZipWriter<W>,
+    path: &str,
+    options: SimpleFileOptions,
+    doc: &T,
+) -> Result<(), BanquetteError> {
+    let toml_str = toml::to_string(doc)
+        .map_err(|e| BanquetteError::Io(std::io::Error::other(e.to_string())))?;
+    write_zip_bytes(zip, path, options, toml_str.as_bytes())
 }
 
 fn zip_err_to_io(err: zip::result::ZipError) -> BanquetteError {

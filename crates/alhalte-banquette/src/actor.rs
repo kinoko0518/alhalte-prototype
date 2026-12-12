@@ -2,7 +2,9 @@
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex as StdMutex, RwLock as StdRwLock};
+use std::sync::{
+    Arc, Mutex as StdMutex, MutexGuard, RwLock as StdRwLock, RwLockReadGuard, RwLockWriteGuard,
+};
 use std::time::{Duration, Instant};
 
 use alhalte_core::config::BanquetteConfig;
@@ -17,9 +19,8 @@ use crate::backup::build_backup_zip;
 use crate::db::{
     DirtyStates, append_message_with_piggyback, catchup_messages, channel_stats,
     collect_channel_account_ids, flush_all_dirty, flush_single_state, get_snapshots,
-    init_and_load_manifests, insert_manifest_with_piggyback, insert_member, load_all_members,
-    open_room_db, read_all_snapshots, read_committed_state, read_committed_state_keys,
-    take_snapshot, update_manifest_with_piggyback,
+    init_and_load_manifests, insert_member, load_all_members, open_room_db, read_all_snapshots,
+    read_committed_state, read_committed_state_keys, save_manifest_with_piggyback, take_snapshot,
 };
 use crate::error::BanquetteError;
 use crate::types::{
@@ -31,6 +32,24 @@ const COMMAND_CHANNEL_CAPACITY: usize = 256;
 const NOTIFY_CHANNEL_CAPACITY: usize = 512;
 const BACKUP_WINDOW: Duration = Duration::from_secs(3600);
 
+fn lock_unpoisoned<T>(m: &StdMutex<T>) -> MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(|p| p.into_inner())
+}
+
+fn read_unpoisoned<T>(rw: &StdRwLock<T>) -> RwLockReadGuard<'_, T> {
+    rw.read().unwrap_or_else(|p| p.into_inner())
+}
+
+fn write_unpoisoned<T>(rw: &StdRwLock<T>) -> RwLockWriteGuard<'_, T> {
+    rw.write().unwrap_or_else(|p| p.into_inner())
+}
+
+#[derive(Clone, Copy)]
+enum ResourceKind {
+    Channel,
+    State,
+}
+
 /// In-memory cache of parsed room manifests shared with [`NotifyReceiver`] for live
 /// permission filtering.
 #[derive(Debug, Default)]
@@ -40,10 +59,10 @@ pub(crate) struct ManifestCache {
 
 impl ManifestCache {
     fn from_loaded(loaded: Vec<(ManifestRecord, ManifestDoc)>) -> Self {
-        let mut entries = BTreeMap::new();
-        for (rec, doc) in loaded {
-            entries.insert(rec.manifest_id, (rec, doc));
-        }
+        let entries = loaded
+            .into_iter()
+            .map(|(rec, doc)| (rec.manifest_id, (rec, doc)))
+            .collect();
         Self { entries }
     }
 
@@ -59,20 +78,58 @@ impl ManifestCache {
             .ok_or_else(|| BanquetteError::NotFound("root manifest 0 missing [room]".into()))
     }
 
-    fn require_r_auth_read(&self, user: Option<UserId>) -> Result<&RoomAuth, BanquetteError> {
+    fn require_r_auth(
+        &self,
+        user: Option<UserId>,
+        write: bool,
+    ) -> Result<&RoomAuth, BanquetteError> {
         let room_auth = self.room_auth()?;
-        if !room_auth.eval_r_auth(user).can_read() {
+        let perms = room_auth.eval_r_auth(user);
+        let ok = if write {
+            perms.can_write()
+        } else {
+            perms.can_read()
+        };
+        if !ok {
             return Err(BanquetteError::Forbidden);
         }
         Ok(room_auth)
     }
 
-    fn require_r_auth_write(&self, user: Option<UserId>) -> Result<&RoomAuth, BanquetteError> {
-        let room_auth = self.room_auth()?;
-        if !room_auth.eval_r_auth(user).can_write() {
+    fn require_resource_auth(
+        &self,
+        user: Option<UserId>,
+        addr: Address64,
+        kind: ResourceKind,
+        require_r_write: bool,
+        require_c_write: bool,
+    ) -> Result<(), BanquetteError> {
+        let room_auth = self.require_r_auth(user, require_r_write)?;
+        let (_, doc) = self.entries.get(&addr.manifest_id()).ok_or_else(|| {
+            BanquetteError::NotFound(format!("manifest {} not found", addr.manifest_id()))
+        })?;
+        let auth = match kind {
+            ResourceKind::Channel => {
+                &doc.find_channel(addr.local_id())
+                    .ok_or_else(|| BanquetteError::NotFound(format!("channel {addr} not found")))?
+                    .auth
+            }
+            ResourceKind::State => {
+                &doc.find_state(addr.local_id())
+                    .ok_or_else(|| BanquetteError::NotFound(format!("state {addr} not found")))?
+                    .auth
+            }
+        };
+        let perms = room_auth.eval_c_auth(auth, user);
+        let ok = if require_c_write {
+            perms.can_write()
+        } else {
+            perms.can_read()
+        };
+        if !ok {
             return Err(BanquetteError::Forbidden);
         }
-        Ok(room_auth)
+        Ok(())
     }
 
     fn can_read_manifest(
@@ -81,49 +138,24 @@ impl ManifestCache {
         user: Option<UserId>,
         id: ManifestId,
     ) -> bool {
-        let Some((_, doc)) = self.entries.get(&id) else {
-            return false;
-        };
-        if id.is_root() {
-            match doc.meta_auth() {
-                Some(meta_auth) => room_auth.eval_c_auth(meta_auth, user).can_read(),
-                None => true,
-            }
-        } else {
-            match doc.meta_auth() {
-                Some(meta_auth) => room_auth.eval_c_auth(meta_auth, user).can_read(),
-                None => false,
-            }
-        }
+        self.entries.get(&id).is_some_and(|(_, doc)| {
+            doc.meta_auth()
+                .map_or(id.is_root(), |m| room_auth.eval_c_auth(m, user).can_read())
+        })
     }
 
     fn can_receive_notify(&self, user: Option<UserId>, event: &NotifyEvent) -> bool {
-        let Ok(room_auth) = self.require_r_auth_read(user) else {
-            return false;
-        };
         match event {
-            NotifyEvent::ChannelHead { channel, .. } => {
-                let Some((_, doc)) = self.entries.get(&channel.manifest_id()) else {
-                    return false;
-                };
-                let Some(entry) = doc.find_channel(channel.local_id()) else {
-                    return false;
-                };
-                room_auth.eval_c_auth(&entry.auth, user).can_read()
-            }
-            NotifyEvent::StateDelta { state, .. } => {
-                let Some((_, doc)) = self.entries.get(&state.manifest_id()) else {
-                    return false;
-                };
-                let Some(entry) = doc.find_state(state.local_id()) else {
-                    return false;
-                };
-                room_auth.eval_c_auth(&entry.auth, user).can_read()
-            }
+            NotifyEvent::ChannelHead { channel, .. } => self
+                .require_resource_auth(user, *channel, ResourceKind::Channel, false, false)
+                .is_ok(),
+            NotifyEvent::StateDelta { state, .. } => self
+                .require_resource_auth(user, *state, ResourceKind::State, false, false)
+                .is_ok(),
             NotifyEvent::ManifestNew { manifest_id, .. }
-            | NotifyEvent::ManifestSet { manifest_id, .. } => {
-                self.can_read_manifest(room_auth, user, *manifest_id)
-            }
+            | NotifyEvent::ManifestSet { manifest_id, .. } => self
+                .require_r_auth(user, false)
+                .is_ok_and(|room_auth| self.can_read_manifest(room_auth, user, *manifest_id)),
         }
     }
 
@@ -143,74 +175,68 @@ impl ManifestCache {
     }
 }
 
-enum Command {
+enum CommandOp {
     ManifestList {
-        user: Option<UserId>,
         reply: oneshot::Sender<Result<Vec<ManifestRecord>, BanquetteError>>,
     },
     ManifestNew {
-        user: Option<UserId>,
         body: String,
         reply: oneshot::Sender<Result<ManifestId, BanquetteError>>,
     },
     ManifestSet {
-        user: Option<UserId>,
         manifest_id: ManifestId,
         body: String,
         reply: oneshot::Sender<Result<(), BanquetteError>>,
     },
     ChannelAppend {
-        user: Option<UserId>,
         addr: Address64,
         payload: Vec<u8>,
         reply: oneshot::Sender<Result<AppendResult, BanquetteError>>,
     },
     ChannelCatchup {
-        user: Option<UserId>,
         addr: Address64,
         after_seq: u32,
         reply: oneshot::Sender<Result<Vec<ChannelMessage>, BanquetteError>>,
     },
     StateRead {
-        user: Option<UserId>,
         addr: Address64,
         reply: oneshot::Sender<Result<StateReadResult, BanquetteError>>,
     },
     StateMutate {
-        user: Option<UserId>,
         addr: Address64,
         set: BTreeMap<String, Vec<u8>>,
         delete: Vec<String>,
         reply: oneshot::Sender<Result<StateMutateResult, BanquetteError>>,
     },
     StateSnapshotTake {
-        user: Option<UserId>,
         addr: Address64,
         keys: Vec<String>,
         reply: oneshot::Sender<Result<u64, BanquetteError>>,
     },
     StateSnapshotGet {
-        user: Option<UserId>,
         addr: Address64,
         snaps: Vec<u64>,
         reply: oneshot::Sender<Result<Vec<SnapshotRecord>, BanquetteError>>,
     },
     ChannelAccountIds {
-        user: Option<UserId>,
         reply: oneshot::Sender<Result<Vec<UserId>, BanquetteError>>,
     },
     Backup {
-        user: Option<UserId>,
         account_names: BTreeMap<UserId, String>,
         reply: oneshot::Sender<Result<Vec<u8>, BanquetteError>>,
     },
     SubscribeNotify {
-        user: Option<UserId>,
         reply: oneshot::Sender<Result<NotifyReceiver, BanquetteError>>,
     },
     MembersList {
-        user: Option<UserId>,
         reply: oneshot::Sender<Result<Vec<RoomMember>, BanquetteError>>,
+    },
+}
+
+enum Command {
+    Op {
+        user: Option<UserId>,
+        op: CommandOp,
     },
     Shutdown {
         reply: oneshot::Sender<Result<(), BanquetteError>>,
@@ -266,7 +292,6 @@ impl BanquetteHandle {
             incrn,
             notify_tx,
             backup_timestamps: VecDeque::new(),
-            last_activity: Arc::clone(&last_activity),
         };
 
         tokio::spawn(actor.run(rx));
@@ -294,31 +319,32 @@ impl BanquetteHandle {
     /// Returns the `Instant` of the most recent request dispatched to this room.
     #[must_use]
     pub fn last_activity(&self) -> Instant {
-        *self
-            .last_activity
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
-    }
-
-    fn touch_activity(&self) {
-        let mut guard = self
-            .last_activity
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
-        *guard = Instant::now();
+        *lock_unpoisoned(&self.last_activity)
     }
 
     async fn call<T>(
         &self,
         make_cmd: impl FnOnce(oneshot::Sender<Result<T, BanquetteError>>) -> Command,
     ) -> Result<T, BanquetteError> {
-        self.touch_activity();
+        *lock_unpoisoned(&self.last_activity) = Instant::now();
         let (reply_tx, reply_rx) = oneshot::channel();
         self.tx
             .send(make_cmd(reply_tx))
             .await
             .map_err(|_| BanquetteError::Closed)?;
         reply_rx.await.map_err(|_| BanquetteError::Closed)?
+    }
+
+    async fn call_op<T>(
+        &self,
+        user: Option<UserId>,
+        make_op: impl FnOnce(oneshot::Sender<Result<T, BanquetteError>>) -> CommandOp,
+    ) -> Result<T, BanquetteError> {
+        self.call(|reply| Command::Op {
+            user,
+            op: make_op(reply),
+        })
+        .await
     }
 
     /// Lists all manifests readable by `user`.
@@ -328,7 +354,7 @@ impl BanquetteHandle {
         &self,
         user: Option<UserId>,
     ) -> Result<Vec<ManifestRecord>, BanquetteError> {
-        self.call(|reply| Command::ManifestList { user, reply })
+        self.call_op(user, |reply| CommandOp::ManifestList { reply })
             .await
     }
 
@@ -341,7 +367,7 @@ impl BanquetteHandle {
         user: Option<UserId>,
         body: String,
     ) -> Result<ManifestId, BanquetteError> {
-        self.call(|reply| Command::ManifestNew { user, body, reply })
+        self.call_op(user, |reply| CommandOp::ManifestNew { body, reply })
             .await
     }
 
@@ -355,8 +381,7 @@ impl BanquetteHandle {
         manifest_id: ManifestId,
         body: String,
     ) -> Result<(), BanquetteError> {
-        self.call(|reply| Command::ManifestSet {
-            user,
+        self.call_op(user, |reply| CommandOp::ManifestSet {
             manifest_id,
             body,
             reply,
@@ -375,8 +400,7 @@ impl BanquetteHandle {
         addr: Address64,
         payload: Vec<u8>,
     ) -> Result<AppendResult, BanquetteError> {
-        self.call(|reply| Command::ChannelAppend {
-            user,
+        self.call_op(user, |reply| CommandOp::ChannelAppend {
             addr,
             payload,
             reply,
@@ -393,8 +417,7 @@ impl BanquetteHandle {
         addr: Address64,
         after_seq: u32,
     ) -> Result<Vec<ChannelMessage>, BanquetteError> {
-        self.call(|reply| Command::ChannelCatchup {
-            user,
+        self.call_op(user, |reply| CommandOp::ChannelCatchup {
             addr,
             after_seq,
             reply,
@@ -411,7 +434,7 @@ impl BanquetteHandle {
         user: Option<UserId>,
         addr: Address64,
     ) -> Result<StateReadResult, BanquetteError> {
-        self.call(|reply| Command::StateRead { user, addr, reply })
+        self.call_op(user, |reply| CommandOp::StateRead { addr, reply })
             .await
     }
 
@@ -426,8 +449,7 @@ impl BanquetteHandle {
         set: BTreeMap<String, Vec<u8>>,
         delete: Vec<String>,
     ) -> Result<StateMutateResult, BanquetteError> {
-        self.call(|reply| Command::StateMutate {
-            user,
+        self.call_op(user, |reply| CommandOp::StateMutate {
             addr,
             set,
             delete,
@@ -445,8 +467,7 @@ impl BanquetteHandle {
         addr: Address64,
         keys: Vec<String>,
     ) -> Result<u64, BanquetteError> {
-        self.call(|reply| Command::StateSnapshotTake {
-            user,
+        self.call_op(user, |reply| CommandOp::StateSnapshotTake {
             addr,
             keys,
             reply,
@@ -463,8 +484,7 @@ impl BanquetteHandle {
         addr: Address64,
         snaps: Vec<u64>,
     ) -> Result<Vec<SnapshotRecord>, BanquetteError> {
-        self.call(|reply| Command::StateSnapshotGet {
-            user,
+        self.call_op(user, |reply| CommandOp::StateSnapshotGet {
             addr,
             snaps,
             reply,
@@ -480,7 +500,7 @@ impl BanquetteHandle {
         &self,
         user: Option<UserId>,
     ) -> Result<Vec<UserId>, BanquetteError> {
-        self.call(|reply| Command::ChannelAccountIds { user, reply })
+        self.call_op(user, |reply| CommandOp::ChannelAccountIds { reply })
             .await
     }
 
@@ -493,8 +513,7 @@ impl BanquetteHandle {
         user: Option<UserId>,
         account_names: BTreeMap<UserId, String>,
     ) -> Result<Vec<u8>, BanquetteError> {
-        self.call(|reply| Command::Backup {
-            user,
+        self.call_op(user, |reply| CommandOp::Backup {
             account_names,
             reply,
         })
@@ -508,7 +527,7 @@ impl BanquetteHandle {
         &self,
         user: Option<UserId>,
     ) -> Result<NotifyReceiver, BanquetteError> {
-        self.call(|reply| Command::SubscribeNotify { user, reply })
+        self.call_op(user, |reply| CommandOp::SubscribeNotify { reply })
             .await
     }
 
@@ -517,7 +536,7 @@ impl BanquetteHandle {
     ///
     /// Requires `r-auth: read`.
     pub async fn members(&self, user: Option<UserId>) -> Result<Vec<RoomMember>, BanquetteError> {
-        self.call(|reply| Command::MembersList { user, reply })
+        self.call_op(user, |reply| CommandOp::MembersList { reply })
             .await
     }
 
@@ -538,10 +557,7 @@ pub struct NotifyReceiver {
 impl Drop for NotifyReceiver {
     fn drop(&mut self) {
         if let Some(uid) = self.user {
-            let mut guard = self
-                .active_counts
-                .lock()
-                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            let mut guard = lock_unpoisoned(&self.active_counts);
             if let Some(count) = guard.get_mut(&uid) {
                 if *count <= 1 {
                     guard.remove(&uid);
@@ -569,14 +585,7 @@ impl NotifyReceiver {
         loop {
             match self.rx.recv().await {
                 Ok(event) => {
-                    let allowed = {
-                        let guard = self
-                            .cache
-                            .read()
-                            .unwrap_or_else(|poisoned| poisoned.into_inner());
-                        guard.can_receive_notify(self.user, &event)
-                    };
-                    if allowed {
+                    if read_unpoisoned(&self.cache).can_receive_notify(self.user, &event) {
                         return Some(event);
                     }
                 }
@@ -598,7 +607,6 @@ struct BanquetteActor {
     incrn: u64,
     notify_tx: broadcast::Sender<NotifyEvent>,
     backup_timestamps: VecDeque<tokio::time::Instant>,
-    last_activity: Arc<StdMutex<Instant>>,
 }
 
 impl BanquetteActor {
@@ -618,9 +626,8 @@ impl BanquetteActor {
                             let _ = reply.send(res);
                             break;
                         }
-                        Some(cmd) => {
-                            self.touch_activity();
-                            self.handle_command(cmd);
+                        Some(Command::Op { user, op }) => {
+                            self.handle_op(user, op);
                         }
                         None => {
                             let _ = flush_all_dirty(&mut self.conn, &mut self.dirty);
@@ -635,14 +642,6 @@ impl BanquetteActor {
         }
     }
 
-    fn touch_activity(&self) {
-        let mut guard = self
-            .last_activity
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
-        *guard = Instant::now();
-    }
-
     fn maybe_record_member(&mut self, user: Option<UserId>) {
         let Some(uid) = user else {
             return;
@@ -650,71 +649,48 @@ impl BanquetteActor {
         if self.members.contains(&uid) {
             return;
         }
-        let can_read = self
-            .read_cache(|cache| {
-                Ok::<_, BanquetteError>(cache.require_r_auth_read(Some(uid)).is_ok())
-            })
-            .unwrap_or(false);
+        let can_read = read_unpoisoned(&self.cache)
+            .require_r_auth(Some(uid), false)
+            .is_ok();
         if can_read && insert_member(&self.conn, uid).is_ok() {
             self.members.insert(uid);
         }
     }
 
-    fn handle_command(&mut self, cmd: Command) {
-        let cmd_user = match &cmd {
-            Command::ManifestList { user, .. }
-            | Command::ManifestNew { user, .. }
-            | Command::ManifestSet { user, .. }
-            | Command::ChannelAppend { user, .. }
-            | Command::ChannelCatchup { user, .. }
-            | Command::StateRead { user, .. }
-            | Command::StateMutate { user, .. }
-            | Command::StateSnapshotTake { user, .. }
-            | Command::StateSnapshotGet { user, .. }
-            | Command::ChannelAccountIds { user, .. }
-            | Command::Backup { user, .. }
-            | Command::SubscribeNotify { user, .. }
-            | Command::MembersList { user, .. } => *user,
-            Command::Shutdown { .. } => None,
-        };
-        self.maybe_record_member(cmd_user);
-
-        match cmd {
-            Command::ManifestList { user, reply } => {
+    fn handle_op(&mut self, user: Option<UserId>, op: CommandOp) {
+        self.maybe_record_member(user);
+        match op {
+            CommandOp::ManifestList { reply } => {
                 let _ = reply.send(self.op_manifest_list(user));
             }
-            Command::ManifestNew { user, body, reply } => {
+            CommandOp::ManifestNew { body, reply } => {
                 let _ = reply.send(self.op_manifest_new(user, body));
             }
-            Command::ManifestSet {
-                user,
+            CommandOp::ManifestSet {
                 manifest_id,
                 body,
                 reply,
             } => {
                 let _ = reply.send(self.op_manifest_set(user, manifest_id, body));
             }
-            Command::ChannelAppend {
-                user,
+            CommandOp::ChannelAppend {
                 addr,
                 payload,
                 reply,
             } => {
                 let _ = reply.send(self.op_channel_append(user, addr, payload));
             }
-            Command::ChannelCatchup {
-                user,
+            CommandOp::ChannelCatchup {
                 addr,
                 after_seq,
                 reply,
             } => {
                 let _ = reply.send(self.op_channel_catchup(user, addr, after_seq));
             }
-            Command::StateRead { user, addr, reply } => {
+            CommandOp::StateRead { addr, reply } => {
                 let _ = reply.send(self.op_state_read(user, addr));
             }
-            Command::StateMutate {
-                user,
+            CommandOp::StateMutate {
                 addr,
                 set,
                 delete,
@@ -722,84 +698,45 @@ impl BanquetteActor {
             } => {
                 let _ = reply.send(self.op_state_mutate(user, addr, set, delete));
             }
-            Command::StateSnapshotTake {
-                user,
-                addr,
-                keys,
-                reply,
-            } => {
+            CommandOp::StateSnapshotTake { addr, keys, reply } => {
                 let _ = reply.send(self.op_state_snapshot_take(user, addr, keys));
             }
-            Command::StateSnapshotGet {
-                user,
-                addr,
-                snaps,
-                reply,
-            } => {
+            CommandOp::StateSnapshotGet { addr, snaps, reply } => {
                 let _ = reply.send(self.op_state_snapshot_get(user, addr, snaps));
             }
-            Command::ChannelAccountIds { user, reply } => {
+            CommandOp::ChannelAccountIds { reply } => {
                 let _ = reply.send(self.op_channel_account_ids(user));
             }
-            Command::Backup {
-                user,
+            CommandOp::Backup {
                 account_names,
                 reply,
             } => {
                 let _ = reply.send(self.op_backup(user, account_names));
             }
-            Command::SubscribeNotify { user, reply } => {
+            CommandOp::SubscribeNotify { reply } => {
                 let _ = reply.send(self.op_subscribe_notify(user));
             }
-            Command::MembersList { user, reply } => {
+            CommandOp::MembersList { reply } => {
                 let _ = reply.send(self.op_members_list(user));
             }
-            Command::Shutdown { .. } => {}
         }
-    }
-
-    fn read_cache<R>(&self, f: impl FnOnce(&ManifestCache) -> R) -> R {
-        let guard = self
-            .cache
-            .read()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
-        f(&guard)
-    }
-
-    fn write_cache<R>(&self, f: impl FnOnce(&mut ManifestCache) -> R) -> R {
-        let mut guard = self
-            .cache
-            .write()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
-        f(&mut guard)
     }
 
     fn op_manifest_list(
         &self,
         user: Option<UserId>,
     ) -> Result<Vec<ManifestRecord>, BanquetteError> {
-        self.read_cache(|cache| {
-            let room_auth = cache.require_r_auth_read(user)?;
-            let mut list = Vec::new();
-            for (id, (rec, _)) in &cache.entries {
-                if cache.can_read_manifest(room_auth, user, *id) {
-                    list.push(rec.clone());
-                }
-            }
-            Ok(list)
-        })
+        let cache = read_unpoisoned(&self.cache);
+        let room_auth = cache.require_r_auth(user, false)?;
+        Ok(cache
+            .entries
+            .iter()
+            .filter(|&(&id, _)| cache.can_read_manifest(room_auth, user, id))
+            .map(|(_, (rec, _))| rec.clone())
+            .collect())
     }
 
-    fn op_manifest_new(
-        &mut self,
-        user: Option<UserId>,
-        body: String,
-    ) -> Result<ManifestId, BanquetteError> {
-        let (next_id, existing_channels) = self.read_cache(|cache| {
-            cache.require_r_auth_write(user)?;
-            Ok::<_, BanquetteError>((cache.next_manifest_id()?, cache.total_channels()))
-        })?;
-
+    fn check_manifest_size(&self, body: &str) -> Result<(), BanquetteError> {
         let size_limit = self.config.manifest.size_limit_bytes();
         if body.len() > size_limit {
             return Err(BanquetteError::LimitExceeded(format!(
@@ -807,35 +744,18 @@ impl BanquetteActor {
                 body.len()
             )));
         }
+        Ok(())
+    }
 
-        let parsed = ManifestDoc::parse(next_id, &body)
-            .map_err(|e| BanquetteError::BadRequest(e.to_string()))?;
-
-        let (final_body, final_doc) = match user {
-            Some(uid) => {
-                let has_explicit_owner = parsed
-                    .meta_auth()
-                    .and_then(|a| a.users.get(&uid))
-                    .is_some_and(|p| p.can_own());
-                if has_explicit_owner {
-                    (body, parsed)
-                } else {
-                    let injected = inject_creator_ownership(&body, uid)?;
-                    if injected.len() > size_limit {
-                        return Err(BanquetteError::LimitExceeded(format!(
-                            "manifest size {} exceeds limit {size_limit}",
-                            injected.len()
-                        )));
-                    }
-                    let doc = ManifestDoc::parse(next_id, &injected)
-                        .map_err(|e| BanquetteError::BadRequest(e.to_string()))?;
-                    (injected, doc)
-                }
-            }
-            None => (body, parsed),
-        };
-
-        let new_total_channels = existing_channels.saturating_add(final_doc.channels.len());
+    fn commit_manifest(
+        &mut self,
+        manifest_id: ManifestId,
+        body: String,
+        doc: ManifestDoc,
+        base_channels: usize,
+        is_new: bool,
+    ) -> Result<(), BanquetteError> {
+        let new_total_channels = base_channels.saturating_add(doc.channels.len());
         if new_total_channels > self.config.channel.channel_limit {
             return Err(BanquetteError::LimitExceeded(format!(
                 "total room channels {new_total_channels} exceeds channel-limit {}",
@@ -844,28 +764,71 @@ impl BanquetteActor {
         }
 
         let timestamp = jiff::Timestamp::now().as_second();
-        insert_manifest_with_piggyback(
+        save_manifest_with_piggyback(
             &mut self.conn,
             &mut self.dirty,
-            next_id,
+            manifest_id,
             timestamp,
-            &final_body,
+            &body,
+            is_new,
         )?;
 
         let rec = ManifestRecord {
-            manifest_id: next_id,
+            manifest_id,
             timestamp,
-            body: final_body,
+            body,
         };
-        self.write_cache(|cache| {
-            cache.entries.insert(next_id, (rec, final_doc));
-        });
+        write_unpoisoned(&self.cache)
+            .entries
+            .insert(manifest_id, (rec, doc));
 
-        let _ = self.notify_tx.send(NotifyEvent::ManifestNew {
-            manifest_id: next_id,
-            timestamp,
-        });
+        let event = if is_new {
+            NotifyEvent::ManifestNew {
+                manifest_id,
+                timestamp,
+            }
+        } else {
+            NotifyEvent::ManifestSet {
+                manifest_id,
+                timestamp,
+            }
+        };
+        let _ = self.notify_tx.send(event);
+        Ok(())
+    }
 
+    fn op_manifest_new(
+        &mut self,
+        user: Option<UserId>,
+        body: String,
+    ) -> Result<ManifestId, BanquetteError> {
+        let (next_id, existing_channels) = {
+            let cache = read_unpoisoned(&self.cache);
+            cache.require_r_auth(user, true)?;
+            (cache.next_manifest_id()?, cache.total_channels())
+        };
+
+        self.check_manifest_size(&body)?;
+        let parsed = ManifestDoc::parse(next_id, &body)
+            .map_err(|e| BanquetteError::BadRequest(e.to_string()))?;
+
+        let (final_body, final_doc) = match user {
+            Some(uid)
+                if !parsed
+                    .meta_auth()
+                    .and_then(|a| a.users.get(&uid))
+                    .is_some_and(|p| p.can_own()) =>
+            {
+                let injected = inject_creator_ownership(&body, uid)?;
+                self.check_manifest_size(&injected)?;
+                let doc = ManifestDoc::parse(next_id, &injected)
+                    .map_err(|e| BanquetteError::BadRequest(e.to_string()))?;
+                (injected, doc)
+            }
+            _ => (body, parsed),
+        };
+
+        self.commit_manifest(next_id, final_body, final_doc, existing_channels, true)?;
         Ok(next_id)
     }
 
@@ -875,7 +838,8 @@ impl BanquetteActor {
         manifest_id: ManifestId,
         body: String,
     ) -> Result<(), BanquetteError> {
-        let (old_channels, total_channels) = self.read_cache(|cache| {
+        let base_channels = {
+            let cache = read_unpoisoned(&self.cache);
             let room_auth = cache.room_auth()?;
             let r_auth = room_auth.eval_r_auth(user);
             if manifest_id.is_root() {
@@ -901,54 +865,16 @@ impl BanquetteActor {
                 }
             }
 
-            Ok((old_doc.channels.len(), cache.total_channels()))
-        })?;
+            cache
+                .total_channels()
+                .saturating_sub(old_doc.channels.len())
+        };
 
-        let size_limit = self.config.manifest.size_limit_bytes();
-        if body.len() > size_limit {
-            return Err(BanquetteError::LimitExceeded(format!(
-                "manifest size {} exceeds limit {size_limit}",
-                body.len()
-            )));
-        }
-
+        self.check_manifest_size(&body)?;
         let new_doc = ManifestDoc::parse(manifest_id, &body)
             .map_err(|e| BanquetteError::BadRequest(e.to_string()))?;
 
-        let new_total_channels = total_channels
-            .saturating_sub(old_channels)
-            .saturating_add(new_doc.channels.len());
-        if new_total_channels > self.config.channel.channel_limit {
-            return Err(BanquetteError::LimitExceeded(format!(
-                "total room channels {new_total_channels} exceeds channel-limit {}",
-                self.config.channel.channel_limit
-            )));
-        }
-
-        let timestamp = jiff::Timestamp::now().as_second();
-        update_manifest_with_piggyback(
-            &mut self.conn,
-            &mut self.dirty,
-            manifest_id,
-            timestamp,
-            &body,
-        )?;
-
-        let rec = ManifestRecord {
-            manifest_id,
-            timestamp,
-            body,
-        };
-        self.write_cache(|cache| {
-            cache.entries.insert(manifest_id, (rec, new_doc));
-        });
-
-        let _ = self.notify_tx.send(NotifyEvent::ManifestSet {
-            manifest_id,
-            timestamp,
-        });
-
-        Ok(())
+        self.commit_manifest(manifest_id, body, new_doc, base_channels, false)
     }
 
     fn op_channel_append(
@@ -957,8 +883,9 @@ impl BanquetteActor {
         addr: Address64,
         payload: Vec<u8>,
     ) -> Result<AppendResult, BanquetteError> {
-        self.read_cache(|cache| {
-            let room_auth = cache.require_r_auth_write(user)?;
+        {
+            let cache = read_unpoisoned(&self.cache);
+            cache.require_r_auth(user, true)?;
             if cache.total_channels() > self.config.channel.channel_limit {
                 return Err(BanquetteError::LimitExceeded(format!(
                     "total room channels {} exceeds channel-limit {}",
@@ -966,17 +893,8 @@ impl BanquetteActor {
                     self.config.channel.channel_limit
                 )));
             }
-            let (_, doc) = cache.entries.get(&addr.manifest_id()).ok_or_else(|| {
-                BanquetteError::NotFound(format!("manifest {} not found", addr.manifest_id()))
-            })?;
-            let ch = doc
-                .find_channel(addr.local_id())
-                .ok_or_else(|| BanquetteError::NotFound(format!("channel {addr} not found")))?;
-            if !room_auth.eval_c_auth(&ch.auth, user).can_write() {
-                return Err(BanquetteError::Forbidden);
-            }
-            Ok(())
-        })?;
+            cache.require_resource_auth(user, addr, ResourceKind::Channel, true, true)?;
+        }
 
         let append_limit = self.config.channel.append_size_limit_bytes();
         if payload.len() > append_limit {
@@ -1032,20 +950,13 @@ impl BanquetteActor {
         addr: Address64,
         after_seq: u32,
     ) -> Result<Vec<ChannelMessage>, BanquetteError> {
-        self.read_cache(|cache| {
-            let room_auth = cache.require_r_auth_read(user)?;
-            let (_, doc) = cache.entries.get(&addr.manifest_id()).ok_or_else(|| {
-                BanquetteError::NotFound(format!("manifest {} not found", addr.manifest_id()))
-            })?;
-            let ch = doc
-                .find_channel(addr.local_id())
-                .ok_or_else(|| BanquetteError::NotFound(format!("channel {addr} not found")))?;
-            if !room_auth.eval_c_auth(&ch.auth, user).can_read() {
-                return Err(BanquetteError::Forbidden);
-            }
-            Ok(())
-        })?;
-
+        read_unpoisoned(&self.cache).require_resource_auth(
+            user,
+            addr,
+            ResourceKind::Channel,
+            false,
+            false,
+        )?;
         catchup_messages(&self.conn, addr, after_seq)
     }
 
@@ -1054,19 +965,13 @@ impl BanquetteActor {
         user: Option<UserId>,
         addr: Address64,
     ) -> Result<StateReadResult, BanquetteError> {
-        self.read_cache(|cache| {
-            let room_auth = cache.require_r_auth_read(user)?;
-            let (_, doc) = cache.entries.get(&addr.manifest_id()).ok_or_else(|| {
-                BanquetteError::NotFound(format!("manifest {} not found", addr.manifest_id()))
-            })?;
-            let st = doc
-                .find_state(addr.local_id())
-                .ok_or_else(|| BanquetteError::NotFound(format!("state {addr} not found")))?;
-            if !room_auth.eval_c_auth(&st.auth, user).can_read() {
-                return Err(BanquetteError::Forbidden);
-            }
-            Ok(())
-        })?;
+        read_unpoisoned(&self.cache).require_resource_auth(
+            user,
+            addr,
+            ResourceKind::State,
+            false,
+            false,
+        )?;
 
         let mut entries = read_committed_state(&self.conn, addr)?;
         if let Some(dirty_map) = self.dirty.get(&addr) {
@@ -1096,19 +1001,13 @@ impl BanquetteActor {
         set: BTreeMap<String, Vec<u8>>,
         delete: Vec<String>,
     ) -> Result<StateMutateResult, BanquetteError> {
-        self.read_cache(|cache| {
-            let room_auth = cache.require_r_auth_write(user)?;
-            let (_, doc) = cache.entries.get(&addr.manifest_id()).ok_or_else(|| {
-                BanquetteError::NotFound(format!("manifest {} not found", addr.manifest_id()))
-            })?;
-            let st = doc
-                .find_state(addr.local_id())
-                .ok_or_else(|| BanquetteError::NotFound(format!("state {addr} not found")))?;
-            if !room_auth.eval_c_auth(&st.auth, user).can_write() {
-                return Err(BanquetteError::Forbidden);
-            }
-            Ok(())
-        })?;
+        read_unpoisoned(&self.cache).require_resource_auth(
+            user,
+            addr,
+            ResourceKind::State,
+            true,
+            true,
+        )?;
 
         let delta_limit = self.config.state.delta_size_limit_bytes();
         let delta_size = compute_delta_size(&set, &delete);
@@ -1185,20 +1084,13 @@ impl BanquetteActor {
         addr: Address64,
         keys: Vec<String>,
     ) -> Result<u64, BanquetteError> {
-        self.read_cache(|cache| {
-            let room_auth = cache.require_r_auth_write(user)?;
-            let (_, doc) = cache.entries.get(&addr.manifest_id()).ok_or_else(|| {
-                BanquetteError::NotFound(format!("manifest {} not found", addr.manifest_id()))
-            })?;
-            let st = doc
-                .find_state(addr.local_id())
-                .ok_or_else(|| BanquetteError::NotFound(format!("state {addr} not found")))?;
-            if !room_auth.eval_c_auth(&st.auth, user).can_read() {
-                return Err(BanquetteError::Forbidden);
-            }
-            Ok(())
-        })?;
-
+        read_unpoisoned(&self.cache).require_resource_auth(
+            user,
+            addr,
+            ResourceKind::State,
+            true,
+            false,
+        )?;
         flush_single_state(&mut self.conn, &mut self.dirty, addr)?;
         take_snapshot(&mut self.conn, addr, keys, self.config.state.snapshot_limit)
     }
@@ -1209,43 +1101,31 @@ impl BanquetteActor {
         addr: Address64,
         snaps: Vec<u64>,
     ) -> Result<Vec<SnapshotRecord>, BanquetteError> {
-        self.read_cache(|cache| {
-            let room_auth = cache.require_r_auth_read(user)?;
-            let (_, doc) = cache.entries.get(&addr.manifest_id()).ok_or_else(|| {
-                BanquetteError::NotFound(format!("manifest {} not found", addr.manifest_id()))
-            })?;
-            let st = doc
-                .find_state(addr.local_id())
-                .ok_or_else(|| BanquetteError::NotFound(format!("state {addr} not found")))?;
-            if !room_auth.eval_c_auth(&st.auth, user).can_read() {
-                return Err(BanquetteError::Forbidden);
-            }
-            Ok(())
-        })?;
-
+        read_unpoisoned(&self.cache).require_resource_auth(
+            user,
+            addr,
+            ResourceKind::State,
+            false,
+            false,
+        )?;
         get_snapshots(&self.conn, addr, snaps)
     }
 
-    fn readable_channel_addrs(
-        &self,
-        user: Option<UserId>,
-    ) -> Result<Vec<Address64>, BanquetteError> {
-        self.read_cache(|cache| {
-            let room_auth = cache.require_r_auth_read(user)?;
-            let mut addrs = Vec::new();
-            for (&manifest_id, (_, doc)) in &cache.entries {
-                for ch in &doc.channels {
-                    if room_auth.eval_c_auth(&ch.auth, user).can_read() {
-                        addrs.push(Address64::new(manifest_id, ch.ptr));
-                    }
-                }
-            }
-            Ok(addrs)
-        })
-    }
-
     fn op_channel_account_ids(&self, user: Option<UserId>) -> Result<Vec<UserId>, BanquetteError> {
-        let addrs = self.readable_channel_addrs(user)?;
+        let addrs = {
+            let cache = read_unpoisoned(&self.cache);
+            let room_auth = cache.require_r_auth(user, false)?;
+            cache
+                .entries
+                .iter()
+                .flat_map(|(&manifest_id, (_, doc))| {
+                    doc.channels
+                        .iter()
+                        .filter(move |ch| room_auth.eval_c_auth(&ch.auth, user).can_read())
+                        .map(move |ch| Address64::new(manifest_id, ch.ptr))
+                })
+                .collect::<Vec<_>>()
+        };
         collect_channel_account_ids(&self.conn, &addrs)
     }
 
@@ -1254,8 +1134,9 @@ impl BanquetteActor {
         user: Option<UserId>,
         account_names: BTreeMap<UserId, String>,
     ) -> Result<Vec<u8>, BanquetteError> {
-        let (manifests, channel_addrs, state_addrs) = self.read_cache(|cache| {
-            let room_auth = cache.require_r_auth_read(user)?;
+        let (manifests, channel_addrs, state_addrs) = {
+            let cache = read_unpoisoned(&self.cache);
+            let room_auth = cache.require_r_auth(user, false)?;
             let mut manifests = Vec::new();
             let mut channels = Vec::new();
             let mut states = Vec::new();
@@ -1274,8 +1155,8 @@ impl BanquetteActor {
                     }
                 }
             }
-            Ok::<_, BanquetteError>((manifests, channels, states))
-        })?;
+            (manifests, channels, states)
+        };
 
         let now = tokio::time::Instant::now();
         while let Some(&oldest) = self.backup_timestamps.front() {
@@ -1294,15 +1175,13 @@ impl BanquetteActor {
 
         let mut channels_data = Vec::with_capacity(channel_addrs.len());
         for addr in channel_addrs {
-            let msgs = catchup_messages(&self.conn, addr, 0)?;
-            channels_data.push((addr, msgs));
+            channels_data.push((addr, catchup_messages(&self.conn, addr, 0)?));
         }
 
         let mut states_data = Vec::with_capacity(state_addrs.len());
         let mut snapshots_data = Vec::new();
         for addr in state_addrs {
-            let entries = read_committed_state(&self.conn, addr)?;
-            states_data.push((addr, entries));
+            states_data.push((addr, read_committed_state(&self.conn, addr)?));
             let snaps = read_all_snapshots(&self.conn, addr)?;
             if !snaps.is_empty() {
                 snapshots_data.push((addr, snaps));
@@ -1319,17 +1198,10 @@ impl BanquetteActor {
     }
 
     fn op_subscribe_notify(&self, user: Option<UserId>) -> Result<NotifyReceiver, BanquetteError> {
-        self.read_cache(|cache| {
-            cache.require_r_auth_read(user)?;
-            Ok::<_, BanquetteError>(())
-        })?;
+        read_unpoisoned(&self.cache).require_r_auth(user, false)?;
 
         if let Some(uid) = user {
-            let mut guard = self
-                .active_counts
-                .lock()
-                .unwrap_or_else(|poisoned| poisoned.into_inner());
-            *guard.entry(uid).or_insert(0) += 1;
+            *lock_unpoisoned(&self.active_counts).entry(uid).or_insert(0) += 1;
         }
 
         Ok(NotifyReceiver {
@@ -1341,18 +1213,12 @@ impl BanquetteActor {
     }
 
     fn op_members_list(&self, user: Option<UserId>) -> Result<Vec<RoomMember>, BanquetteError> {
-        self.read_cache(|cache| {
-            cache.require_r_auth_read(user)?;
-            Ok::<_, BanquetteError>(())
-        })?;
+        read_unpoisoned(&self.cache).require_r_auth(user, false)?;
 
-        let active_set: BTreeSet<UserId> = {
-            let guard = self
-                .active_counts
-                .lock()
-                .unwrap_or_else(|poisoned| poisoned.into_inner());
-            guard.keys().copied().collect()
-        };
+        let active_set: BTreeSet<UserId> = lock_unpoisoned(&self.active_counts)
+            .keys()
+            .copied()
+            .collect();
 
         let mut all_ids = self.members.clone();
         all_ids.extend(active_set.iter().copied());
@@ -1386,14 +1252,12 @@ fn compute_delta_size(set: &BTreeMap<String, Vec<u8>>, delete: &[String]) -> usi
 fn inject_creator_ownership(body: &str, uid: UserId) -> Result<String, BanquetteError> {
     let mut val: toml::Value = toml::from_str(body)
         .map_err(|e| BanquetteError::BadRequest(format!("invalid TOML: {e}")))?;
-    let root = val
+    let auth = val
         .as_table_mut()
-        .ok_or_else(|| BanquetteError::BadRequest("manifest root must be a table".into()))?;
-    let meta = root
+        .ok_or_else(|| BanquetteError::BadRequest("manifest root must be a table".into()))?
         .get_mut("meta")
         .and_then(toml::Value::as_table_mut)
-        .ok_or_else(|| BanquetteError::BadRequest("missing [meta] table".into()))?;
-    let auth = meta
+        .ok_or_else(|| BanquetteError::BadRequest("missing [meta] table".into()))?
         .get_mut("auth")
         .and_then(toml::Value::as_table_mut)
         .ok_or_else(|| BanquetteError::BadRequest("missing [meta.auth] table".into()))?;

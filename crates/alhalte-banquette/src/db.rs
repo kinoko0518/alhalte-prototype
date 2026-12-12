@@ -12,6 +12,7 @@ use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
 use rusqlite::{Connection, OptionalExtension, Transaction, params};
 use serde::Deserialize;
+use serde::de::DeserializeOwned;
 use zip::ZipArchive;
 
 use crate::error::BanquetteError;
@@ -134,10 +135,11 @@ pub(crate) fn load_all_manifests(
     let mut stmt = conn
         .prepare("SELECT manifest_id, timestamp, body FROM manifests ORDER BY manifest_id ASC")?;
     let rows = stmt.query_map([], |row| {
-        let id_i64: i64 = row.get(0)?;
-        let timestamp: i64 = row.get(1)?;
-        let body: String = row.get(2)?;
-        Ok((id_i64, timestamp, body))
+        Ok((
+            row.get::<_, i64>(0)?,
+            row.get::<_, i64>(1)?,
+            row.get::<_, String>(2)?,
+        ))
     })?;
 
     let mut out = Vec::new();
@@ -158,40 +160,6 @@ pub(crate) fn load_all_manifests(
         ));
     }
     Ok(out)
-}
-
-/// Writes all dirty state mutations into an active SQLite transaction.
-pub(crate) fn write_dirty_to_tx(
-    tx: &Transaction<'_>,
-    dirty: &DirtyStates,
-) -> Result<(), BanquetteError> {
-    if dirty.is_empty() {
-        return Ok(());
-    }
-    let mut upsert_stmt = tx.prepare_cached(
-        "INSERT INTO states (manifest_id, state_id, key, value)
-         VALUES (?1, ?2, ?3, ?4)
-         ON CONFLICT(manifest_id, state_id, key) DO UPDATE SET value = excluded.value",
-    )?;
-    let mut delete_stmt = tx.prepare_cached(
-        "DELETE FROM states WHERE manifest_id = ?1 AND state_id = ?2 AND key = ?3",
-    )?;
-
-    for (&addr, changes) in dirty {
-        let m_id = i64::from(addr.manifest_id().0);
-        let s_id = i64::from(addr.local_id());
-        for (key, val_opt) in changes {
-            match val_opt {
-                Some(val) => {
-                    upsert_stmt.execute(params![m_id, s_id, key.as_bytes(), val.as_slice()])?;
-                }
-                None => {
-                    delete_stmt.execute(params![m_id, s_id, key.as_bytes()])?;
-                }
-            }
-        }
-    }
-    Ok(())
 }
 
 /// Writes a single state's dirty mutations into an active SQLite transaction.
@@ -227,6 +195,32 @@ pub(crate) fn write_single_state_dirty_to_tx(
     Ok(())
 }
 
+/// Writes all dirty state mutations into an active SQLite transaction.
+pub(crate) fn write_dirty_to_tx(
+    tx: &Transaction<'_>,
+    dirty: &DirtyStates,
+) -> Result<(), BanquetteError> {
+    for (&addr, changes) in dirty {
+        write_single_state_dirty_to_tx(tx, addr, changes)?;
+    }
+    Ok(())
+}
+
+/// Runs `op` inside a SQLite transaction that piggybacks all pending dirty state writes,
+/// clearing `dirty` upon commit.
+fn with_piggyback_tx<T>(
+    conn: &mut Connection,
+    dirty: &mut DirtyStates,
+    op: impl FnOnce(&Transaction<'_>) -> Result<T, BanquetteError>,
+) -> Result<T, BanquetteError> {
+    let tx = conn.transaction()?;
+    write_dirty_to_tx(&tx, dirty)?;
+    let out = op(&tx)?;
+    tx.commit()?;
+    dirty.clear();
+    Ok(out)
+}
+
 /// Flushes all dirty states in a dedicated transaction and clears the dirty buffer on commit.
 pub(crate) fn flush_all_dirty(
     conn: &mut Connection,
@@ -235,11 +229,7 @@ pub(crate) fn flush_all_dirty(
     if dirty.is_empty() {
         return Ok(());
     }
-    let tx = conn.transaction()?;
-    write_dirty_to_tx(&tx, dirty)?;
-    tx.commit()?;
-    dirty.clear();
-    Ok(())
+    with_piggyback_tx(conn, dirty, |_| Ok(()))
 }
 
 /// Flushes a single state's dirty entries (if any) and removes it from the dirty buffer.
@@ -262,42 +252,29 @@ pub(crate) fn flush_single_state(
     Ok(())
 }
 
-/// Inserts a newly created manifest and piggybacks any dirty state flush in the same transaction.
-pub(crate) fn insert_manifest_with_piggyback(
+/// Inserts or updates a manifest and piggybacks any dirty state flush in the same transaction.
+pub(crate) fn save_manifest_with_piggyback(
     conn: &mut Connection,
     dirty: &mut DirtyStates,
     manifest_id: ManifestId,
     timestamp: i64,
     body: &str,
+    is_new: bool,
 ) -> Result<(), BanquetteError> {
-    let tx = conn.transaction()?;
-    write_dirty_to_tx(&tx, dirty)?;
-    tx.execute(
-        "INSERT INTO manifests (manifest_id, timestamp, body) VALUES (?1, ?2, ?3)",
-        params![i64::from(manifest_id.0), timestamp, body],
-    )?;
-    tx.commit()?;
-    dirty.clear();
-    Ok(())
-}
-
-/// Updates an existing manifest and piggybacks any dirty state flush in the same transaction.
-pub(crate) fn update_manifest_with_piggyback(
-    conn: &mut Connection,
-    dirty: &mut DirtyStates,
-    manifest_id: ManifestId,
-    timestamp: i64,
-    body: &str,
-) -> Result<(), BanquetteError> {
-    let tx = conn.transaction()?;
-    write_dirty_to_tx(&tx, dirty)?;
-    tx.execute(
-        "UPDATE manifests SET timestamp = ?1, body = ?2 WHERE manifest_id = ?3",
-        params![timestamp, body, i64::from(manifest_id.0)],
-    )?;
-    tx.commit()?;
-    dirty.clear();
-    Ok(())
+    with_piggyback_tx(conn, dirty, |tx| {
+        if is_new {
+            tx.execute(
+                "INSERT INTO manifests (manifest_id, timestamp, body) VALUES (?1, ?2, ?3)",
+                params![i64::from(manifest_id.0), timestamp, body],
+            )?;
+        } else {
+            tx.execute(
+                "UPDATE manifests SET timestamp = ?1, body = ?2 WHERE manifest_id = ?3",
+                params![timestamp, body, i64::from(manifest_id.0)],
+            )?;
+        }
+        Ok(())
+    })
 }
 
 /// Returns `(max_seq, total_payload_bytes)` for a channel.
@@ -335,24 +312,22 @@ pub(crate) fn append_message_with_piggyback(
         Some(ref uid) => uid.as_bytes().as_slice(),
         None => &[],
     };
-    let tx = conn.transaction()?;
-    write_dirty_to_tx(&tx, dirty)?;
-    tx.execute(
-        "INSERT INTO messages (manifest_id, channel_id, seq, timestamp, entropy, account_id, payload)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
-        params![
-            i64::from(addr.manifest_id().0),
-            i64::from(addr.local_id()),
-            i64::from(seq),
-            timestamp,
-            entropy.as_bytes().as_slice(),
-            account_blob,
-            payload,
-        ],
-    )?;
-    tx.commit()?;
-    dirty.clear();
-    Ok(())
+    with_piggyback_tx(conn, dirty, |tx| {
+        tx.execute(
+            "INSERT INTO messages (manifest_id, channel_id, seq, timestamp, entropy, account_id, payload)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+            params![
+                i64::from(addr.manifest_id().0),
+                i64::from(addr.local_id()),
+                i64::from(seq),
+                timestamp,
+                entropy.as_bytes().as_slice(),
+                account_blob,
+                payload,
+            ],
+        )?;
+        Ok(())
+    })
 }
 
 /// Fetches channel messages with `seq > after_seq` ordered by `seq ASC`.
@@ -377,12 +352,13 @@ pub(crate) fn catchup_messages(
             i64::from(after_seq)
         ],
         |row| {
-            let seq_i64: i64 = row.get(0)?;
-            let timestamp: i64 = row.get(1)?;
-            let entropy_blob: Vec<u8> = row.get(2)?;
-            let account_blob: Vec<u8> = row.get(3)?;
-            let payload: Vec<u8> = row.get(4)?;
-            Ok((seq_i64, timestamp, entropy_blob, account_blob, payload))
+            Ok((
+                row.get::<_, i64>(0)?,
+                row.get::<_, i64>(1)?,
+                row.get::<_, Vec<u8>>(2)?,
+                row.get::<_, Vec<u8>>(3)?,
+                row.get::<_, Vec<u8>>(4)?,
+            ))
         },
     )?;
 
@@ -419,11 +395,7 @@ pub(crate) fn read_committed_state(
         .prepare_cached("SELECT key, value FROM states WHERE manifest_id = ?1 AND state_id = ?2")?;
     let rows = stmt.query_map(
         params![i64::from(addr.manifest_id().0), i64::from(addr.local_id())],
-        |row| {
-            let k: Vec<u8> = row.get(0)?;
-            let v: Vec<u8> = row.get(1)?;
-            Ok((k, v))
-        },
+        |row| Ok((row.get::<_, Vec<u8>>(0)?, row.get::<_, Vec<u8>>(1)?)),
     )?;
 
     let mut map = BTreeMap::new();
@@ -460,6 +432,33 @@ pub(crate) fn read_committed_state_keys(
     Ok(keys)
 }
 
+fn insert_snapshot_rows(
+    tx: &Transaction<'_>,
+    addr: Address64,
+    snap_i64: i64,
+    entries: &BTreeMap<String, Vec<u8>>,
+) -> Result<(), BanquetteError> {
+    let m_id = i64::from(addr.manifest_id().0);
+    let s_id = i64::from(addr.local_id());
+    let mut stmt = tx.prepare_cached(
+        "INSERT INTO snapshot (manifest_id, state_id, snap, key, value) VALUES (?1, ?2, ?3, ?4, ?5)",
+    )?;
+    if entries.is_empty() {
+        stmt.execute(params![
+            m_id,
+            s_id,
+            snap_i64,
+            EMPTY_SNAPSHOT_SENTINEL,
+            b"".as_slice(),
+        ])?;
+    } else {
+        for (k, v) in entries {
+            stmt.execute(params![m_id, s_id, snap_i64, k.as_bytes(), v.as_slice()])?;
+        }
+    }
+    Ok(())
+}
+
 /// Resolves requested `keys` from committed `states`, deduplicates against the latest
 /// snapshot, checks `snapshot_limit`, and inserts a new snapshot row set if needed.
 pub(crate) fn take_snapshot(
@@ -492,7 +491,7 @@ pub(crate) fn take_snapshot(
         .flatten();
 
     if let Some(prev_snap_i64) = prev_snap_opt {
-        let prev_entries = read_snapshot_entries(conn, addr, prev_snap_i64)?;
+        let prev_entries = read_snapshot_entries(conn, addr, prev_snap_i64)?.unwrap_or_default();
         if prev_entries == resolved {
             let prev_snap = u64::try_from(prev_snap_i64).map_err(|_| {
                 BanquetteError::BadRequest(format!("invalid snapshot id in db: {prev_snap_i64}"))
@@ -525,34 +524,17 @@ pub(crate) fn take_snapshot(
         .map_err(|_| BanquetteError::LimitExceeded("snapshot sequence exceeds i64::MAX".into()))?;
 
     let tx = conn.transaction()?;
-    if resolved.is_empty() {
-        tx.execute(
-            "INSERT INTO snapshot (manifest_id, state_id, snap, key, value) VALUES (?1, ?2, ?3, ?4, ?5)",
-            params![m_id, s_id, new_snap_i64, EMPTY_SNAPSHOT_SENTINEL, b"".as_slice()],
-        )?;
-    } else {
-        let mut stmt = tx.prepare_cached(
-            "INSERT INTO snapshot (manifest_id, state_id, snap, key, value) VALUES (?1, ?2, ?3, ?4, ?5)",
-        )?;
-        for (k, v) in &resolved {
-            stmt.execute(params![
-                m_id,
-                s_id,
-                new_snap_i64,
-                k.as_bytes(),
-                v.as_slice()
-            ])?;
-        }
-    }
+    insert_snapshot_rows(&tx, addr, new_snap_i64, &resolved)?;
     tx.commit()?;
     Ok(new_snap)
 }
 
+/// Reads entries for a single snapshot, returning `Ok(None)` if no rows exist for `snap_i64`.
 fn read_snapshot_entries(
     conn: &Connection,
     addr: Address64,
     snap_i64: i64,
-) -> Result<BTreeMap<String, Vec<u8>>, BanquetteError> {
+) -> Result<Option<BTreeMap<String, Vec<u8>>>, BanquetteError> {
     let mut stmt = conn.prepare_cached(
         "SELECT key, value FROM snapshot WHERE manifest_id = ?1 AND state_id = ?2 AND snap = ?3",
     )?;
@@ -562,15 +544,13 @@ fn read_snapshot_entries(
             i64::from(addr.local_id()),
             snap_i64
         ],
-        |row| {
-            let k: Vec<u8> = row.get(0)?;
-            let v: Vec<u8> = row.get(1)?;
-            Ok((k, v))
-        },
+        |row| Ok((row.get::<_, Vec<u8>>(0)?, row.get::<_, Vec<u8>>(1)?)),
     )?;
 
+    let mut found = false;
     let mut map = BTreeMap::new();
     for row in rows {
+        found = true;
         let (k, v) = row?;
         if k == EMPTY_SNAPSHOT_SENTINEL {
             continue;
@@ -580,7 +560,7 @@ fn read_snapshot_entries(
         })?;
         map.insert(key_str, v);
     }
-    Ok(map)
+    Ok(found.then_some(map))
 }
 
 /// Fetches requested snapshots for a state, skipping nonexistent snapshot numbers.
@@ -589,8 +569,6 @@ pub(crate) fn get_snapshots(
     addr: Address64,
     snaps: Vec<u64>,
 ) -> Result<Vec<SnapshotRecord>, BanquetteError> {
-    let m_id = i64::from(addr.manifest_id().0);
-    let s_id = i64::from(addr.local_id());
     let mut out = Vec::new();
     let mut seen = HashSet::new();
 
@@ -601,30 +579,7 @@ pub(crate) fn get_snapshots(
         let Ok(snap_i64) = i64::try_from(snap) else {
             continue;
         };
-        let mut stmt = conn.prepare_cached(
-            "SELECT key, value FROM snapshot
-             WHERE manifest_id = ?1 AND state_id = ?2 AND snap = ?3",
-        )?;
-        let rows = stmt.query_map(params![m_id, s_id, snap_i64], |row| {
-            let k: Vec<u8> = row.get(0)?;
-            let v: Vec<u8> = row.get(1)?;
-            Ok((k, v))
-        })?;
-
-        let mut found = false;
-        let mut entries = BTreeMap::new();
-        for row in rows {
-            found = true;
-            let (k, v) = row?;
-            if k == EMPTY_SNAPSHOT_SENTINEL {
-                continue;
-            }
-            let key_str = String::from_utf8(k).map_err(|e| {
-                BanquetteError::BadRequest(format!("non-UTF8 snapshot key in database: {e}"))
-            })?;
-            entries.insert(key_str, v);
-        }
-        if found {
+        if let Some(entries) = read_snapshot_entries(conn, addr, snap_i64)? {
             out.push(SnapshotRecord { snap, entries });
         }
     }
@@ -644,10 +599,11 @@ pub(crate) fn read_all_snapshots(
          ORDER BY snap ASC, key ASC",
     )?;
     let rows = stmt.query_map(params![m_id, s_id], |row| {
-        let snap_i64: i64 = row.get(0)?;
-        let k: Vec<u8> = row.get(1)?;
-        let v: Vec<u8> = row.get(2)?;
-        Ok((snap_i64, k, v))
+        Ok((
+            row.get::<_, i64>(0)?,
+            row.get::<_, Vec<u8>>(1)?,
+            row.get::<_, Vec<u8>>(2)?,
+        ))
     })?;
 
     let mut by_snap: BTreeMap<u64, BTreeMap<String, Vec<u8>>> = BTreeMap::new();
@@ -775,18 +731,11 @@ fn delete_orphaned_pairs(
 }
 
 #[derive(Deserialize)]
-#[serde(untagged)]
-enum BackupStateValue {
-    Bytes(Vec<u8>),
-    Str(String),
-}
-
-#[derive(Deserialize)]
 struct BackupStateFile {
     #[serde(default)]
     address: Option<String>,
     #[serde(default)]
-    entries: BTreeMap<String, BackupStateValue>,
+    entries: BTreeMap<String, String>,
     #[serde(default)]
     entries_b64: BTreeMap<String, String>,
 }
@@ -854,19 +803,16 @@ fn read_zip_entry_utf8<R: Read>(
     })
 }
 
-fn decode_state_entries(
-    file: BackupStateFile,
+fn decode_utf8_and_b64_entries(
+    entries: BTreeMap<String, String>,
+    entries_b64: BTreeMap<String, String>,
     entry_name: &str,
 ) -> Result<BTreeMap<String, Vec<u8>>, BanquetteError> {
     let mut out = BTreeMap::new();
-    for (k, v) in file.entries {
-        let bytes = match v {
-            BackupStateValue::Bytes(b) => b,
-            BackupStateValue::Str(s) => s.into_bytes(),
-        };
-        out.insert(k, bytes);
+    for (k, v) in entries {
+        out.insert(k, v.into_bytes());
     }
-    for (k, b64) in file.entries_b64 {
+    for (k, b64) in entries_b64 {
         if out.contains_key(&k) {
             return Err(BanquetteError::BadRequest(format!(
                 "duplicate key '{k}' in entries and entries_b64 in '{entry_name}'"
@@ -882,37 +828,91 @@ fn decode_state_entries(
     Ok(out)
 }
 
-fn decode_snapshot_entries(
-    entries: BTreeMap<String, String>,
-    entries_b64: BTreeMap<String, String>,
-    entry_name: &str,
-) -> Result<BTreeMap<String, Vec<u8>>, BanquetteError> {
-    let mut out = BTreeMap::new();
-    for (k, v) in entries {
-        out.insert(k, v.into_bytes());
-    }
-    for (k, b64) in entries_b64 {
-        if out.contains_key(&k) {
-            return Err(BanquetteError::BadRequest(format!(
-                "duplicate key '{k}' in snapshot entries and entries_b64 in '{entry_name}'"
-            )));
-        }
-        let decoded = STANDARD.decode(b64.trim()).map_err(|e| {
-            BanquetteError::BadRequest(format!(
-                "invalid base64 for snapshot key '{k}' in '{entry_name}': {e}"
-            ))
-        })?;
-        out.insert(k, decoded);
-    }
-    Ok(out)
+/// Best-effort removes a SQLite database file along with its `-wal` and `-shm` sidecar files.
+pub fn remove_sqlite_files(db_path: &Path) {
+    let _ = std::fs::remove_file(db_path);
+    let _ = std::fs::remove_file(db_path.with_extension("db-wal"));
+    let _ = std::fs::remove_file(db_path.with_extension("db-shm"));
 }
 
-fn remove_sqlite_files(db_path: &Path) {
-    let _ = std::fs::remove_file(db_path);
-    let wal_path = db_path.with_extension("db-wal");
-    let shm_path = db_path.with_extension("db-shm");
-    let _ = std::fs::remove_file(wal_path);
-    let _ = std::fs::remove_file(shm_path);
+#[allow(clippy::too_many_arguments)]
+fn insert_zip_addr_entry<R: Read>(
+    dest: &mut BTreeMap<Address64, (String, String)>,
+    kind: &str,
+    stem: &str,
+    name: String,
+    file: R,
+    declared_size: u64,
+    limit: usize,
+    total_read: &mut usize,
+    max_total_bytes: usize,
+) -> Result<(), BanquetteError> {
+    if !is_fixed_lower_hex(stem, 16) {
+        return Err(BanquetteError::BadRequest(format!(
+            "invalid {kind} filename '{name}'"
+        )));
+    }
+    let addr: Address64 = stem.parse()?;
+    if dest.contains_key(&addr) {
+        return Err(BanquetteError::BadRequest(format!(
+            "duplicate {kind} entry '{name}'"
+        )));
+    }
+    let body = read_zip_entry_utf8(
+        file,
+        declared_size,
+        limit,
+        total_read,
+        max_total_bytes,
+        &name,
+    )?;
+    dest.insert(addr, (name, body));
+    Ok(())
+}
+
+fn parse_declared_zip_toml<T: DeserializeOwned>(
+    manifests: &BTreeMap<ManifestId, (String, ManifestDoc)>,
+    addr: Address64,
+    entry_name: &str,
+    body: &str,
+    kind: &str,
+    is_channel: bool,
+) -> Result<T, BanquetteError> {
+    let (_, doc) = manifests.get(&addr.manifest_id()).ok_or_else(|| {
+        BanquetteError::BadRequest(format!(
+            "{kind} '{entry_name}' references undeclared manifest {}",
+            addr.manifest_id()
+        ))
+    })?;
+    let declared = if is_channel {
+        doc.find_channel(addr.local_id()).is_some()
+    } else {
+        doc.find_state(addr.local_id()).is_some()
+    };
+    if !declared {
+        return Err(BanquetteError::BadRequest(format!(
+            "{kind} {addr} in '{entry_name}' is not declared in manifest {}",
+            addr.manifest_id()
+        )));
+    }
+    toml::from_str(body)
+        .map_err(|e| BanquetteError::BadRequest(format!("invalid TOML in '{entry_name}': {e}")))
+}
+
+fn check_declared_address(
+    declared: Option<&str>,
+    addr: Address64,
+    entry_name: &str,
+    kind: &str,
+) -> Result<(), BanquetteError> {
+    if let Some(declared_addr) = declared
+        && declared_addr != addr.to_hex()
+    {
+        return Err(BanquetteError::BadRequest(format!(
+            "{kind} address mismatch in '{entry_name}': {declared_addr} != {addr}"
+        )));
+    }
+    Ok(())
 }
 
 /// Imports a room backup or template ZIP archive (Stored or Deflated) into a newly created
@@ -975,12 +975,11 @@ pub fn import_room_zip(
         if file.is_dir() || name.ends_with('/') || name == "account.toml" {
             continue;
         }
-
         let declared_size = file.size();
 
         if let Some(stem) = name
             .strip_prefix("manifests/")
-            .and_then(|rest| rest.strip_suffix(".toml"))
+            .and_then(|r| r.strip_suffix(".toml"))
         {
             if !is_fixed_lower_hex(stem, 8) {
                 return Err(BanquetteError::BadRequest(format!(
@@ -1005,76 +1004,52 @@ pub fn import_room_zip(
             manifests.insert(manifest_id, (body, doc));
         } else if let Some(stem) = name
             .strip_prefix("states/")
-            .and_then(|rest| rest.strip_suffix(".toml"))
+            .and_then(|r| r.strip_suffix(".toml"))
         {
-            if !is_fixed_lower_hex(stem, 16) {
-                return Err(BanquetteError::BadRequest(format!(
-                    "invalid state filename '{name}'"
-                )));
-            }
-            let addr: Address64 = stem.parse()?;
-            if raw_states.contains_key(&addr) {
-                return Err(BanquetteError::BadRequest(format!(
-                    "duplicate state entry '{name}'"
-                )));
-            }
-            let body = read_zip_entry_utf8(
+            let stem = stem.to_string();
+            insert_zip_addr_entry(
+                &mut raw_states,
+                "state",
+                &stem,
+                name,
                 file,
                 declared_size,
                 state_toml_limit,
                 &mut total_read,
                 max_total_bytes,
-                &name,
             )?;
-            raw_states.insert(addr, (name, body));
         } else if let Some(stem) = name
             .strip_prefix("channels/")
-            .and_then(|rest| rest.strip_suffix(".toml"))
+            .and_then(|r| r.strip_suffix(".toml"))
         {
-            if !is_fixed_lower_hex(stem, 16) {
-                return Err(BanquetteError::BadRequest(format!(
-                    "invalid channel filename '{name}'"
-                )));
-            }
-            let addr: Address64 = stem.parse()?;
-            if raw_channels.contains_key(&addr) {
-                return Err(BanquetteError::BadRequest(format!(
-                    "duplicate channel entry '{name}'"
-                )));
-            }
-            let body = read_zip_entry_utf8(
+            let stem = stem.to_string();
+            insert_zip_addr_entry(
+                &mut raw_channels,
+                "channel",
+                &stem,
+                name,
                 file,
                 declared_size,
                 channel_toml_limit,
                 &mut total_read,
                 max_total_bytes,
-                &name,
             )?;
-            raw_channels.insert(addr, (name, body));
         } else if let Some(stem) = name
             .strip_prefix("snapshots/")
-            .and_then(|rest| rest.strip_suffix(".toml"))
+            .and_then(|r| r.strip_suffix(".toml"))
         {
-            if !is_fixed_lower_hex(stem, 16) {
-                return Err(BanquetteError::BadRequest(format!(
-                    "invalid snapshot filename '{name}'"
-                )));
-            }
-            let addr: Address64 = stem.parse()?;
-            if raw_snapshots.contains_key(&addr) {
-                return Err(BanquetteError::BadRequest(format!(
-                    "duplicate snapshot entry '{name}'"
-                )));
-            }
-            let body = read_zip_entry_utf8(
+            let stem = stem.to_string();
+            insert_zip_addr_entry(
+                &mut raw_snapshots,
+                "snapshot",
+                &stem,
+                name,
                 file,
                 declared_size,
                 snapshot_toml_limit,
                 &mut total_read,
                 max_total_bytes,
-                &name,
             )?;
-            raw_snapshots.insert(addr, (name, body));
         } else {
             return Err(BanquetteError::BadRequest(format!(
                 "unexpected ZIP entry '{name}'"
@@ -1106,29 +1081,10 @@ pub fn import_room_zip(
 
     let mut parsed_states: BTreeMap<Address64, BTreeMap<String, Vec<u8>>> = BTreeMap::new();
     for (addr, (entry_name, body)) in raw_states {
-        let (_, doc) = manifests.get(&addr.manifest_id()).ok_or_else(|| {
-            BanquetteError::BadRequest(format!(
-                "state '{entry_name}' references undeclared manifest {}",
-                addr.manifest_id()
-            ))
-        })?;
-        if doc.find_state(addr.local_id()).is_none() {
-            return Err(BanquetteError::BadRequest(format!(
-                "state {addr} in '{entry_name}' is not declared in manifest {}",
-                addr.manifest_id()
-            )));
-        }
-        let parsed: BackupStateFile = toml::from_str(&body).map_err(|e| {
-            BanquetteError::BadRequest(format!("invalid TOML in '{entry_name}': {e}"))
-        })?;
-        if let Some(ref declared_addr) = parsed.address
-            && *declared_addr != addr.to_hex()
-        {
-            return Err(BanquetteError::BadRequest(format!(
-                "state address mismatch in '{entry_name}': {declared_addr} != {addr}"
-            )));
-        }
-        let entries = decode_state_entries(parsed, &entry_name)?;
+        let parsed: BackupStateFile =
+            parse_declared_zip_toml(&manifests, addr, &entry_name, &body, "state", false)?;
+        check_declared_address(parsed.address.as_deref(), addr, &entry_name, "state")?;
+        let entries = decode_utf8_and_b64_entries(parsed.entries, parsed.entries_b64, &entry_name)?;
         if entries.len() > config.state.kv_limit {
             return Err(BanquetteError::LimitExceeded(format!(
                 "state {addr} key count {} exceeds kv-limit {}",
@@ -1143,28 +1099,9 @@ pub fn import_room_zip(
     let mut parsed_channels: BTreeMap<Address64, Vec<ChannelMessage>> = BTreeMap::new();
     let mut total_messages: usize = 0;
     for (addr, (entry_name, body)) in raw_channels {
-        let (_, doc) = manifests.get(&addr.manifest_id()).ok_or_else(|| {
-            BanquetteError::BadRequest(format!(
-                "channel '{entry_name}' references undeclared manifest {}",
-                addr.manifest_id()
-            ))
-        })?;
-        if doc.find_channel(addr.local_id()).is_none() {
-            return Err(BanquetteError::BadRequest(format!(
-                "channel {addr} in '{entry_name}' is not declared in manifest {}",
-                addr.manifest_id()
-            )));
-        }
-        let parsed: BackupChannelFile = toml::from_str(&body).map_err(|e| {
-            BanquetteError::BadRequest(format!("invalid TOML in '{entry_name}': {e}"))
-        })?;
-        if let Some(ref declared_addr) = parsed.address
-            && *declared_addr != addr.to_hex()
-        {
-            return Err(BanquetteError::BadRequest(format!(
-                "channel address mismatch in '{entry_name}': {declared_addr} != {addr}"
-            )));
-        }
+        let parsed: BackupChannelFile =
+            parse_declared_zip_toml(&manifests, addr, &entry_name, &body, "channel", true)?;
+        check_declared_address(parsed.address.as_deref(), addr, &entry_name, "channel")?;
         let mut channel_bytes: usize = 0;
         let mut seen_seqs = HashSet::with_capacity(parsed.messages.len());
         for msg in &parsed.messages {
@@ -1196,20 +1133,8 @@ pub fn import_room_zip(
     let mut parsed_snapshots: BTreeMap<Address64, Vec<SnapshotRecord>> = BTreeMap::new();
     let mut total_snapshots: usize = 0;
     for (addr, (entry_name, body)) in raw_snapshots {
-        let (_, doc) = manifests.get(&addr.manifest_id()).ok_or_else(|| {
-            BanquetteError::BadRequest(format!(
-                "snapshot '{entry_name}' references undeclared manifest {}",
-                addr.manifest_id()
-            ))
-        })?;
-        if doc.find_state(addr.local_id()).is_none() {
-            return Err(BanquetteError::BadRequest(format!(
-                "snapshot {addr} in '{entry_name}' references undeclared state"
-            )));
-        }
-        let parsed: BackupSnapshotFile = toml::from_str(&body).map_err(|e| {
-            BanquetteError::BadRequest(format!("invalid TOML in '{entry_name}': {e}"))
-        })?;
+        let parsed: BackupSnapshotFile =
+            parse_declared_zip_toml(&manifests, addr, &entry_name, &body, "snapshot", false)?;
         if parsed.snapshots.len() > config.state.snapshot_limit {
             return Err(BanquetteError::LimitExceeded(format!(
                 "state {addr} snapshot count {} exceeds snapshot-limit {}",
@@ -1232,7 +1157,7 @@ pub fn import_room_zip(
                     item.snap
                 )));
             }
-            let entries = decode_snapshot_entries(item.entries, item.entries_b64, &entry_name)?;
+            let entries = decode_utf8_and_b64_entries(item.entries, item.entries_b64, &entry_name)?;
             recs.push(SnapshotRecord {
                 snap: item.snap,
                 entries,
@@ -1303,38 +1228,12 @@ pub fn import_room_zip(
             }
         }
 
-        {
-            let mut snap_stmt = tx.prepare_cached(
-                "INSERT INTO snapshot (manifest_id, state_id, snap, key, value)
-                 VALUES (?1, ?2, ?3, ?4, ?5)",
-            )?;
-            for (addr, recs) in &parsed_snapshots {
-                let m_id = i64::from(addr.manifest_id().0);
-                let s_id = i64::from(addr.local_id());
-                for rec in recs {
-                    let snap_i64 = i64::try_from(rec.snap).map_err(|_| {
-                        BanquetteError::BadRequest(format!("snapshot id {} out of range", rec.snap))
-                    })?;
-                    if rec.entries.is_empty() {
-                        snap_stmt.execute(params![
-                            m_id,
-                            s_id,
-                            snap_i64,
-                            EMPTY_SNAPSHOT_SENTINEL,
-                            b"".as_slice(),
-                        ])?;
-                    } else {
-                        for (k, v) in &rec.entries {
-                            snap_stmt.execute(params![
-                                m_id,
-                                s_id,
-                                snap_i64,
-                                k.as_bytes(),
-                                v.as_slice(),
-                            ])?;
-                        }
-                    }
-                }
+        for (&addr, recs) in &parsed_snapshots {
+            for rec in recs {
+                let snap_i64 = i64::try_from(rec.snap).map_err(|_| {
+                    BanquetteError::BadRequest(format!("snapshot id {} out of range", rec.snap))
+                })?;
+                insert_snapshot_rows(&tx, addr, snap_i64, &rec.entries)?;
             }
         }
 

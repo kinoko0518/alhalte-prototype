@@ -6,7 +6,7 @@ use alhalte_core::{Address64, Entropy, Head96, ManifestId, UserId};
 use serde::{Deserialize, Serialize};
 
 /// Stored manifest entry returned by `manifest_list`.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ManifestRecord {
     /// 32-bit manifest identifier (`0` is `/`).
     pub manifest_id: ManifestId,
@@ -17,7 +17,7 @@ pub struct ManifestRecord {
 }
 
 /// Result returned by `channel_append`.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AppendResult {
     /// 96-bit head `(manifest_id, channel_id, seq)` of the appended message.
     pub head: Head96,
