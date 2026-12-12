@@ -517,11 +517,11 @@ export class AlhalteApi {
         seq: toNumber(m.seq),
         timestamp: toNumber(m.timestamp),
         entropy: String(m.entropy ?? ''),
-        payload_b64: String(m.payload_b64 ?? ''),
       };
       const accountId = toOptionalString(m.account_id);
       if (accountId !== undefined) item.account_id = accountId;
       if (typeof m.payload === 'string') item.payload = m.payload;
+      if (typeof m.payload_b64 === 'string') item.payload_b64 = m.payload_b64;
       return item;
     });
   }

@@ -9,7 +9,6 @@
 </script>
 
 <script lang="ts">
-  import { parse as parseToml } from "smol-toml";
   import {
     Button,
     Card,
@@ -25,7 +24,6 @@
   import { convertCcfoliaCharacter } from "../../lib/orfevre";
   import { resolveAssetUrl } from "../../lib/resolvers";
   import { BINDING_CHARACTER_STATUS } from "../../lib/roomAuth";
-  import { parseCcfoliaProfileToml } from "../../lib/roomParsers";
   import type { RoomStore } from "../../lib/roomStore.svelte";
   import type {
     CharacterEmotionEntry,
@@ -194,70 +192,27 @@
       const converted = await convertCcfoliaCharacter(trimmed);
       name = converted.name;
       hideStatus = converted.hide_status;
-
-      const statusDoc = parseToml(converted.status_toml) as Record<
-        string,
-        unknown
-      >;
-
-      const normalizedProfile = parseCcfoliaProfileToml(
-        converted.profile_toml,
-        converted.name,
-      );
-      if (normalizedProfile.icon) icon = normalizedProfile.icon;
-      memo = normalizedProfile.memo;
-      refUrl = normalizedProfile.externalUrl;
-      chatPaletteText = normalizedProfile.chatPalette.join("\n");
-      emotionRows = normalizedProfile.faces.map((f) => ({
+      if (converted.icon_url) icon = converted.icon_url;
+      memo = converted.memo;
+      refUrl = converted.external_url;
+      chatPaletteText = converted.chat_palette.join("\n");
+      emotionRows = converted.faces.map((f) => ({
         id: rowSeq++,
         label: f.label,
-        icon: f.icon ?? f.picture ?? "",
+        icon: f.icon_url,
       }));
-
-      const argStatusRoot =
-        statusDoc.argenterie && typeof statusDoc.argenterie === "object"
-          ? (statusDoc.argenterie as Record<string, unknown>)
-          : {};
-      const stTbl =
-        argStatusRoot.status && typeof argStatusRoot.status === "object"
-          ? (argStatusRoot.status as Record<string, unknown>)
-          : {};
-      const prTbl =
-        argStatusRoot.parameter && typeof argStatusRoot.parameter === "object"
-          ? (argStatusRoot.parameter as Record<string, unknown>)
-          : {};
-
-      if (
-        typeof stTbl.initiative === "number" ||
-        typeof stTbl.initiative === "bigint"
-      ) {
-        initiativeInput = String(stTbl.initiative);
-      }
-
-      const nextStatuses: EditableStatusRow[] = [];
-      for (const [k, v] of Object.entries(stTbl)) {
-        if (k === "initiative") continue;
-        if (v && typeof v === "object" && !Array.isArray(v)) {
-          const obj = v as Record<string, unknown>;
-          nextStatuses.push({
-            id: rowSeq++,
-            label: k,
-            value: obj.value !== undefined ? String(obj.value) : "0",
-            max: obj.max !== undefined ? String(obj.max) : "",
-          });
-        }
-      }
-      statusRows = nextStatuses;
-
-      const nextParams: EditableParamRow[] = [];
-      for (const [k, v] of Object.entries(prTbl)) {
-        nextParams.push({
-          id: rowSeq++,
-          label: k,
-          value: v !== undefined && v !== null ? String(v) : "",
-        });
-      }
-      paramRows = nextParams;
+      initiativeInput = String(converted.initiative);
+      statusRows = converted.statuses.map((s) => ({
+        id: rowSeq++,
+        label: s.label,
+        value: s.value,
+        max: s.max ?? "",
+      }));
+      paramRows = converted.params.map((p) => ({
+        id: rowSeq++,
+        label: p.label,
+        value: p.value,
+      }));
 
       showCcfoliaPaste = false;
       ccfoliaStatus = `「${converted.name}」のデータを取り込みました`;

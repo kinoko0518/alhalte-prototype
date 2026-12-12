@@ -401,16 +401,6 @@ export interface ParsedCharacterProfile {
   emotions: CharacterEmotionEntry[];
 }
 
-/** Normalized character profile extracted from `orfevre`'s CCFOLIA TOML converter. */
-export interface ParsedCcfoliaProfile {
-  name: string;
-  icon: string;
-  memo: string;
-  externalUrl: string;
-  chatPalette: string[];
-  faces: Array<{ label: string; icon?: string; picture?: string }>;
-}
-
 /** Parsed canonical `argenterie.character.status` state fields. */
 export interface ParsedCharacterStatus {
   initiative: number | null;
@@ -457,88 +447,6 @@ export function parseCharacterProfile(
     : [];
 
   return { name, picture, icon, memo, refUrl, chatPalette, emotions };
-}
-
-/**
- * Normalizes `orfevre::convert_ccfolia_character()` TOML output
- * (`[argenterie.character]`, `[argenterie.profile]`, `[argenterie.chat-palette]`)
- * into canonical flat profile fields once at import time.
- */
-export function parseCcfoliaProfileToml(
-  profileToml: string,
-  fallbackName: string,
-): ParsedCcfoliaProfile {
-  let doc: Record<string, unknown> = {};
-  try {
-    doc = parseToml(profileToml) as Record<string, unknown>;
-  } catch {
-    doc = {};
-  }
-
-  const argRoot =
-    doc.argenterie && typeof doc.argenterie === 'object'
-      ? (doc.argenterie as Record<string, unknown>)
-      : {};
-  const charTbl =
-    argRoot.character && typeof argRoot.character === 'object'
-      ? (argRoot.character as Record<string, unknown>)
-      : {};
-  const profTbl =
-    argRoot.profile && typeof argRoot.profile === 'object'
-      ? (argRoot.profile as Record<string, unknown>)
-      : {};
-  const paletteTbl =
-    argRoot['chat-palette'] && typeof argRoot['chat-palette'] === 'object'
-      ? (argRoot['chat-palette'] as Record<string, unknown>)
-      : {};
-
-  const name =
-    typeof charTbl.name === 'string' && charTbl.name.trim() ? charTbl.name : fallbackName;
-  const icon =
-    typeof charTbl.icon_url === 'string' && charTbl.icon_url
-      ? charTbl.icon_url
-      : typeof profTbl.icon_url === 'string'
-        ? profTbl.icon_url
-        : '';
-  const memo = typeof profTbl.memo === 'string' ? profTbl.memo : '';
-  const externalUrl =
-    typeof profTbl.external_url === 'string' && profTbl.external_url
-      ? profTbl.external_url
-      : typeof charTbl.external_url === 'string'
-        ? charTbl.external_url
-        : '';
-
-  let chatPalette: string[] = [];
-  if (Array.isArray(paletteTbl.lines)) {
-    chatPalette = paletteTbl.lines.map(String).filter((l) => l.length > 0);
-  } else if (typeof paletteTbl.commands === 'string' && paletteTbl.commands.length > 0) {
-    chatPalette = paletteTbl.commands.split(/\r?\n/).filter((l) => l.length > 0);
-  }
-
-  const faces: Array<{ label: string; icon?: string; picture?: string }> = Array.isArray(
-    profTbl.faces,
-  )
-    ? profTbl.faces
-        .filter((f): f is Record<string, unknown> => Boolean(f && typeof f === 'object'))
-        .map((f) => {
-          const iconVal =
-            typeof f.icon === 'string' && f.icon
-              ? f.icon
-              : typeof f.icon_url === 'string' && f.icon_url
-                ? f.icon_url
-                : undefined;
-          const pictureVal =
-            typeof f.picture === 'string' && f.picture ? f.picture : undefined;
-          return {
-            label: String(f.label ?? ''),
-            ...(iconVal ? { icon: iconVal } : {}),
-            ...(pictureVal ? { picture: pictureVal } : {}),
-          };
-        })
-        .filter((f) => f.label.length > 0)
-    : [];
-
-  return { name, icon, memo, externalUrl, chatPalette, faces };
 }
 
 /** Builds canonical flat `argenterie.character.profile` KV entries for `state/mutate`. */

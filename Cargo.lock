@@ -179,7 +179,6 @@ dependencies = [
  "base64",
  "blake3",
  "clap",
- "hex",
  "serde",
  "serde_json",
  "tempfile",
@@ -946,7 +945,6 @@ version = "0.1.0"
 dependencies = [
  "alhalte-core",
  "apporter",
- "hex",
  "html-escape",
  "serde",
  "serde_json",

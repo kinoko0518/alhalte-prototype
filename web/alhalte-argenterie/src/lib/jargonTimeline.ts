@@ -224,7 +224,9 @@ export async function resolveChannelTimeline(
     const text =
       raw.payload !== undefined
         ? raw.payload
-        : decoder.decode(decodeBase64Bytes(raw.payload_b64));
+        : raw.payload_b64
+          ? decoder.decode(decodeBase64Bytes(raw.payload_b64))
+          : '';
     let rootTbl: Record<string, unknown> = {};
     try {
       rootTbl = parseToml(text) as Record<string, unknown>;

@@ -7,6 +7,7 @@ use std::path::Path;
 use alhalte_core::config::BanquetteConfig;
 use alhalte_core::{
     Address64, Entropy, Head96, ManifestDoc, ManifestId, UserId, default_root_manifest_toml,
+    is_fixed_lower_hex,
 };
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
@@ -764,10 +765,6 @@ struct BackupSnapshotFile {
 }
 
 const MAX_IMPORT_ZIP_ENTRIES: usize = 65_536;
-
-fn is_fixed_lower_hex(s: &str, len: usize) -> bool {
-    s.len() == len && s.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
-}
 
 fn read_zip_entry_utf8<R: Read>(
     mut file: R,

@@ -15,10 +15,10 @@ pub use assets::{
     extract_ccfolia_assets, write_extracted_assets,
 };
 pub use ccfolia::{
-    CcfoliaCharacterOutput, CcfoliaDiceResult, CcfoliaExtend, CcfoliaLogFile, CcfoliaLogMessage,
-    CcfoliaRollExtend, CcfoliaRoomTemplate, CcfoliaSceneTemplate, convert_ccfolia_character,
-    convert_ccfolia_room_zip, escape_frozen_roll_field, format_frozen_roll,
-    format_log_message_content, parse_ccfolia_log_json,
+    CcfoliaCharacterOutput, CcfoliaDiceResult, CcfoliaExtend, CcfoliaFace, CcfoliaLogFile,
+    CcfoliaLogMessage, CcfoliaParam, CcfoliaRollExtend, CcfoliaRoomTemplate, CcfoliaSceneTemplate,
+    CcfoliaStatus, convert_ccfolia_character, convert_ccfolia_room_zip, escape_frozen_roll_field,
+    format_frozen_roll, format_log_message_content, parse_ccfolia_log_json,
 };
 pub use channel::{
     ChannelBackupDoc, ChannelBuildOptions, ChannelMessageRecord, FileInspectSummary, InspectReport,

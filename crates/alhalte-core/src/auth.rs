@@ -116,63 +116,43 @@ impl Default for PostMask {
     }
 }
 
-/// Per-user permission lookup table with a fallback `default`.
+/// Per-user value lookup table with a fallback `default`.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct AuthTable {
-    /// Fallback permissions for unauthenticated or unlisted users.
-    pub default: PermBits,
+pub struct UserTable<T> {
+    /// Fallback value for unauthenticated or unlisted users.
+    pub default: T,
     /// Per-user overrides keyed by `UserId`.
-    pub users: BTreeMap<UserId, PermBits>,
+    pub users: BTreeMap<UserId, T>,
 }
 
-impl AuthTable {
-    /// Creates an `AuthTable` with a given default and no user overrides.
+impl<T> UserTable<T> {
+    /// Creates a [`UserTable`] with a given default and no user overrides.
     #[must_use]
-    pub fn new(default: PermBits) -> Self {
+    pub fn new(default: T) -> Self {
         Self {
             default,
             users: BTreeMap::new(),
         }
     }
 
-    /// Resolves the permission bits for `user` (`None` uses `default`).
+    /// Resolves the value for `user` (`None` uses `default`).
     #[must_use]
-    pub fn resolve(&self, user: Option<UserId>) -> PermBits {
+    pub fn resolve(&self, user: Option<UserId>) -> T
+    where
+        T: Copy,
+    {
         match user {
             Some(uid) => self.users.get(&uid).copied().unwrap_or(self.default),
             None => self.default,
         }
     }
 }
+
+/// Per-user permission lookup table with a fallback `default`.
+pub type AuthTable = UserTable<PermBits>;
 
 /// Per-user room postmask lookup table with a fallback `default`.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct PostMaskTable {
-    /// Fallback postmask for unauthenticated or unlisted users.
-    pub default: PostMask,
-    /// Per-user overrides keyed by `UserId`.
-    pub users: BTreeMap<UserId, PostMask>,
-}
-
-impl PostMaskTable {
-    /// Creates a `PostMaskTable` with a given default and no user overrides.
-    #[must_use]
-    pub fn new(default: PostMask) -> Self {
-        Self {
-            default,
-            users: BTreeMap::new(),
-        }
-    }
-
-    /// Resolves the postmask for `user` (`None` uses `default`).
-    #[must_use]
-    pub fn resolve(&self, user: Option<UserId>) -> PostMask {
-        match user {
-            Some(uid) => self.users.get(&uid).copied().unwrap_or(self.default),
-            None => self.default,
-        }
-    }
-}
+pub type PostMaskTable = UserTable<PostMask>;
 
 /// Room-level authorization state derived from manifest 0 (`/`).
 #[derive(Clone, Debug, PartialEq, Eq)]

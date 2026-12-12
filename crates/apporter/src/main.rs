@@ -4,7 +4,7 @@
 
 use std::collections::BTreeMap;
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use alhalte_core::{Address64, ManifestId, UserId};
@@ -91,6 +91,16 @@ enum Commands {
     },
 }
 
+fn write_with_parent(path: &Path, bytes: impl AsRef<[u8]>) -> Result<(), ApporterError> {
+    if let Some(parent) = path.parent()
+        && !parent.as_os_str().is_empty()
+    {
+        fs::create_dir_all(parent)?;
+    }
+    fs::write(path, bytes)?;
+    Ok(())
+}
+
 fn load_logs(files: &[PathBuf]) -> Result<Vec<(String, apporter::CcfoliaLogFile)>, ApporterError> {
     let mut out = Vec::with_capacity(files.len());
     for path in files {
@@ -130,12 +140,7 @@ fn run(cli: Cli) -> Result<(), ApporterError> {
             let asset_manifest = write_extracted_assets(&assets, &out_dir)?;
             let manifest_toml = toml::to_string_pretty(&asset_manifest)?;
             if let Some(manifest_path) = manifest {
-                if let Some(parent) = manifest_path.parent()
-                    && !parent.as_os_str().is_empty()
-                {
-                    fs::create_dir_all(parent)?;
-                }
-                fs::write(&manifest_path, &manifest_toml)?;
+                write_with_parent(&manifest_path, &manifest_toml)?;
             } else {
                 print!("{manifest_toml}");
             }
@@ -176,12 +181,7 @@ fn run(cli: Cli) -> Result<(), ApporterError> {
             let logs: Vec<_> = loaded.into_iter().map(|(_, l)| l).collect();
             let doc = build_ccfolia_channel(&logs, &opts)?;
             let serialized = doc.to_toml()?;
-            if let Some(parent) = out.parent()
-                && !parent.as_os_str().is_empty()
-            {
-                fs::create_dir_all(parent)?;
-            }
-            fs::write(&out, serialized)?;
+            write_with_parent(&out, serialized)?;
             eprintln!(
                 "Wrote {} messages to {} (address {})",
                 doc.messages.len(),
@@ -191,12 +191,7 @@ fn run(cli: Cli) -> Result<(), ApporterError> {
         }
         Commands::Pack { dir, out, deflate } => {
             let zip_bytes = pack_room_dir(&dir, deflate)?;
-            if let Some(parent) = out.parent()
-                && !parent.as_os_str().is_empty()
-            {
-                fs::create_dir_all(parent)?;
-            }
-            fs::write(&out, &zip_bytes)?;
+            write_with_parent(&out, &zip_bytes)?;
             eprintln!(
                 "Packed room directory {} into {} ({} bytes)",
                 dir.display(),

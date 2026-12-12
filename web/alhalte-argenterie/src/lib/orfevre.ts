@@ -34,6 +34,14 @@ export interface MetroGraph {
 export interface CcfoliaCharacterOutput {
   name: string;
   hide_status: boolean;
+  icon_url: string;
+  memo: string;
+  external_url: string;
+  chat_palette: string[];
+  faces: Array<{ label: string; icon_url: string }>;
+  initiative: number;
+  statuses: Array<{ label: string; value: string; max?: string }>;
+  params: Array<{ label: string; value: string }>;
   profile_toml: string;
   status_toml: string;
 }

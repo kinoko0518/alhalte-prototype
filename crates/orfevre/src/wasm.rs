@@ -1,6 +1,7 @@
 //! `wasm-bindgen` FFI bindings exposing `orfevre` modules to JavaScript/TypeScript.
 
 use std::collections::BTreeMap;
+use std::fmt::Display;
 
 use alhalte_core::UserId;
 use serde::Deserialize;
@@ -13,18 +14,15 @@ use crate::emporter::{build_default_room_zip, inspect_room_zip_accounts, remap_r
 use crate::exotique::convert_ccfolia_character;
 use crate::hotesse::{SceneInput, build_metro_graph};
 
-fn to_js_err(err: OrfevreError) -> JsValue {
+fn to_js_err(err: impl Display) -> JsValue {
     JsValue::from_str(&err.to_string())
 }
 
 /// Renders a `Generast` AST JSON string (single node or array of nodes) into safe HTML.
 #[wasm_bindgen]
 pub fn render_generast_html(ast_json: &str) -> Result<String, JsValue> {
-    let trimmed = ast_json.trim_start();
-    if trimmed.starts_with('[') {
-        let nodes: Vec<GenerastNode> = serde_json::from_str(ast_json)
-            .map_err(OrfevreError::from)
-            .map_err(to_js_err)?;
+    if ast_json.trim_start().starts_with('[') {
+        let nodes: Vec<GenerastNode> = serde_json::from_str(ast_json).map_err(to_js_err)?;
         Ok(render_nodes_html(&nodes))
     } else {
         let node = from_json(ast_json).map_err(to_js_err)?;
@@ -35,32 +33,21 @@ pub fn render_generast_html(ast_json: &str) -> Result<String, JsValue> {
 /// Computes a `MetroGraph` from a JSON array of [`SceneInput`]s and returns it as JSON.
 #[wasm_bindgen]
 pub fn build_metro_graph_json(scenes_json: &str) -> Result<String, JsValue> {
-    let scenes: Vec<SceneInput> = serde_json::from_str(scenes_json)
-        .map_err(OrfevreError::from)
-        .map_err(to_js_err)?;
-    let graph = build_metro_graph(&scenes);
-    serde_json::to_string(&graph)
-        .map_err(OrfevreError::from)
-        .map_err(to_js_err)
+    let scenes: Vec<SceneInput> = serde_json::from_str(scenes_json).map_err(to_js_err)?;
+    serde_json::to_string(&build_metro_graph(&scenes)).map_err(to_js_err)
 }
 
 /// Converts a CCFOLIA character JSON string into a JSON-serialized [`CcfoliaCharacterOutput`].
 #[wasm_bindgen]
 pub fn convert_ccfolia_character_json(ccfolia_json: &str) -> Result<String, JsValue> {
     let out = convert_ccfolia_character(ccfolia_json).map_err(to_js_err)?;
-    serde_json::to_string(&out)
-        .map_err(OrfevreError::from)
-        .map_err(to_js_err)
+    serde_json::to_string(&out).map_err(to_js_err)
 }
 
 /// Builds an uncompressed (`Stored`) default room ZIP ready for `POST /maitre-d/import-room`.
 #[wasm_bindgen]
 pub fn build_default_room_zip_bytes(owner_hex: &str, room_name: &str) -> Result<Vec<u8>, JsValue> {
-    let owner: UserId = owner_hex
-        .trim()
-        .parse()
-        .map_err(OrfevreError::from)
-        .map_err(to_js_err)?;
+    let owner: UserId = owner_hex.trim().parse().map_err(to_js_err)?;
     build_default_room_zip(owner, room_name).map_err(to_js_err)
 }
 
@@ -68,9 +55,7 @@ pub fn build_default_room_zip_bytes(owner_hex: &str, room_name: &str) -> Result<
 #[wasm_bindgen]
 pub fn inspect_room_zip_accounts_json(zip_bytes: &[u8]) -> Result<String, JsValue> {
     let accounts = inspect_room_zip_accounts(zip_bytes).map_err(to_js_err)?;
-    serde_json::to_string(&accounts)
-        .map_err(OrfevreError::from)
-        .map_err(to_js_err)
+    serde_json::to_string(&accounts).map_err(to_js_err)
 }
 
 /// Remaps user IDs across `manifests/*.toml`, `channels/*.toml`, and `account.toml` in a room
@@ -82,21 +67,15 @@ pub fn remap_room_zip_accounts_bytes(
     mapping_json: &str,
     ensure_owner_hex: Option<String>,
 ) -> Result<Vec<u8>, JsValue> {
-    let mapping: BTreeMap<String, String> = serde_json::from_str(mapping_json)
-        .map_err(OrfevreError::from)
-        .map_err(to_js_err)?;
-    let ensure_owner = match ensure_owner_hex
+    let mapping: BTreeMap<String, String> =
+        serde_json::from_str(mapping_json).map_err(to_js_err)?;
+    let ensure_owner = ensure_owner_hex
         .as_deref()
         .map(str::trim)
         .filter(|s| !s.is_empty())
-    {
-        Some(raw) => Some(
-            raw.parse::<UserId>()
-                .map_err(OrfevreError::from)
-                .map_err(to_js_err)?,
-        ),
-        None => None,
-    };
+        .map(str::parse::<UserId>)
+        .transpose()
+        .map_err(to_js_err)?;
     remap_room_zip_accounts(zip_bytes, &mapping, ensure_owner).map_err(to_js_err)
 }
 
@@ -113,9 +92,7 @@ pub fn flatten_toml_json(toml_str: &str) -> Result<String, JsValue> {
         })?;
         as_strings.insert(k, s);
     }
-    serde_json::to_string(&as_strings)
-        .map_err(OrfevreError::from)
-        .map_err(to_js_err)
+    serde_json::to_string(&as_strings).map_err(to_js_err)
 }
 
 #[derive(Deserialize)]
@@ -129,9 +106,8 @@ enum TomlLeafValueInput {
 /// strings or byte arrays.
 #[wasm_bindgen]
 pub fn unflatten_toml_json(entries_json: &str) -> Result<String, JsValue> {
-    let raw: BTreeMap<String, TomlLeafValueInput> = serde_json::from_str(entries_json)
-        .map_err(OrfevreError::from)
-        .map_err(to_js_err)?;
+    let raw: BTreeMap<String, TomlLeafValueInput> =
+        serde_json::from_str(entries_json).map_err(to_js_err)?;
     let entries: BTreeMap<String, Vec<u8>> = raw
         .into_iter()
         .map(|(k, v)| match v {

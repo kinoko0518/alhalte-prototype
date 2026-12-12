@@ -2,7 +2,7 @@
 
 use std::collections::{BTreeMap, HashSet};
 
-use crate::auth::{AuthTable, PermBits, PostMask, PostMaskTable, RoomAuth};
+use crate::auth::{AuthTable, PermBits, PostMask, RoomAuth, UserTable};
 use crate::{CoreError, ManifestId, UserId};
 
 /// Parsed `[meta]` section of a manifest.
@@ -133,8 +133,13 @@ fn parse_room_section(val: &toml::Value) -> Result<RoomSection, CoreError> {
         .get("postmask")
         .ok_or_else(|| CoreError::InvalidManifest("missing [room.postmask]".into()))?;
 
-    let r_auth = parse_auth_table("[room.auth]", auth_val)?;
-    let postmask = parse_postmask_table("[room.postmask]", postmask_val)?;
+    let r_auth = parse_user_table("[room.auth]", "permission", auth_val, PermBits::from_u64)?;
+    let postmask = parse_user_table(
+        "[room.postmask]",
+        "postmask",
+        postmask_val,
+        PostMask::from_u64,
+    )?;
     let room_auth = RoomAuth { r_auth, postmask };
 
     if !room_auth.has_any_owner() {
@@ -158,7 +163,7 @@ fn parse_meta_section(val: &toml::Value) -> Result<ManifestMeta, CoreError> {
     let auth_val = table
         .get("auth")
         .ok_or_else(|| CoreError::InvalidManifest("missing [meta.auth]".into()))?;
-    let auth = parse_auth_table("[meta.auth]", auth_val)?;
+    let auth = parse_user_table("[meta.auth]", "permission", auth_val, PermBits::from_u64)?;
     Ok(ManifestMeta { scheme, auth })
 }
 
@@ -202,41 +207,19 @@ fn parse_resource_list(
         let auth_val = tbl.get("auth").ok_or_else(|| {
             CoreError::InvalidManifest(format!("[[{section}]][{idx}] missing [{section}.auth]"))
         })?;
-        let auth = parse_auth_table(section, auth_val)?;
+        let auth = parse_user_table(section, "permission", auth_val, PermBits::from_u64)?;
         entries.push(ResourceEntry { binding, ptr, auth });
     }
 
     Ok(entries)
 }
 
-fn parse_auth_table(ctx: &str, val: &toml::Value) -> Result<AuthTable, CoreError> {
-    let tbl = val
-        .as_table()
-        .ok_or_else(|| CoreError::InvalidManifest(format!("{ctx} auth must be a table")))?;
-    let mut default = None;
-    let mut users = BTreeMap::new();
-
-    for (k, v) in tbl {
-        let raw = v.as_integer().ok_or_else(|| {
-            CoreError::InvalidManifest(format!("{ctx}.{k} must be an integer permission"))
-        })?;
-        let raw_u64 = u64::try_from(raw)
-            .map_err(|_| CoreError::InvalidManifest(format!("{ctx}.{k} cannot be negative")))?;
-        let perm = PermBits::from_u64(raw_u64)?;
-        if k == "default" {
-            default = Some(perm);
-        } else {
-            let uid: UserId = k.parse()?;
-            users.insert(uid, perm);
-        }
-    }
-
-    let default = default
-        .ok_or_else(|| CoreError::InvalidManifest(format!("{ctx} missing 'default' permission")))?;
-    Ok(AuthTable { default, users })
-}
-
-fn parse_postmask_table(ctx: &str, val: &toml::Value) -> Result<PostMaskTable, CoreError> {
+fn parse_user_table<T>(
+    ctx: &str,
+    kind: &str,
+    val: &toml::Value,
+    parse_val: impl Fn(u64) -> Result<T, CoreError>,
+) -> Result<UserTable<T>, CoreError> {
     let tbl = val
         .as_table()
         .ok_or_else(|| CoreError::InvalidManifest(format!("{ctx} must be a table")))?;
@@ -245,22 +228,22 @@ fn parse_postmask_table(ctx: &str, val: &toml::Value) -> Result<PostMaskTable, C
 
     for (k, v) in tbl {
         let raw = v.as_integer().ok_or_else(|| {
-            CoreError::InvalidManifest(format!("{ctx}.{k} must be an integer postmask"))
+            CoreError::InvalidManifest(format!("{ctx}.{k} must be an integer {kind}"))
         })?;
         let raw_u64 = u64::try_from(raw)
             .map_err(|_| CoreError::InvalidManifest(format!("{ctx}.{k} cannot be negative")))?;
-        let mask = PostMask::from_u64(raw_u64)?;
+        let parsed = parse_val(raw_u64)?;
         if k == "default" {
-            default = Some(mask);
+            default = Some(parsed);
         } else {
             let uid: UserId = k.parse()?;
-            users.insert(uid, mask);
+            users.insert(uid, parsed);
         }
     }
 
     let default = default
-        .ok_or_else(|| CoreError::InvalidManifest(format!("{ctx} missing 'default' postmask")))?;
-    Ok(PostMaskTable { default, users })
+        .ok_or_else(|| CoreError::InvalidManifest(format!("{ctx} missing 'default' {kind}")))?;
+    Ok(UserTable { default, users })
 }
 
 /// Generates the default initial TOML body for manifest 0 (`/`) upon room creation.

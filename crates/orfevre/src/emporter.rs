@@ -123,6 +123,10 @@ default = 0b0110
     Ok(cursor.into_inner())
 }
 
+fn decode_zip_utf8(bytes: Vec<u8>, name: &str) -> Result<String, OrfevreError> {
+    String::from_utf8(bytes).map_err(|e| OrfevreError::InvalidToml(format!("{name} UTF-8: {e}")))
+}
+
 fn read_zip_bytes_capped<R: Read>(
     mut file: R,
     declared_size: u64,
@@ -486,40 +490,28 @@ pub fn remap_room_zip_accounts(
             }
             let declared_size = file.size();
             let raw_bytes = read_zip_bytes_capped(file, declared_size, &mut total_read, &name)?;
-
-            if name.starts_with("manifests/") && name.ends_with(".toml") {
-                let raw_str = String::from_utf8(raw_bytes)
-                    .map_err(|e| OrfevreError::InvalidToml(format!("{name} UTF-8: {e}")))?;
+            let out_bytes: Vec<u8> = if name.starts_with("manifests/") && name.ends_with(".toml") {
+                let raw_str = decode_zip_utf8(raw_bytes, &name)?;
                 let is_root = name == "manifests/00000000.toml";
                 if is_root {
                     saw_root_manifest = true;
                 }
-                let rewritten =
-                    rewrite_manifest_toml(&raw_str, &normalized_mapping, ensure_owner, is_root)?;
-                zw.start_file(&name, options)?;
-                zw.write_all(rewritten.as_bytes())?;
+                rewrite_manifest_toml(&raw_str, &normalized_mapping, ensure_owner, is_root)?
+                    .into_bytes()
             } else if name.starts_with("channels/") && name.ends_with(".toml") {
-                let raw_str = String::from_utf8(raw_bytes)
-                    .map_err(|e| OrfevreError::InvalidToml(format!("{name} UTF-8: {e}")))?;
-                let rewritten = rewrite_channel_toml(&raw_str, &normalized_mapping)?;
-                zw.start_file(&name, options)?;
-                zw.write_all(rewritten.as_bytes())?;
+                let raw_str = decode_zip_utf8(raw_bytes, &name)?;
+                rewrite_channel_toml(&raw_str, &normalized_mapping)?.into_bytes()
             } else if name.starts_with("states/") && name.ends_with(".toml") {
-                let raw_str = String::from_utf8(raw_bytes)
-                    .map_err(|e| OrfevreError::InvalidToml(format!("{name} UTF-8: {e}")))?;
-                let rewritten = rewrite_state_toml(&raw_str, &normalized_mapping)?;
-                zw.start_file(&name, options)?;
-                zw.write_all(rewritten.as_bytes())?;
+                let raw_str = decode_zip_utf8(raw_bytes, &name)?;
+                rewrite_state_toml(&raw_str, &normalized_mapping)?.into_bytes()
             } else if name == "account.toml" {
-                let raw_str = String::from_utf8(raw_bytes)
-                    .map_err(|e| OrfevreError::InvalidToml(format!("{name} UTF-8: {e}")))?;
-                let rewritten = rewrite_account_toml(&raw_str, &normalized_mapping)?;
-                zw.start_file(&name, options)?;
-                zw.write_all(rewritten.as_bytes())?;
+                let raw_str = decode_zip_utf8(raw_bytes, &name)?;
+                rewrite_account_toml(&raw_str, &normalized_mapping)?.into_bytes()
             } else {
-                zw.start_file(&name, options)?;
-                zw.write_all(&raw_bytes)?;
-            }
+                raw_bytes
+            };
+            zw.start_file(&name, options)?;
+            zw.write_all(&out_bytes)?;
         }
 
         if ensure_owner.is_some() && !saw_root_manifest {

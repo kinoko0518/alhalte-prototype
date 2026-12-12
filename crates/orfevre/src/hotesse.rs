@@ -1,7 +1,6 @@
 //! Scene metro DAG layout (`hotesse`).
 
 use std::collections::BTreeMap;
-use std::fmt::Write;
 
 use alhalte_core::ManifestId;
 use serde::{Deserialize, Serialize};
@@ -64,46 +63,7 @@ impl MetroGraph {
     /// Serializes this metro graph into `metrograph.toml` format.
     #[must_use]
     pub fn to_toml(&self) -> String {
-        let mut out = String::new();
-        let _ = writeln!(out, "lane_count = {}", self.lane_count);
-
-        if self.nodes.is_empty() {
-            out.push_str("nodes = []\n");
-        } else {
-            for node in &self.nodes {
-                let escaped_name = toml::Value::String(node.name.clone()).to_string();
-                let parents_toml: Vec<String> = node
-                    .parents
-                    .iter()
-                    .map(|p| format!("\"{}\"", p.to_hex()))
-                    .collect();
-                out.push_str("\n[[nodes]]\n");
-                let _ = writeln!(out, "manifest_id = \"{}\"", node.manifest_id.to_hex());
-                let _ = writeln!(out, "name = {escaped_name}");
-                let _ = writeln!(out, "parents = [{}]", parents_toml.join(", "));
-                let _ = writeln!(
-                    out,
-                    "first_message_timestamp = {}",
-                    node.first_message_timestamp
-                );
-                let _ = writeln!(out, "row = {}", node.row);
-                let _ = writeln!(out, "lane = {}", node.lane);
-            }
-        }
-
-        if self.edges.is_empty() {
-            out.push_str("edges = []\n");
-        } else {
-            for edge in &self.edges {
-                out.push_str("\n[[edges]]\n");
-                let _ = writeln!(out, "from = \"{}\"", edge.from.to_hex());
-                let _ = writeln!(out, "to = \"{}\"", edge.to.to_hex());
-                let _ = writeln!(out, "from_lane = {}", edge.from_lane);
-                let _ = writeln!(out, "to_lane = {}", edge.to_lane);
-            }
-        }
-
-        out
+        toml::to_string(self).unwrap_or_default()
     }
 }
 

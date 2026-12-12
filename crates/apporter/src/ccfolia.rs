@@ -8,6 +8,38 @@ use serde_json::Value as JsonValue;
 
 use crate::ApporterError;
 
+/// Character facial-expression entry extracted from a CCFOLIA character JSON.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CcfoliaFace {
+    /// Expression label.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub label: String,
+    /// Expression icon URL.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub icon_url: String,
+}
+
+/// Character status bar entry extracted from a CCFOLIA character JSON.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CcfoliaStatus {
+    /// Status label (e.g. `"HP"`).
+    pub label: String,
+    /// Current value as string.
+    pub value: String,
+    /// Optional maximum value as string.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max: Option<String>,
+}
+
+/// Character parameter entry extracted from a CCFOLIA character JSON.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CcfoliaParam {
+    /// Parameter label (e.g. `"STR"`).
+    pub label: String,
+    /// Parameter value as string.
+    pub value: String,
+}
+
 /// Converted Argenterie character payloads produced from a CCFOLIA character JSON.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CcfoliaCharacterOutput {
@@ -15,6 +47,30 @@ pub struct CcfoliaCharacterOutput {
     pub name: String,
     /// Whether status parameters should be hidden from non-owners.
     pub hide_status: bool,
+    /// Character icon URL (if present).
+    #[serde(default)]
+    pub icon_url: String,
+    /// Character memo text.
+    #[serde(default)]
+    pub memo: String,
+    /// Character external reference URL.
+    #[serde(default)]
+    pub external_url: String,
+    /// Non-empty chat palette lines.
+    #[serde(default)]
+    pub chat_palette: Vec<String>,
+    /// Extracted facial expression entries.
+    #[serde(default)]
+    pub faces: Vec<CcfoliaFace>,
+    /// Character initiative score.
+    #[serde(default)]
+    pub initiative: i64,
+    /// Extracted status entries.
+    #[serde(default)]
+    pub statuses: Vec<CcfoliaStatus>,
+    /// Extracted parameter entries.
+    #[serde(default)]
+    pub params: Vec<CcfoliaParam>,
     /// TOML payload for `argenterie.character.profile` (`[argenterie.character]`,
     /// `[argenterie.profile]`, `[argenterie.chat-palette]`).
     pub profile_toml: String,
@@ -294,16 +350,141 @@ fn json_to_toml_scalar(val: &JsonValue) -> Option<toml::Value> {
     match val {
         JsonValue::Null => None,
         JsonValue::Bool(b) => Some(toml::Value::Boolean(*b)),
-        JsonValue::Number(n) => {
-            if let Some(i) = n.as_i64() {
-                Some(toml::Value::Integer(i))
-            } else {
-                n.as_f64().filter(|f| f.is_finite()).map(toml::Value::Float)
-            }
-        }
+        JsonValue::Number(n) => n
+            .as_i64()
+            .map(toml::Value::Integer)
+            .or_else(|| n.as_f64().filter(|f| f.is_finite()).map(toml::Value::Float)),
         JsonValue::String(s) => Some(toml::Value::String(s.clone())),
         _ => None,
     }
+}
+
+fn toml_scalar_to_string(val: &toml::Value) -> String {
+    match val {
+        toml::Value::String(s) => s.clone(),
+        toml::Value::Integer(i) => i.to_string(),
+        toml::Value::Float(f) => f.to_string(),
+        toml::Value::Boolean(b) => b.to_string(),
+        other => other.to_string(),
+    }
+}
+
+#[derive(Serialize)]
+struct ArgenterieWrap<T> {
+    argenterie: T,
+}
+
+#[derive(Serialize)]
+struct CharacterProfileToml<'a> {
+    character: CharacterTableToml<'a>,
+    profile: ProfileTableToml<'a>,
+    #[serde(rename = "chat-palette")]
+    chat_palette: ChatPaletteToml<'a>,
+}
+
+#[derive(Serialize)]
+struct CharacterTableToml<'a> {
+    name: &'a str,
+    color: &'a str,
+    icon_url: &'a str,
+    external_url: &'a str,
+    hide_status: bool,
+    x: f64,
+    y: f64,
+    width: f64,
+    height: f64,
+    angle: f64,
+    active: bool,
+    secret: bool,
+    invisible: bool,
+}
+
+#[derive(Serialize)]
+struct ProfileTableToml<'a> {
+    memo: &'a str,
+    icon_url: &'a str,
+    external_url: &'a str,
+    faces: &'a [CcfoliaFace],
+}
+
+#[derive(Serialize)]
+struct ChatPaletteToml<'a> {
+    commands: &'a str,
+    lines: Vec<&'a str>,
+}
+
+#[derive(Serialize)]
+struct CharacterStatusToml {
+    status: toml::map::Map<String, toml::Value>,
+    parameter: toml::map::Map<String, toml::Value>,
+}
+
+#[derive(Serialize)]
+struct SceneWrapToml<'a> {
+    scene: TabletopWrapToml<'a>,
+}
+
+#[derive(Serialize)]
+struct TabletopWrapToml<'a> {
+    tabletop: SceneTabletopToml<'a>,
+}
+
+#[derive(Serialize)]
+struct SceneTabletopToml<'a> {
+    name: &'a str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    background_url: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    background_width: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    background_height: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    foreground_url: Option<String>,
+}
+
+#[derive(Serialize)]
+struct LobbyWrapToml<'a> {
+    lobby: RoomDataWrapToml<'a>,
+}
+
+#[derive(Serialize)]
+struct RoomDataWrapToml<'a> {
+    roomdata: RoomDataToml<'a>,
+}
+
+#[derive(Serialize)]
+struct RoomDataToml<'a> {
+    name: &'a str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    background_url: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    foreground_url: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    dice: Option<String>,
+}
+
+#[derive(Serialize)]
+struct PanelItemToml {
+    id: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    kind: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    text: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    image_url: Option<String>,
+    x: f64,
+    y: f64,
+    width: f64,
+    height: f64,
+    angle: f64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    color: Option<String>,
+    locked: bool,
+}
+
+#[derive(Serialize)]
+struct PanelsDocToml {
+    panels: Vec<PanelItemToml>,
 }
 
 fn convert_character_obj(
@@ -319,151 +500,136 @@ fn convert_character_obj(
     let commands = json_str(data, "commands").unwrap_or_default();
     let initiative = json_i64(data, "initiative", 0);
 
-    let mut char_tbl = toml::map::Map::new();
-    char_tbl.insert("name".into(), toml::Value::String(name.clone()));
-    char_tbl.insert("color".into(), toml::Value::String(color));
-    char_tbl.insert("icon_url".into(), toml::Value::String(icon_url.clone()));
-    char_tbl.insert(
-        "external_url".into(),
-        toml::Value::String(external_url.clone()),
-    );
-    char_tbl.insert("hide_status".into(), toml::Value::Boolean(hide_status));
-    char_tbl.insert("x".into(), toml::Value::Float(json_f64(data, "x", 0.0)));
-    char_tbl.insert("y".into(), toml::Value::Float(json_f64(data, "y", 0.0)));
-    char_tbl.insert(
-        "width".into(),
-        toml::Value::Float(json_f64(data, "width", 4.0)),
-    );
-    char_tbl.insert(
-        "height".into(),
-        toml::Value::Float(json_f64(data, "height", 4.0)),
-    );
-    char_tbl.insert(
-        "angle".into(),
-        toml::Value::Float(json_f64(data, "angle", 0.0)),
-    );
-    char_tbl.insert(
-        "active".into(),
-        toml::Value::Boolean(json_bool(data, "active", true)),
-    );
-    char_tbl.insert(
-        "secret".into(),
-        toml::Value::Boolean(json_bool(data, "secret", false)),
-    );
-    char_tbl.insert(
-        "invisible".into(),
-        toml::Value::Boolean(json_bool(data, "invisible", false)),
-    );
-
-    let mut profile_tbl = toml::map::Map::new();
-    profile_tbl.insert("memo".into(), toml::Value::String(memo));
-    profile_tbl.insert("icon_url".into(), toml::Value::String(icon_url));
-    profile_tbl.insert("external_url".into(), toml::Value::String(external_url));
-
-    let mut faces_arr = Vec::new();
-    if let Some(JsonValue::Array(faces)) = data.get("faces") {
-        for face in faces {
-            if let Some(face_obj) = face.as_object() {
-                let mut f_tbl = toml::map::Map::new();
-                if let Some(label) = json_str(face_obj, "label") {
-                    f_tbl.insert("label".into(), toml::Value::String(label));
-                }
-                if let Some(url) = json_str(face_obj, "iconUrl") {
-                    f_tbl.insert("icon_url".into(), toml::Value::String(url));
-                }
-                if !f_tbl.is_empty() {
-                    faces_arr.push(toml::Value::Table(f_tbl));
-                }
+    let faces: Vec<CcfoliaFace> = data
+        .get("faces")
+        .and_then(JsonValue::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(JsonValue::as_object)
+        .filter_map(|face_obj| {
+            let label = json_str(face_obj, "label").unwrap_or_default();
+            let face_icon = json_str(face_obj, "iconUrl").unwrap_or_default();
+            if label.is_empty() && face_icon.is_empty() {
+                None
+            } else {
+                Some(CcfoliaFace {
+                    label,
+                    icon_url: face_icon,
+                })
             }
-        }
-    }
-    profile_tbl.insert("faces".into(), toml::Value::Array(faces_arr));
-
-    let palette_lines: Vec<toml::Value> = commands
-        .lines()
-        .map(|l| toml::Value::String(l.to_string()))
+        })
         .collect();
-    let mut palette_tbl = toml::map::Map::new();
-    palette_tbl.insert("commands".into(), toml::Value::String(commands));
-    palette_tbl.insert("lines".into(), toml::Value::Array(palette_lines));
 
-    let mut arg_profile_ns = toml::map::Map::new();
-    arg_profile_ns.insert("character".into(), toml::Value::Table(char_tbl));
-    arg_profile_ns.insert("profile".into(), toml::Value::Table(profile_tbl));
-    arg_profile_ns.insert("chat-palette".into(), toml::Value::Table(palette_tbl));
+    let lines: Vec<&str> = commands.lines().collect();
+    let chat_palette: Vec<String> = lines
+        .iter()
+        .filter(|l| !l.is_empty())
+        .map(|l| (*l).to_string())
+        .collect();
 
-    let mut profile_root = toml::map::Map::new();
-    profile_root.insert("argenterie".into(), toml::Value::Table(arg_profile_ns));
-    let profile_toml = toml::to_string(&toml::Value::Table(profile_root))?;
+    let profile_toml = toml::to_string(&ArgenterieWrap {
+        argenterie: CharacterProfileToml {
+            character: CharacterTableToml {
+                name: &name,
+                color: &color,
+                icon_url: &icon_url,
+                external_url: &external_url,
+                hide_status,
+                x: json_f64(data, "x", 0.0),
+                y: json_f64(data, "y", 0.0),
+                width: json_f64(data, "width", 4.0),
+                height: json_f64(data, "height", 4.0),
+                angle: json_f64(data, "angle", 0.0),
+                active: json_bool(data, "active", true),
+                secret: json_bool(data, "secret", false),
+                invisible: json_bool(data, "invisible", false),
+            },
+            profile: ProfileTableToml {
+                memo: &memo,
+                icon_url: &icon_url,
+                external_url: &external_url,
+                faces: &faces,
+            },
+            chat_palette: ChatPaletteToml {
+                commands: &commands,
+                lines,
+            },
+        },
+    })?;
 
-    // Build status_toml: [argenterie.status] and [argenterie.parameter]
     let mut status_tbl = toml::map::Map::new();
     status_tbl.insert("initiative".into(), toml::Value::Integer(initiative));
-    if let Some(JsonValue::Array(statuses)) = data.get("status") {
-        for item in statuses {
-            let Some(item_obj) = item.as_object() else {
+    let mut statuses = Vec::new();
+    if let Some(JsonValue::Array(raw_statuses)) = data.get("status") {
+        for item_obj in raw_statuses.iter().filter_map(JsonValue::as_object) {
+            let Some(label) = json_str(item_obj, "label").filter(|l| !l.is_empty()) else {
                 continue;
             };
-            let Some(label) = json_str(item_obj, "label") else {
-                continue;
-            };
-            if label.is_empty() {
-                continue;
-            }
-            let mut entry = toml::map::Map::new();
             let val = item_obj
                 .get("value")
                 .and_then(json_to_toml_scalar)
                 .unwrap_or(toml::Value::Integer(0));
+            let max_val = item_obj.get("max").and_then(json_to_toml_scalar);
+            statuses.push(CcfoliaStatus {
+                label: label.clone(),
+                value: toml_scalar_to_string(&val),
+                max: max_val.as_ref().map(toml_scalar_to_string),
+            });
+            let mut entry = toml::map::Map::new();
             entry.insert("value".into(), val);
-            if let Some(max_val) = item_obj.get("max").and_then(json_to_toml_scalar) {
-                entry.insert("max".into(), max_val);
+            if let Some(m) = max_val {
+                entry.insert("max".into(), m);
             }
             status_tbl.insert(label, toml::Value::Table(entry));
         }
     }
 
     let mut param_tbl = toml::map::Map::new();
-    if let Some(JsonValue::Array(params)) = data.get("params") {
-        for item in params {
-            let Some(item_obj) = item.as_object() else {
+    let mut params = Vec::new();
+    if let Some(JsonValue::Array(raw_params)) = data.get("params") {
+        for item_obj in raw_params.iter().filter_map(JsonValue::as_object) {
+            let Some(label) = json_str(item_obj, "label").filter(|l| !l.is_empty()) else {
                 continue;
             };
-            let Some(label) = json_str(item_obj, "label") else {
-                continue;
-            };
-            if label.is_empty() {
-                continue;
-            }
             let val = item_obj
                 .get("value")
                 .and_then(json_to_toml_scalar)
                 .unwrap_or_else(|| toml::Value::String(String::new()));
+            params.push(CcfoliaParam {
+                label: label.clone(),
+                value: toml_scalar_to_string(&val),
+            });
             param_tbl.insert(label, val);
         }
     }
 
-    let mut arg_status_ns = toml::map::Map::new();
-    arg_status_ns.insert("status".into(), toml::Value::Table(status_tbl));
-    arg_status_ns.insert("parameter".into(), toml::Value::Table(param_tbl));
-
-    let mut status_root = toml::map::Map::new();
-    status_root.insert("argenterie".into(), toml::Value::Table(arg_status_ns));
-    let status_toml = toml::to_string(&toml::Value::Table(status_root))?;
+    let status_toml = toml::to_string(&ArgenterieWrap {
+        argenterie: CharacterStatusToml {
+            status: status_tbl,
+            parameter: param_tbl,
+        },
+    })?;
 
     Ok(CcfoliaCharacterOutput {
         name,
         hide_status,
+        icon_url,
+        memo,
+        external_url,
+        chat_palette,
+        faces,
+        initiative,
+        statuses,
+        params,
         profile_toml,
         status_toml,
     })
 }
 
-/// Converts a CCFOLIA clipboard character JSON string into Argenterie character TOML schemas.
+/// Converts a CCFOLIA clipboard character JSON string into Argenterie character TOML schemas
+/// and structured fields.
 ///
 /// Accepts either `{ "kind": "character", "data": { ... } }` or a direct character data object.
-/// Emits `[argenterie.character]`, `[argenterie.profile]`, `[argenterie.chat-palette]` in
-/// `profile_toml` and `[argenterie.status]`, `[argenterie.parameter]` in `status_toml`.
 pub fn convert_ccfolia_character(json_str: &str) -> Result<CcfoliaCharacterOutput, ApporterError> {
     let val: JsonValue = serde_json::from_str(json_str)?;
     let root_obj = val.as_object().ok_or_else(|| {
@@ -549,42 +715,30 @@ fn build_scene_tabletop_toml(
     name: &str,
     obj: &serde_json::Map<String, JsonValue>,
 ) -> Result<String, ApporterError> {
-    let mut tabletop = toml::map::Map::new();
-    tabletop.insert("name".into(), toml::Value::String(name.to_string()));
-    if let Some(bg) = obj.get("background").and_then(JsonValue::as_object) {
-        if let Some(url) = json_str(bg, "url") {
-            tabletop.insert("background_url".into(), toml::Value::String(url));
-        }
-        if bg.contains_key("width") {
-            tabletop.insert(
-                "background_width".into(),
-                toml::Value::Float(json_f64(bg, "width", 0.0)),
-            );
-        }
-        if bg.contains_key("height") {
-            tabletop.insert(
-                "background_height".into(),
-                toml::Value::Float(json_f64(bg, "height", 0.0)),
-            );
-        }
-    } else if let Some(url) = json_str(obj, "backgroundUrl") {
-        tabletop.insert("background_url".into(), toml::Value::String(url));
-    }
-    if let Some(fg) = obj.get("foreground").and_then(JsonValue::as_object)
-        && let Some(url) = json_str(fg, "url")
-    {
-        tabletop.insert("foreground_url".into(), toml::Value::String(url));
-    } else if let Some(url) = json_str(obj, "foregroundUrl") {
-        tabletop.insert("foreground_url".into(), toml::Value::String(url));
-    }
-
-    let mut scene_ns = toml::map::Map::new();
-    scene_ns.insert("tabletop".into(), toml::Value::Table(tabletop));
-    let mut arg_ns = toml::map::Map::new();
-    arg_ns.insert("scene".into(), toml::Value::Table(scene_ns));
-    let mut root = toml::map::Map::new();
-    root.insert("argenterie".into(), toml::Value::Table(arg_ns));
-    Ok(toml::to_string(&toml::Value::Table(root))?)
+    let bg = obj.get("background").and_then(JsonValue::as_object);
+    let fg = obj.get("foreground").and_then(JsonValue::as_object);
+    let doc = ArgenterieWrap {
+        argenterie: SceneWrapToml {
+            scene: TabletopWrapToml {
+                tabletop: SceneTabletopToml {
+                    name,
+                    background_url: bg
+                        .and_then(|b| json_str(b, "url"))
+                        .or_else(|| json_str(obj, "backgroundUrl")),
+                    background_width: bg
+                        .filter(|b| b.contains_key("width"))
+                        .map(|b| json_f64(b, "width", 0.0)),
+                    background_height: bg
+                        .filter(|b| b.contains_key("height"))
+                        .map(|b| json_f64(b, "height", 0.0)),
+                    foreground_url: fg
+                        .and_then(|f| json_str(f, "url"))
+                        .or_else(|| json_str(obj, "foregroundUrl")),
+                },
+            },
+        },
+    };
+    Ok(toml::to_string(&doc)?)
 }
 
 /// Reads `__data.json` (or `data.json`) from a CCFOLIA room ZIP archive and extracts
@@ -600,7 +754,6 @@ pub fn convert_ccfolia_room_zip(zip_bytes: &[u8]) -> Result<CcfoliaRoomTemplate,
         .and_then(JsonValue::as_object)
         .unwrap_or(root_obj);
 
-    // Room extraction
     let room_objs = collect_objects_sorted(entities.get("room"));
     let room_obj_opt = room_objs
         .first()
@@ -612,32 +765,25 @@ pub fn convert_ccfolia_room_zip(zip_bytes: &[u8]) -> Result<CcfoliaRoomTemplate,
         .or_else(|| json_str(root_obj, "name"))
         .unwrap_or_else(|| "Imported Room".to_string());
 
-    let mut roomdata_tbl = toml::map::Map::new();
-    roomdata_tbl.insert("name".into(), toml::Value::String(room_name.clone()));
-    if let Some(room_obj) = room_obj_opt {
-        if let Some(bg) = room_obj.get("background").and_then(JsonValue::as_object)
-            && let Some(url) = json_str(bg, "url")
-        {
-            roomdata_tbl.insert("background_url".into(), toml::Value::String(url));
-        }
-        if let Some(fg) = room_obj.get("foreground").and_then(JsonValue::as_object)
-            && let Some(url) = json_str(fg, "url")
-        {
-            roomdata_tbl.insert("foreground_url".into(), toml::Value::String(url));
-        }
-        if let Some(dice) = json_str(room_obj, "dice") {
-            roomdata_tbl.insert("dice".into(), toml::Value::String(dice));
-        }
-    }
-    let mut lobby_ns = toml::map::Map::new();
-    lobby_ns.insert("roomdata".into(), toml::Value::Table(roomdata_tbl));
-    let mut arg_ns = toml::map::Map::new();
-    arg_ns.insert("lobby".into(), toml::Value::Table(lobby_ns));
-    let mut rd_root = toml::map::Map::new();
-    rd_root.insert("argenterie".into(), toml::Value::Table(arg_ns));
-    let roomdata_toml = toml::to_string(&toml::Value::Table(rd_root))?;
+    let roomdata_toml = toml::to_string(&ArgenterieWrap {
+        argenterie: LobbyWrapToml {
+            lobby: RoomDataWrapToml {
+                roomdata: RoomDataToml {
+                    name: &room_name,
+                    background_url: room_obj_opt
+                        .and_then(|r| r.get("background"))
+                        .and_then(JsonValue::as_object)
+                        .and_then(|b| json_str(b, "url")),
+                    foreground_url: room_obj_opt
+                        .and_then(|r| r.get("foreground"))
+                        .and_then(JsonValue::as_object)
+                        .and_then(|f| json_str(f, "url")),
+                    dice: room_obj_opt.and_then(|r| json_str(r, "dice")),
+                },
+            },
+        },
+    })?;
 
-    // Scenes extraction
     let scene_objs = collect_objects_sorted(entities.get("scenes"));
     let mut scenes = Vec::new();
     if scene_objs.is_empty() {
@@ -658,50 +804,26 @@ pub fn convert_ccfolia_room_zip(zip_bytes: &[u8]) -> Result<CcfoliaRoomTemplate,
         }
     }
 
-    // Panels / screen items extraction
     let item_objs =
         collect_objects_sorted(entities.get("items").or_else(|| entities.get("panels")));
-    let mut panels_arr = Vec::with_capacity(item_objs.len());
-    for (id, item_obj) in item_objs {
-        let mut p_tbl = toml::map::Map::new();
-        p_tbl.insert("id".into(), toml::Value::String(id));
-        if let Some(kind) = json_str(item_obj, "type").or_else(|| json_str(item_obj, "kind")) {
-            p_tbl.insert("kind".into(), toml::Value::String(kind));
-        }
-        if let Some(text) = json_str(item_obj, "text") {
-            p_tbl.insert("text".into(), toml::Value::String(text));
-        }
-        if let Some(url) = json_str(item_obj, "imageUrl").or_else(|| json_str(item_obj, "url")) {
-            p_tbl.insert("image_url".into(), toml::Value::String(url));
-        }
-        p_tbl.insert("x".into(), toml::Value::Float(json_f64(item_obj, "x", 0.0)));
-        p_tbl.insert("y".into(), toml::Value::Float(json_f64(item_obj, "y", 0.0)));
-        p_tbl.insert(
-            "width".into(),
-            toml::Value::Float(json_f64(item_obj, "width", 4.0)),
-        );
-        p_tbl.insert(
-            "height".into(),
-            toml::Value::Float(json_f64(item_obj, "height", 4.0)),
-        );
-        p_tbl.insert(
-            "angle".into(),
-            toml::Value::Float(json_f64(item_obj, "angle", 0.0)),
-        );
-        if let Some(color) = json_str(item_obj, "color") {
-            p_tbl.insert("color".into(), toml::Value::String(color));
-        }
-        p_tbl.insert(
-            "locked".into(),
-            toml::Value::Boolean(json_bool(item_obj, "locked", false)),
-        );
-        panels_arr.push(toml::Value::Table(p_tbl));
-    }
-    let mut panels_root = toml::map::Map::new();
-    panels_root.insert("panels".into(), toml::Value::Array(panels_arr));
-    let panels_toml = toml::to_string(&toml::Value::Table(panels_root))?;
+    let panels = item_objs
+        .into_iter()
+        .map(|(id, item_obj)| PanelItemToml {
+            id,
+            kind: json_str(item_obj, "type").or_else(|| json_str(item_obj, "kind")),
+            text: json_str(item_obj, "text"),
+            image_url: json_str(item_obj, "imageUrl").or_else(|| json_str(item_obj, "url")),
+            x: json_f64(item_obj, "x", 0.0),
+            y: json_f64(item_obj, "y", 0.0),
+            width: json_f64(item_obj, "width", 4.0),
+            height: json_f64(item_obj, "height", 4.0),
+            angle: json_f64(item_obj, "angle", 0.0),
+            color: json_str(item_obj, "color"),
+            locked: json_bool(item_obj, "locked", false),
+        })
+        .collect();
+    let panels_toml = toml::to_string(&PanelsDocToml { panels })?;
 
-    // Characters extraction
     let char_objs = collect_objects_sorted(entities.get("characters"));
     let mut characters = Vec::with_capacity(char_objs.len());
     for (_, char_obj) in char_objs {

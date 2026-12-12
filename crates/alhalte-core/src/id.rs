@@ -7,6 +7,12 @@ use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
 use crate::CoreError;
 
+/// Returns `true` if `s` consists of exactly `len` lowercase hexadecimal ASCII characters.
+#[must_use]
+pub fn is_fixed_lower_hex(s: &str, len: usize) -> bool {
+    s.len() == len && s.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+}
+
 fn parse_fixed_hex<const N: usize>(kind: &'static str, s: &str) -> Result<[u8; N], CoreError> {
     if s.len() != N * 2 {
         return Err(CoreError::InvalidId {
@@ -27,6 +33,23 @@ fn fill_random<const N: usize>() -> Result<[u8; N], CoreError> {
     let mut out = [0u8; N];
     getrandom::fill(&mut out).map_err(|e| CoreError::Rng(e.to_string()))?;
     Ok(out)
+}
+
+macro_rules! impl_str_serde {
+    ($name:ty) => {
+        impl Serialize for $name {
+            fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+                serializer.serialize_str(&self.to_string())
+            }
+        }
+
+        impl<'de> Deserialize<'de> for $name {
+            fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+                let s = String::deserialize(deserializer)?;
+                s.parse().map_err(serde::de::Error::custom)
+            }
+        }
+    };
 }
 
 macro_rules! define_byte_id {
@@ -87,18 +110,7 @@ macro_rules! define_byte_id {
             }
         }
 
-        impl Serialize for $name {
-            fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-                serializer.serialize_str(&self.to_hex())
-            }
-        }
-
-        impl<'de> Deserialize<'de> for $name {
-            fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-                let s = String::deserialize(deserializer)?;
-                s.parse().map_err(serde::de::Error::custom)
-            }
-        }
+        impl_str_serde!($name);
     };
 }
 
@@ -252,18 +264,7 @@ impl FromStr for RoomId {
     }
 }
 
-impl Serialize for RoomId {
-    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        serializer.serialize_str(&self.to_base64url())
-    }
-}
-
-impl<'de> Deserialize<'de> for RoomId {
-    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        let s = String::deserialize(deserializer)?;
-        s.parse().map_err(serde::de::Error::custom)
-    }
-}
+impl_str_serde!(RoomId);
 
 define_byte_id!(
     /// 128-bit user account identifier.
@@ -298,28 +299,29 @@ impl RoomId {
 }
 
 #[cfg(feature = "rand")]
-impl UserId {
-    /// Generates a cryptographically random `UserId`.
-    pub fn random() -> Result<Self, CoreError> {
-        fill_random::<16>().map(Self)
-    }
+macro_rules! impl_random_16 {
+    ($name:ty, $doc:literal) => {
+        impl $name {
+            #[doc = $doc]
+            pub fn random() -> Result<Self, CoreError> {
+                fill_random::<16>().map(Self)
+            }
+        }
+    };
 }
 
 #[cfg(feature = "rand")]
-impl SessionId {
-    /// Generates a cryptographically random `SessionId`.
-    pub fn random() -> Result<Self, CoreError> {
-        fill_random::<16>().map(Self)
-    }
-}
-
+impl_random_16!(UserId, "Generates a cryptographically random `UserId`.");
 #[cfg(feature = "rand")]
-impl Entropy {
-    /// Generates cryptographically random 128-bit message entropy.
-    pub fn random() -> Result<Self, CoreError> {
-        fill_random::<16>().map(Self)
-    }
-}
+impl_random_16!(
+    SessionId,
+    "Generates a cryptographically random `SessionId`."
+);
+#[cfg(feature = "rand")]
+impl_random_16!(
+    Entropy,
+    "Generates cryptographically random 128-bit message entropy."
+);
 
 /// 32-bit manifest identifier within a room (`0` is the special `/` root scene).
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default)]
@@ -377,18 +379,7 @@ impl FromStr for ManifestId {
     }
 }
 
-impl Serialize for ManifestId {
-    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        serializer.serialize_str(&self.to_hex())
-    }
-}
-
-impl<'de> Deserialize<'de> for ManifestId {
-    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        let s = String::deserialize(deserializer)?;
-        s.parse().map_err(serde::de::Error::custom)
-    }
-}
+impl_str_serde!(ManifestId);
 
 /// 64-bit address uniquely identifying a channel or state inside a room:
 /// `(manifest_id << 32) | local_id`.
@@ -452,18 +443,7 @@ impl FromStr for Address64 {
     }
 }
 
-impl Serialize for Address64 {
-    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        serializer.serialize_str(&self.to_hex())
-    }
-}
-
-impl<'de> Deserialize<'de> for Address64 {
-    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        let s = String::deserialize(deserializer)?;
-        s.parse().map_err(serde::de::Error::custom)
-    }
-}
+impl_str_serde!(Address64);
 
 /// 96-bit channel message head: `(manifest_id: u32, channel_id: u32, seq: u32)`.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -544,15 +524,4 @@ impl FromStr for Head96 {
     }
 }
 
-impl Serialize for Head96 {
-    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        serializer.serialize_str(&self.to_hex())
-    }
-}
-
-impl<'de> Deserialize<'de> for Head96 {
-    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        let s = String::deserialize(deserializer)?;
-        s.parse().map_err(serde::de::Error::custom)
-    }
-}
+impl_str_serde!(Head96);

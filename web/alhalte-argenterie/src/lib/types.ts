@@ -303,7 +303,7 @@ export interface CatchupMessageItem {
   entropy: string;
   account_id?: string;
   payload?: string;
-  payload_b64: string;
+  payload_b64?: string;
 }
 
 /** Response returned by `GET /banquette/{room}/state/{hex}/read`. */

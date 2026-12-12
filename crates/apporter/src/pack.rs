@@ -5,15 +5,11 @@ use std::fs;
 use std::io::{Cursor, Write};
 use std::path::Path;
 
-use alhalte_core::{Address64, ManifestDoc, ManifestId};
+use alhalte_core::{Address64, ManifestDoc, ManifestId, is_fixed_lower_hex};
 use zip::write::SimpleFileOptions;
 use zip::{CompressionMethod, ZipWriter};
 
 use crate::ApporterError;
-
-fn is_fixed_lower_hex(s: &str, len: usize) -> bool {
-    s.len() == len && s.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
-}
 
 fn collect_toml_entries(
     subdir: &Path,
@@ -49,15 +45,49 @@ fn collect_toml_entries(
             )));
         }
         let raw = fs::read(&path)?;
-        let text = String::from_utf8(raw.clone()).map_err(|e| {
+        let text = std::str::from_utf8(&raw).map_err(|e| {
             ApporterError::InvalidInput(format!("'{prefix}/{file_name}' is not valid UTF-8: {e}"))
         })?;
         // Verify TOML syntax eagerly
-        let _: toml::Value = toml::from_str(&text)?;
+        let _: toml::Value = toml::from_str(text)?;
         entries.insert(format!("{prefix}/{file_name}"), raw);
     }
 
     Ok(entries)
+}
+
+fn validate_addr_entries(
+    entries: &BTreeMap<String, Vec<u8>>,
+    prefix: &str,
+    kind: &str,
+    manifests: &BTreeMap<ManifestId, ManifestDoc>,
+    is_channel: bool,
+) -> Result<(), ApporterError> {
+    for zip_name in entries.keys() {
+        let stem = zip_name
+            .strip_prefix(prefix)
+            .and_then(|s| s.strip_suffix(".toml"))
+            .ok_or_else(|| ApporterError::InvalidInput(format!("bad {kind} name '{zip_name}'")))?;
+        let addr: Address64 = stem.parse()?;
+        let doc = manifests.get(&addr.manifest_id()).ok_or_else(|| {
+            ApporterError::InvalidInput(format!(
+                "{kind} '{zip_name}' references undeclared manifest {}",
+                addr.manifest_id()
+            ))
+        })?;
+        let declared = if is_channel {
+            doc.find_channel(addr.local_id()).is_some()
+        } else {
+            doc.find_state(addr.local_id()).is_some()
+        };
+        if !declared {
+            return Err(ApporterError::InvalidInput(format!(
+                "{kind} '{zip_name}' is not declared in manifest {}",
+                addr.manifest_id()
+            )));
+        }
+    }
+    Ok(())
 }
 
 /// Validates an unpacked Alhalte room directory (`manifests/`, `states/`, `channels/`,
@@ -83,7 +113,6 @@ pub fn pack_room_dir(dir: &Path, deflate: bool) -> Result<Vec<u8>, ApporterError
         ));
     }
 
-    // Validate manifests and cross-check state/channel/snapshot declarations
     let mut parsed_manifests: BTreeMap<ManifestId, ManifestDoc> = BTreeMap::new();
     for (zip_name, raw) in &manifest_entries {
         let stem = zip_name
@@ -95,79 +124,32 @@ pub fn pack_room_dir(dir: &Path, deflate: bool) -> Result<Vec<u8>, ApporterError
         let mid: ManifestId = stem.parse()?;
         let body = std::str::from_utf8(raw)
             .map_err(|e| ApporterError::InvalidInput(format!("'{zip_name}' UTF-8 error: {e}")))?;
-        let doc = ManifestDoc::parse(mid, body)?;
-        parsed_manifests.insert(mid, doc);
+        parsed_manifests.insert(mid, ManifestDoc::parse(mid, body)?);
     }
 
-    for zip_name in state_entries.keys() {
-        let stem = zip_name
-            .strip_prefix("states/")
-            .and_then(|s| s.strip_suffix(".toml"))
-            .ok_or_else(|| ApporterError::InvalidInput(format!("bad state name '{zip_name}'")))?;
-        let addr: Address64 = stem.parse()?;
-        let doc = parsed_manifests.get(&addr.manifest_id()).ok_or_else(|| {
-            ApporterError::InvalidInput(format!(
-                "state '{zip_name}' references undeclared manifest {}",
-                addr.manifest_id()
-            ))
-        })?;
-        if doc.find_state(addr.local_id()).is_none() {
-            return Err(ApporterError::InvalidInput(format!(
-                "state '{zip_name}' is not declared in manifest {}",
-                addr.manifest_id()
-            )));
-        }
-    }
-
-    for zip_name in channel_entries.keys() {
-        let stem = zip_name
-            .strip_prefix("channels/")
-            .and_then(|s| s.strip_suffix(".toml"))
-            .ok_or_else(|| ApporterError::InvalidInput(format!("bad channel name '{zip_name}'")))?;
-        let addr: Address64 = stem.parse()?;
-        let doc = parsed_manifests.get(&addr.manifest_id()).ok_or_else(|| {
-            ApporterError::InvalidInput(format!(
-                "channel '{zip_name}' references undeclared manifest {}",
-                addr.manifest_id()
-            ))
-        })?;
-        if doc.find_channel(addr.local_id()).is_none() {
-            return Err(ApporterError::InvalidInput(format!(
-                "channel '{zip_name}' is not declared in manifest {}",
-                addr.manifest_id()
-            )));
-        }
-    }
-
-    for zip_name in snapshot_entries.keys() {
-        let stem = zip_name
-            .strip_prefix("snapshots/")
-            .and_then(|s| s.strip_suffix(".toml"))
-            .ok_or_else(|| {
-                ApporterError::InvalidInput(format!("bad snapshot name '{zip_name}'"))
-            })?;
-        let addr: Address64 = stem.parse()?;
-        let doc = parsed_manifests.get(&addr.manifest_id()).ok_or_else(|| {
-            ApporterError::InvalidInput(format!(
-                "snapshot '{zip_name}' references undeclared manifest {}",
-                addr.manifest_id()
-            ))
-        })?;
-        if doc.find_state(addr.local_id()).is_none() {
-            return Err(ApporterError::InvalidInput(format!(
-                "snapshot '{zip_name}' references undeclared state in manifest {}",
-                addr.manifest_id()
-            )));
-        }
-    }
+    validate_addr_entries(&state_entries, "states/", "state", &parsed_manifests, false)?;
+    validate_addr_entries(
+        &channel_entries,
+        "channels/",
+        "channel",
+        &parsed_manifests,
+        true,
+    )?;
+    validate_addr_entries(
+        &snapshot_entries,
+        "snapshots/",
+        "snapshot",
+        &parsed_manifests,
+        false,
+    )?;
 
     let account_path = dir.join("account.toml");
     let account_bytes = if account_path.is_file() {
         let raw = fs::read(&account_path)?;
-        let text = String::from_utf8(raw.clone()).map_err(|e| {
+        let text = std::str::from_utf8(&raw).map_err(|e| {
             ApporterError::InvalidInput(format!("account.toml is not valid UTF-8: {e}"))
         })?;
-        let _: BTreeMap<String, String> = toml::from_str(&text)?;
+        let _: BTreeMap<String, String> = toml::from_str(text)?;
         Some(raw)
     } else {
         None

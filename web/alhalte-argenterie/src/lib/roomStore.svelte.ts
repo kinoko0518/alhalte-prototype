@@ -15,10 +15,7 @@ import {
 } from './jargonTimeline';
 import { applyMaterialYouFromImageUrl } from './materialYou';
 import { serializeRoomMeta } from './resolvers';
-import {
-  convertCcfoliaCharacter,
-  flattenToml,
-} from './orfevre';
+import { convertCcfoliaCharacter } from './orfevre';
 import { exportRoomOrSceneLog, type ExportLogOptions } from './roomExport';
 import {
   BINDING_CHARACTER_PROFILE,
@@ -65,7 +62,6 @@ import {
   extractTabletopDataEntries,
   isTabletopDataKey,
   panelDeleteKeys,
-  parseCcfoliaProfileToml,
   parseCharacterProfile,
   parseCharacterStatus,
   parseSceneDag,
@@ -1504,11 +1500,31 @@ export function createRoomStore(roomId: string, api: AlhalteApi) {
     const { manifest_id } = await api.newManifest(roomId, manifestBody);
     const charId = formatManifestId(manifest_id);
 
-    const normalized = parseCcfoliaProfileToml(converted.profile_toml, converted.name);
-    const profileSet = toCanonicalProfileEntries(normalized);
-    const statusFlat = await flattenToml(converted.status_toml);
+    const profileSet = toCanonicalProfileEntries({
+      name: converted.name,
+      icon: converted.icon_url,
+      memo: converted.memo,
+      externalUrl: converted.external_url,
+      chatPalette: converted.chat_palette,
+      faces: converted.faces.map((f) => ({ label: f.label, icon: f.icon_url })),
+    });
+    const { set: statusSet } = buildCharacterStatusMutation({
+      initiative: converted.initiative,
+      statuses: converted.statuses.map((s) => {
+        const valNum = Number(s.value);
+        const maxNum = s.max !== undefined && s.max !== '' ? Number(s.max) : Number.NaN;
+        return {
+          label: s.label,
+          value: Number.isFinite(valNum) ? valNum : 0,
+          ...(Number.isFinite(maxNum) ? { max: maxNum } : {}),
+        };
+      }),
+      parameters: converted.params,
+    });
     await api.mutateState(roomId, formatAddress64(charId, 1), profileSet);
-    await api.mutateState(roomId, formatAddress64(charId, 2), statusFlat);
+    if (Object.keys(statusSet).length > 0) {
+      await api.mutateState(roomId, formatAddress64(charId, 2), statusSet);
+    }
     await api.mutateState(roomId, formatAddress64(charId, 3), { pepper: randomHex32() });
 
     if (activeScene?.tabletopStateAddr) {
