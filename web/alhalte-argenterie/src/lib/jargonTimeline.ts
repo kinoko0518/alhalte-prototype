@@ -238,20 +238,13 @@ export async function resolveChannelTimeline(
 
     let op: 'normal' | 'edit' | 'delete' | 'insert' = 'normal';
     let target: string | undefined;
-    if (typeof msgTbl.op === 'string' && typeof msgTbl.target === 'string') {
-      if (msgTbl.op === 'edit' || msgTbl.op === 'delete' || msgTbl.op === 'insert') {
-        op = msgTbl.op;
-        target = msgTbl.target.toLowerCase();
-      }
-    } else if (typeof msgTbl.edit === 'string') {
-      op = 'edit';
-      target = msgTbl.edit.toLowerCase();
-    } else if (typeof msgTbl.delete === 'string') {
-      op = 'delete';
-      target = msgTbl.delete.toLowerCase();
-    } else if (typeof msgTbl.insert === 'string') {
-      op = 'insert';
-      target = msgTbl.insert.toLowerCase();
+    if (
+      typeof msgTbl.op === 'string' &&
+      typeof msgTbl.target === 'string' &&
+      (msgTbl.op === 'edit' || msgTbl.op === 'delete' || msgTbl.op === 'insert')
+    ) {
+      op = msgTbl.op;
+      target = msgTbl.target.toLowerCase();
     }
 
     const snapRefs: Record<string, number> = {};
@@ -493,6 +486,7 @@ export async function resolveChannelTimeline(
       timestamp: e.timestamp,
       entropy: e.entropy,
       userId: e.userId,
+      ...(charId ? { characterId: charId } : {}),
       speaker,
       emotion: typeof e.msgTbl.emotion === 'string' ? e.msgTbl.emotion : undefined,
       content,

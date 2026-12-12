@@ -27,7 +27,8 @@
   } from 'noph-ui';
   import { Icon } from 'noph-ui/icons';
   import { resolveAssetUrl } from '../../lib/resolvers';
-  import { formatManifestId, type RoomStore } from '../../lib/roomStore.svelte';
+  import { formatManifestId } from '../../lib/roomAuth';
+  import type { RoomStore } from '../../lib/roomStore.svelte';
   import type { SceneView, UserProfile } from '../../lib/types';
   import { createLongPress } from '../../utils/longPress';
   import { usePortrait } from '../../utils/viewport.svelte';

@@ -1,5 +1,6 @@
 import type { AlhalteApi } from './api';
 import type { GenerastNode } from './types';
+import { resolveNodeWasmPath } from './wasmNode';
 
 /** A Jargon Luau script passed to `jargon_declare` / `jargon_execute`. */
 export interface JargonScript {
@@ -98,27 +99,8 @@ async function getJargonModule(): Promise<EmscriptenJargonModule> {
       const factoryMod = (await import('../wasm/jargon/jargon.js')) as unknown as {
         default: (arg?: Record<string, unknown>) => Promise<EmscriptenJargonModule>;
       };
-      const isNode =
-        typeof process !== 'undefined' && Boolean(process.versions && process.versions.node);
-      if (isNode) {
-        const fsName = 'node:fs';
-        const pathName = 'node:path';
-        const fs = (await import(/* @vite-ignore */ fsName)) as {
-          existsSync: (p: string) => boolean;
-        };
-        const path = (await import(/* @vite-ignore */ pathName)) as {
-          resolve: (...parts: string[]) => string;
-        };
-        const candidates = [
-          path.resolve(process.cwd(), 'src/wasm/jargon/jargon.wasm'),
-          path.resolve(process.cwd(), 'web/alhalte-argenterie/src/wasm/jargon/jargon.wasm'),
-        ];
-        const wasmPath = candidates.find((p) => fs.existsSync(p));
-        if (wasmPath) {
-          return factoryMod.default({ locateFile: () => wasmPath });
-        }
-      }
-      return factoryMod.default();
+      const wasmPath = await resolveNodeWasmPath('src/wasm/jargon/jargon.wasm');
+      return wasmPath ? factoryMod.default({ locateFile: () => wasmPath }) : factoryMod.default();
     })();
   }
   return jargonModulePromise;
@@ -305,19 +287,17 @@ export async function inspectJargon(
   });
 }
 
-/** Loads and inspects an official Jargon preset's self-introduced metadata with caching. */
-export async function inspectOfficialJargon(
-  preset: OfficialJargonId,
-  fetchImpl: typeof fetch = globalThis.fetch,
+async function inspectCachedJargon(
+  cacheKey: string,
+  fallbackName: string,
+  loadScript: () => Promise<JargonScript>,
 ): Promise<JargonScriptMeta> {
-  const cacheKey = `official:${preset}`;
   const cached = metaCache.get(cacheKey);
   if (cached) return cached;
-
-  const script = await loadOfficialJargon(preset, fetchImpl);
+  const script = await loadScript();
   const [meta] = await inspectJargon([script]);
   const resolved: JargonScriptMeta = {
-    name: meta?.name ?? preset,
+    name: meta?.name ?? fallbackName,
     ...(meta?.label ? { label: meta.label } : {}),
     ...(meta?.description ? { description: meta.description } : {}),
     ...(meta?.iconUrl ? { iconUrl: meta.iconUrl } : {}),
@@ -326,24 +306,24 @@ export async function inspectOfficialJargon(
   return resolved;
 }
 
+/** Loads and inspects an official Jargon preset's self-introduced metadata with caching. */
+export function inspectOfficialJargon(
+  preset: OfficialJargonId,
+  fetchImpl: typeof fetch = globalThis.fetch,
+): Promise<JargonScriptMeta> {
+  return inspectCachedJargon(`official:${preset}`, preset, () =>
+    loadOfficialJargon(preset, fetchImpl),
+  );
+}
+
 /** Loads and inspects a custom Cellar Jargon script's self-introduced metadata with caching. */
-export async function inspectCellarJargon(
+export function inspectCellarJargon(
   tinId: string,
   api: AlhalteApi,
   fallbackName?: string,
 ): Promise<JargonScriptMeta> {
-  const cacheKey = `cellar:${tinId}`;
-  const cached = metaCache.get(cacheKey);
-  if (cached) return cached;
-
-  const script = await loadCellarJargon(tinId, api, fallbackName);
-  const [meta] = await inspectJargon([script]);
-  const resolved: JargonScriptMeta = {
-    name: meta?.name ?? fallbackName ?? `tin_${tinId.slice(0, 8)}`,
-    ...(meta?.label ? { label: meta.label } : {}),
-    ...(meta?.description ? { description: meta.description } : {}),
-    ...(meta?.iconUrl ? { iconUrl: meta.iconUrl } : {}),
-  };
-  metaCache.set(cacheKey, resolved);
-  return resolved;
+  const name = fallbackName ?? `tin_${tinId.slice(0, 8)}`;
+  return inspectCachedJargon(`cellar:${tinId}`, name, () =>
+    loadCellarJargon(tinId, api, fallbackName),
+  );
 }

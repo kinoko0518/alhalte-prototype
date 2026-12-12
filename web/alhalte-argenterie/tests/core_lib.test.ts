@@ -43,8 +43,8 @@ import {
   serializeRoomMeta,
   serializeTinMeta,
 } from '../src/lib/resolvers';
+import { resolveCharacterStatusSnapshotKeys } from '../src/lib/jargonTimeline';
 import {
-  resolveCharacterStatusSnapshotKeys,
   PERM_ALL,
   PERM_OWNERSHIP,
   PERM_READ,
@@ -55,17 +55,19 @@ import {
   POSTMASK_SPECTATOR,
   SCHEME_TEMPLATE,
   SCHEME_TOMBSTONE,
-  buildTabletopReplaceDiff,
-  createRoomStore,
   detectRolePreset,
   evalCAuth,
   evalRAuth,
+  parseManifestRecord,
+  rolePresetToAuth,
+} from '../src/lib/roomAuth';
+import {
+  buildTabletopReplaceDiff,
   extractTabletopDataEntries,
   getScenePieceCharacterIds,
-  parseManifestRecord,
-  rolePresetValues,
   sortCharactersByInitiative,
-} from '../src/lib/roomStore.svelte';
+} from '../src/lib/roomParsers';
+import { createRoomStore } from '../src/lib/roomStore.svelte';
 import type { CharacterView } from '../src/lib/types';
 
 describe('AlhalteApi (api.ts)', () => {
@@ -643,10 +645,10 @@ describe('Room permissions, character sorting & roomStore (roomStore.svelte.ts)'
     const specUid = '00000000000000000000000000000003';
     const omniUid = '00000000000000000000000000000004';
 
-    const gmPreset = rolePresetValues('gm');
-    const plPreset = rolePresetValues('pl');
-    const specPreset = rolePresetValues('spectator');
-    const omniPreset = rolePresetValues('omniscient');
+    const gmPreset = rolePresetToAuth('gm');
+    const plPreset = rolePresetToAuth('pl');
+    const specPreset = rolePresetToAuth('spectator');
+    const omniPreset = rolePresetToAuth('omniscient');
 
     expect(gmPreset).toEqual({ rAuth: PERM_ALL, postmask: POSTMASK_ALLOW_ALL });
     expect(plPreset).toEqual({ rAuth: PERM_READ_WRITE, postmask: POSTMASK_PASSTHROUGH });
@@ -855,7 +857,7 @@ default = 0b0000
             seq: 1,
             entries: {
               name: 'テスト卓',
-              'jargon.presets': '[]',
+              extensions: '[]',
             },
           };
         }
@@ -984,7 +986,7 @@ default = 0b0000
           state: '0000000200000002',
           incrn: '00000000000000dd',
           seq: 2,
-          set: { 'argenterie.status.HP.value': [...new TextEncoder().encode('7')] },
+          set: { 'argenterie.status.HP.value': '7' },
           delete: [],
         }),
       }),
@@ -1125,7 +1127,7 @@ default = 0b0000
     ];
 
     const stateStore: Record<string, Record<string, string>> = {
-      '0000000000000001': { name: '秘匿分割テスト卓', 'jargon.presets': '[]' },
+      '0000000000000001': { name: '秘匿分割テスト卓', extensions: '[]' },
       '0000000100000001': {
         name: '合流シーン',
         [`argenterie.meta.users.${gmUid}`]: 'true',
@@ -1467,7 +1469,7 @@ default = 0b0000
     ];
 
     const stateStore: Record<string, Record<string, string>> = {
-      '0000000000000001': { name: '削除テスト卓', 'jargon.presets': '[]' },
+      '0000000000000001': { name: '削除テスト卓', extensions: '[]' },
       '0000000100000001': {
         name: '導入',
         'pieces.abcd1234.linkedTo': '00000002',
@@ -2229,13 +2231,13 @@ default = 0b0110
     expect(plStore.scenes.find((s) => s.manifestId === '00000000')?.name).toBe('導入オープニング');
     plStore.dispose();
 
-    // Owner GM also syncs manifest [meta].name
+    // Owner GM also renames via tabletop state (single SSoT)
     activeUid = gmUid;
     const gmStore = createRoomStore('AbCdEf12_', fakeApi);
     await gmStore.initialize();
     await gmStore.renameScene('00000001', 'GM確定名');
     expect(gmStore.scenes.find((s) => s.manifestId === '00000001')?.name).toBe('GM確定名');
-    expect(manifestStore.get('00000001')?.body).toContain('name = "GM確定名"');
+    expect(stateStore.get('0000000100000001')?.entries.name).toBe('GM確定名');
     gmStore.dispose();
   });
 });

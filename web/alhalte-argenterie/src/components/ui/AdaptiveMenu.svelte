@@ -6,6 +6,7 @@
     bindManualPopoverDismiss,
     bindManualSheetDismiss,
     getMenuPositionStyle,
+    setDialogCloseRequest,
     type MenuPlacement,
     type MenuPositionOptions,
   } from '../../utils/menuPosition';
@@ -61,15 +62,7 @@
   // so long-press / contextmenu pointerup never triggers native light-dismiss.
   $effect.pre(() => {
     if (portrait && manual && sheetEl) {
-      sheetEl.setAttribute('closedby', 'closerequest');
-      const dlg = sheetEl as HTMLDialogElement & { closedBy?: string };
-      if ('closedBy' in dlg) {
-        try {
-          dlg.closedBy = 'closerequest';
-        } catch {
-          // Ignore read-only implementations
-        }
-      }
+      setDialogCloseRequest(sheetEl);
     }
   });
 

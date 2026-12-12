@@ -3,7 +3,6 @@ import {
   computeMenuPosition,
   getMenuPositionStyle,
   applyMenuPosition,
-  menuPosition,
   bindManualPopoverDismiss,
   bindManualSheetDismiss,
 } from '../src/utils/menuPosition.js';
@@ -33,7 +32,7 @@ describe('menuPosition utility & actions (Issue #124)', () => {
 
   // spec: alhalte-argenterie/menu-position anchor が無い場合のフォールバックスタイル
   it('returns safe fallback styles when anchor is not provided', () => {
-    const result = computeMenuPosition(null, null, { anchorName: '--test-anchor' });
+    const result = computeMenuPosition(null, null);
     expect(result.styleString).toContain('position: fixed !important');
     expect(result.styleString).toContain('inset: unset !important');
     expect(result.styleString).toContain('margin: 0 !important');
@@ -41,7 +40,6 @@ describe('menuPosition utility & actions (Issue #124)', () => {
     expect(result.styleString).toContain('position-try-fallbacks: none !important');
     expect(result.styleString).toContain('align-self: unset !important');
     expect(result.styleString).toContain('justify-self: unset !important');
-    expect(result.styleString).toContain('position-anchor: --test-anchor');
   });
 
   // spec: alhalte-argenterie/menu-position 直下配置（bottom-start, bottom-end）の計算
@@ -136,7 +134,6 @@ describe('menuPosition utility & actions (Issue #124)', () => {
     const result = computeMenuPosition(anchor, null, {
       placement: 'top-start',
       offset: 4,
-      useBottomForTopPlacement: true,
     });
 
     // bottom = vh (800) - anchor.top (720) + offset (4) = 84
@@ -184,19 +181,16 @@ describe('menuPosition utility & actions (Issue #124)', () => {
     expect(result.styleString).toContain('overflow-y: auto !important');
   });
 
-  // spec: alhalte-argenterie/menu-position CSS Anchor Positioning プロパティの付与
-  it('sets anchor-name on anchor element and position-anchor in styles', () => {
+  // spec: alhalte-argenterie/menu-position getMenuPositionStyle のスタイル文字列出力
+  it('returns fixed positioning inline style string via getMenuPositionStyle', () => {
     const anchor = document.createElement('button');
     document.body.appendChild(anchor);
 
     const style = getMenuPositionStyle(anchor, {
-      anchorName: '--gear-menu-anchor',
       placement: 'bottom-end',
     });
 
-    expect(anchor.style.getPropertyValue('anchor-name')).toBe('--gear-menu-anchor');
-    expect(style).toContain('position-anchor: --gear-menu-anchor');
-    expect(style).toContain('--np-menu-position-area: bottom span-right');
+    expect(style).toContain('position: fixed !important');
     expect(style).toContain('position-area: none !important');
     expect(style).toContain('position-try-fallbacks: none !important');
   });
@@ -236,32 +230,6 @@ describe('menuPosition utility & actions (Issue #124)', () => {
     expect(menu.style.top).toBe('95px');
 
     cleanup();
-  });
-
-  // spec: alhalte-argenterie/menu-position menuPosition Svelte action の動作
-  it('supports Svelte action binding', () => {
-    const anchor = document.createElement('button');
-    const menu = document.createElement('div');
-    document.body.appendChild(anchor);
-    document.body.appendChild(menu);
-
-    vi.spyOn(anchor, 'getBoundingClientRect').mockReturnValue({
-      top: 80,
-      bottom: 110,
-      left: 40,
-      right: 90,
-      width: 50,
-      height: 30,
-      x: 40,
-      y: 80,
-      toJSON: () => {},
-    });
-
-    const actionReturn = menuPosition(menu, { anchor, options: { placement: 'bottom-start', offset: 10 } });
-    expect(menu.style.top).toBe('120px');
-    expect(menu.style.left).toBe('40px');
-
-    actionReturn.destroy();
   });
 
   // spec: Issue #241 — web/alhalte-argenterie/ARCHITECTURE.md にはメニュー配置の節が無く、

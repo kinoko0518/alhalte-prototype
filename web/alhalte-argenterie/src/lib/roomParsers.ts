@@ -82,20 +82,6 @@ export function createThrottle<Args extends unknown[]>(
 // Primitive & State Leaf Parsers
 // ============================================================================
 
-/** Parses a JSON object string into a record, returning `undefined` on invalid/non-object input. */
-export function parseJsonRecord(raw: string | undefined): Record<string, unknown> | undefined {
-  if (!raw) return undefined;
-  try {
-    const parsed: unknown = JSON.parse(raw);
-    if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
-      return parsed as Record<string, unknown>;
-    }
-  } catch {
-    // Ignore invalid JSON
-  }
-  return undefined;
-}
-
 /** Parses a `banquette` state leaf value (JSON/TOML scalar or array) into a JS value. */
 export function parseStateLeaf(raw: string | undefined): unknown {
   if (raw === undefined) return undefined;
@@ -131,43 +117,33 @@ export function parseStateLeaf(raw: string | undefined): unknown {
   return raw;
 }
 
-/** Reads the first present key in `entries` as a string. */
-export function asString(entries: Record<string, string>, ...keys: string[]): string | undefined {
-  for (const key of keys) {
-    if (key in entries) {
-      const v = parseStateLeaf(entries[key]);
-      if (typeof v === 'string') return v;
-      if (v !== undefined && v !== null) return String(v);
-    }
+/** Reads `key` in `entries` as a string. */
+export function asString(entries: Record<string, string>, key: string): string | undefined {
+  if (!(key in entries)) return undefined;
+  const v = parseStateLeaf(entries[key]);
+  if (typeof v === 'string') return v;
+  return v !== undefined && v !== null ? String(v) : undefined;
+}
+
+/** Reads `key` in `entries` as a finite number. */
+export function asNumber(entries: Record<string, string>, key: string): number | undefined {
+  if (!(key in entries)) return undefined;
+  const v = parseStateLeaf(entries[key]);
+  if (typeof v === 'number' && Number.isFinite(v)) return v;
+  if (typeof v === 'string' && v.trim() !== '') {
+    const n = Number(v);
+    if (Number.isFinite(n)) return n;
   }
   return undefined;
 }
 
-/** Reads the first present key in `entries` as a finite number. */
-export function asNumber(entries: Record<string, string>, ...keys: string[]): number | undefined {
-  for (const key of keys) {
-    if (key in entries) {
-      const v = parseStateLeaf(entries[key]);
-      if (typeof v === 'number' && Number.isFinite(v)) return v;
-      if (typeof v === 'string' && v.trim() !== '') {
-        const n = Number(v);
-        if (Number.isFinite(n)) return n;
-      }
-    }
-  }
-  return undefined;
-}
-
-/** Reads the first present key in `entries` as a boolean. */
-export function asBool(entries: Record<string, string>, ...keys: string[]): boolean | undefined {
-  for (const key of keys) {
-    if (key in entries) {
-      const v = parseStateLeaf(entries[key]);
-      if (typeof v === 'boolean') return v;
-      if (v === 'true') return true;
-      if (v === 'false') return false;
-    }
-  }
+/** Reads `key` in `entries` as a boolean. */
+export function asBool(entries: Record<string, string>, key: string): boolean | undefined {
+  if (!(key in entries)) return undefined;
+  const v = parseStateLeaf(entries[key]);
+  if (typeof v === 'boolean') return v;
+  if (v === 'true') return true;
+  if (v === 'false') return false;
   return undefined;
 }
 
@@ -184,9 +160,9 @@ export function unquoteTomlSegment(seg: string): string {
   return s;
 }
 
-/** Generates an 8-character lowercase hex identifier. */
-export function randomHex8(): string {
-  const bytes = new Uint8Array(4);
+/** Generates a lowercase hex identifier of `byteLength * 2` characters. */
+export function randomHex(byteLength: number): string {
+  const bytes = new Uint8Array(byteLength);
   if (typeof crypto !== 'undefined' && crypto.getRandomValues) {
     crypto.getRandomValues(bytes);
   } else {
@@ -197,17 +173,14 @@ export function randomHex8(): string {
   return [...bytes].map((b) => b.toString(16).padStart(2, '0')).join('');
 }
 
+/** Generates an 8-character lowercase hex identifier. */
+export function randomHex8(): string {
+  return randomHex(4);
+}
+
 /** Generates a 32-character lowercase hex random salt/pepper. */
 export function randomHex32(): string {
-  const bytes = new Uint8Array(16);
-  if (typeof crypto !== 'undefined' && crypto.getRandomValues) {
-    crypto.getRandomValues(bytes);
-  } else {
-    for (let i = 0; i < bytes.length; i += 1) {
-      bytes[i] = Math.floor(Math.random() * 256);
-    }
-  }
-  return [...bytes].map((b) => b.toString(16).padStart(2, '0')).join('');
+  return randomHex(16);
 }
 
 /** Decodes a Base64 string into a `Uint8Array`. */
@@ -598,6 +571,62 @@ export function toCanonicalProfileEntries(profile: {
   return entries;
 }
 
+/** Builds `{ set, deleteKeys }` for `argenterie.character.status` updates or full replacements. */
+export function buildCharacterStatusMutation(
+  updates: {
+    initiative?: number | null;
+    statuses?: CharacterStatusEntry[];
+    parameters?: CharacterParameterEntry[];
+  },
+  previous?: { statuses: CharacterStatusEntry[]; parameters: CharacterParameterEntry[] },
+): { set: Record<string, unknown>; deleteKeys: string[] } {
+  const set: Record<string, unknown> = {};
+  const deleteKeys: string[] = [];
+
+  if (updates.initiative !== undefined) {
+    if (updates.initiative === null) {
+      deleteKeys.push('argenterie.status.initiative');
+    } else {
+      set['argenterie.status.initiative'] = updates.initiative;
+    }
+  }
+
+  if (updates.statuses) {
+    if (previous) {
+      const nextLabels = new Set(updates.statuses.map((s) => s.label));
+      for (const prev of previous.statuses) {
+        if (!nextLabels.has(prev.label)) {
+          deleteKeys.push(`argenterie.status.${prev.label}.value`, `argenterie.status.${prev.label}.max`);
+        }
+      }
+    }
+    for (const st of updates.statuses) {
+      set[`argenterie.status.${st.label}.value`] = st.value;
+      if (st.max !== undefined) {
+        set[`argenterie.status.${st.label}.max`] = st.max;
+      } else if (previous) {
+        deleteKeys.push(`argenterie.status.${st.label}.max`);
+      }
+    }
+  }
+
+  if (updates.parameters) {
+    if (previous) {
+      const nextLabels = new Set(updates.parameters.map((p) => p.label));
+      for (const prev of previous.parameters) {
+        if (!nextLabels.has(prev.label)) {
+          deleteKeys.push(`argenterie.parameter.${prev.label}`);
+        }
+      }
+    }
+    for (const pr of updates.parameters) {
+      set[`argenterie.parameter.${pr.label}`] = pr.value;
+    }
+  }
+
+  return { set, deleteKeys };
+}
+
 /** Parses canonical `argenterie.character.status` KV entries. */
 export function parseCharacterStatus(entries: Record<string, string>): ParsedCharacterStatus {
   const initVal = asNumber(entries, 'argenterie.status.initiative');
@@ -736,8 +765,7 @@ export function parseSceneDag(
       }
     }
 
-    const sceneName =
-      'name' in ttEntries ? (asString(ttEntries, 'name') ?? '') : (m.name ?? '');
+    const sceneName = asString(ttEntries, 'name') ?? '';
 
     list.push({
       manifestId: m.manifestId,

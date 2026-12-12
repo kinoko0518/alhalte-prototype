@@ -24,11 +24,9 @@
   import type { AlhalteApi } from "../../lib/api";
   import { convertCcfoliaCharacter } from "../../lib/orfevre";
   import { resolveAssetUrl } from "../../lib/resolvers";
-  import {
-    BINDING_CHARACTER_STATUS,
-    parseCcfoliaProfileToml,
-    type RoomStore,
-  } from "../../lib/roomStore.svelte";
+  import { BINDING_CHARACTER_STATUS } from "../../lib/roomAuth";
+  import { parseCcfoliaProfileToml } from "../../lib/roomParsers";
+  import type { RoomStore } from "../../lib/roomStore.svelte";
   import type {
     CharacterEmotionEntry,
     CharacterParameterEntry,

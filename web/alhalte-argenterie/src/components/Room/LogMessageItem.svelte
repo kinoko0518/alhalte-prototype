@@ -137,7 +137,9 @@
 
   const avatar = $derived.by(() => {
     const initial = resolveInitial(msg.speaker);
-    const matchedChar = characters.find((c) => c.name === msg.speaker);
+    const matchedChar =
+      (msg.characterId ? characters.find((c) => c.manifestId === msg.characterId) : undefined) ??
+      characters.find((c) => c.name === msg.speaker);
     if (matchedChar) {
       if (msg.emotion) {
         const emo = matchedChar.emotions.find((e) => e.label === msg.emotion);

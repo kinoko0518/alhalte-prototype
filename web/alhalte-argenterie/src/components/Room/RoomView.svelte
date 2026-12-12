@@ -15,11 +15,8 @@
     DEFAULT_PIECE_LONG_EDGE,
     measureImageFitSize,
   } from '../../utils/image';
-  import {
-    ROOT_MANIFEST_ID,
-    createRoomStore,
-    getScenePieceCharacterIds,
-  } from '../../lib/roomStore.svelte';
+  import { getScenePieceCharacterIds } from '../../lib/roomParsers';
+  import { createRoomStore } from '../../lib/roomStore.svelte';
   import type { BackgroundImage, CharacterView, FieldPanelItem, FieldPieceItem } from '../../lib/types';
   import { useVisualViewport } from '../../utils/viewport.svelte';
   import AccountSettingsDialog from '../Home/AccountSettingsDialog.svelte';

@@ -326,6 +326,7 @@ export async function exportRoomOrSceneLog(
         const renderedMessages: ExportedHtmlMessage[] = [];
         for (const m of msgs) {
           const matchedChar =
+            (m.characterId ? ctx.characters.find((c) => c.manifestId === m.characterId) : undefined) ??
             ctx.characters.find((c) => sceneCharSet.has(c.manifestId) && c.name === m.speaker) ??
             ctx.characters.find((c) => c.name === m.speaker);
           const iconUrl = matchedChar ? resolveCharacterIconUrl(matchedChar, ctx.api) : '';

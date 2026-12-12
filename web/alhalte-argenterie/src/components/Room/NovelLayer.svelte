@@ -3,7 +3,8 @@
   import { Icon } from 'noph-ui/icons';
   import type { AlhalteApi } from '../../lib/api';
   import { resolveCharacterPictureUrl } from '../../lib/resolvers';
-  import { getScenePieceCharacterIds, type RoomStore } from '../../lib/roomStore.svelte';
+  import { getScenePieceCharacterIds } from '../../lib/roomParsers';
+  import type { RoomStore } from '../../lib/roomStore.svelte';
   import type { CharacterView, ChatMessage } from '../../lib/types';
 
   interface Props {
@@ -33,11 +34,14 @@
 
   const speakerCharacter = $derived.by<CharacterView | undefined>(() => {
     if (!latestMessage) return undefined;
+    if (latestMessage.characterId) {
+      const byId = store.characters.find((c) => c.manifestId === latestMessage.characterId);
+      if (byId) return byId;
+    }
     const inScene = store.characters.find(
       (c) => sceneCharSet.has(c.manifestId) && c.name === latestMessage.speaker,
     );
-    if (inScene) return inScene;
-    return store.characters.find((c) => c.name === latestMessage.speaker);
+    return inScene ?? store.characters.find((c) => c.name === latestMessage.speaker);
   });
 
   const standingPictureUrl = $derived.by<string>(() => {

@@ -1,4 +1,5 @@
 import type { GenerastNode } from './types';
+import { readNodeFileBytes, resolveNodeWasmPath } from './wasmNode';
 
 /** Scene metadata input for `buildMetroGraph`. */
 export interface SceneMetroInput {
@@ -59,27 +60,10 @@ async function getOrfevreWasm(): Promise<OrfevreWasmModule> {
   if (!wasmLoadPromise) {
     wasmLoadPromise = (async () => {
       const mod = (await import('../wasm/orfevre/orfevre.js')) as unknown as OrfevreWasmModule;
-      const isNode =
-        typeof process !== 'undefined' && Boolean(process.versions && process.versions.node);
-      if (isNode) {
-        const fsName = 'node:fs';
-        const pathName = 'node:path';
-        const fs = (await import(/* @vite-ignore */ fsName)) as {
-          existsSync: (p: string) => boolean;
-          readFileSync: (p: string) => Uint8Array;
-        };
-        const path = (await import(/* @vite-ignore */ pathName)) as {
-          resolve: (...parts: string[]) => string;
-        };
-        const candidates = [
-          path.resolve(process.cwd(), 'src/wasm/orfevre/orfevre_bg.wasm'),
-          path.resolve(process.cwd(), 'web/alhalte-argenterie/src/wasm/orfevre/orfevre_bg.wasm'),
-        ];
-        const wasmPath = candidates.find((p) => fs.existsSync(p));
-        if (wasmPath) {
-          await mod.default({ module_or_path: fs.readFileSync(wasmPath) });
-          return mod;
-        }
+      const wasmPath = await resolveNodeWasmPath('src/wasm/orfevre/orfevre_bg.wasm');
+      if (wasmPath) {
+        await mod.default({ module_or_path: await readNodeFileBytes(wasmPath) });
+        return mod;
       }
       await mod.default();
       return mod;

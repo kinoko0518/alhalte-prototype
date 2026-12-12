@@ -6,7 +6,9 @@
     resolveAssetUrl as resolveTinOrUrl,
     resolveCharacterPictureUrl,
   } from '../../lib/resolvers';
-  import { createThrottle, formatManifestId, type RoomStore } from '../../lib/roomStore.svelte';
+  import { formatManifestId } from '../../lib/roomAuth';
+  import { createThrottle } from '../../lib/roomParsers';
+  import type { RoomStore } from '../../lib/roomStore.svelte';
   import type { CharacterView, FieldPanelItem, FieldPieceItem } from '../../lib/types';
   import { createLongPress } from '../../utils/longPress';
   import { usePortrait } from '../../utils/viewport.svelte';

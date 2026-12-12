@@ -111,7 +111,6 @@ export interface ParsedManifest {
   timestamp: number;
   rawBody: string;
   scheme?: string;
-  name?: string;
   parents: string[];
   metaAuth?: AuthMap;
   roomAuth?: AuthMap;
@@ -256,6 +255,7 @@ export interface ChatMessage {
   timestamp: number;
   entropy: string;
   userId: string;
+  characterId?: string;
   speaker: string;
   emotion?: string;
   content: string;
@@ -339,7 +339,7 @@ export type BanquetteNotifyEvent =
       state: string;
       incrn: string;
       seq: number;
-      set: Record<string, Uint8Array>;
+      set: Record<string, string>;
       delete: string[];
     }
   | {

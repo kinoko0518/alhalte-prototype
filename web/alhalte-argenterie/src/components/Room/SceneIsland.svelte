@@ -351,7 +351,7 @@
 
   function startRenamingTemplate(event: MouseEvent, tpl: TabletopTemplateView): void {
     event.stopPropagation();
-    if (templateBusy || !tpl.canDelete) return;
+    if (templateBusy || !tpl.canWrite) return;
     editingTemplateId = tpl.manifestId;
     editingTemplateDraft = tpl.name;
     void tick().then(() => {
@@ -747,7 +747,7 @@
                   onblur={() => void commitTemplateRename(tpl)}
                   onkeydown={(e) => handleTemplateRenameKeydown(e, tpl)}
                 />
-              {:else if tpl.canDelete}
+              {:else if tpl.canWrite}
                 <button
                   type="button"
                   class="template-name-btn"

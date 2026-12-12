@@ -50,7 +50,6 @@ export interface ManifestSerializeInput {
   meta?: {
     scheme: string;
     auth: AuthMap;
-    name?: string;
     parents?: string[];
     extra?: Record<string, unknown>;
   };
@@ -154,9 +153,6 @@ export function rolePresetToAuth(preset: RoomRolePreset): { rAuth: number; postm
   }
 }
 
-/** Alias for {@link rolePresetToAuth}. */
-export const rolePresetValues = rolePresetToAuth;
-
 /** Detects which standard role preset matches `(rAuth, postmask)`, or `'custom'`. */
 export function detectRolePreset(rAuth: number, postmask: number): RoomRolePreset | 'custom' {
   const r = rAuth & 0b111;
@@ -222,7 +218,6 @@ export function parseManifestBody(
   const metaTbl =
     root.meta && typeof root.meta === 'object' ? (root.meta as Record<string, unknown>) : undefined;
   const scheme = typeof metaTbl?.scheme === 'string' ? metaTbl.scheme : undefined;
-  const name = typeof metaTbl?.name === 'string' ? metaTbl.name : undefined;
   const parents = Array.isArray(metaTbl?.parents)
     ? metaTbl.parents.map((p) => formatManifestId(String(p)))
     : [];
@@ -231,7 +226,7 @@ export function parseManifestBody(
   const extraMeta: Record<string, unknown> = {};
   if (metaTbl) {
     for (const [k, v] of Object.entries(metaTbl)) {
-      if (k !== 'scheme' && k !== 'auth' && k !== 'name' && k !== 'parents') {
+      if (k !== 'scheme' && k !== 'auth' && k !== 'parents') {
         extraMeta[k] = v;
       }
     }
@@ -262,7 +257,6 @@ export function parseManifestBody(
     timestamp,
     rawBody: body,
     scheme,
-    name,
     parents,
     metaAuth,
     roomAuth,
@@ -290,7 +284,6 @@ export function serializeManifestBody(doc: ManifestSerializeInput): string {
   if (doc.meta) {
     const metaObj: Record<string, unknown> = {
       scheme: doc.meta.scheme,
-      ...(doc.meta.name !== undefined ? { name: doc.meta.name } : {}),
       ...(doc.meta.parents && doc.meta.parents.length > 0 ? { parents: doc.meta.parents } : {}),
       ...(doc.meta.extra ?? {}),
       auth: serializeAuthMap(doc.meta.auth),
@@ -313,6 +306,3 @@ export function serializeManifestBody(doc: ManifestSerializeInput): string {
   }
   return stringifyToml(root);
 }
-
-/** Alias for {@link serializeManifestBody}. */
-export const serializeManifest = serializeManifestBody;

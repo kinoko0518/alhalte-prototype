@@ -26,9 +26,9 @@
     PERM_READ_WRITE,
     POSTMASK_PASSTHROUGH,
     detectRolePreset,
-    rolePresetValues,
-    type RoomStore,
-  } from "../../lib/roomStore.svelte";
+    rolePresetToAuth,
+  } from "../../lib/roomAuth";
+  import type { RoomStore } from "../../lib/roomStore.svelte";
   import type { AuthMap, RoomRolePreset, UserProfile } from "../../lib/types";
   import AdaptiveMenu from "../ui/AdaptiveMenu.svelte";
 
@@ -209,7 +209,7 @@
     busy = true;
     errorMessage = null;
     try {
-      const { rAuth, postmask } = rolePresetValues(preset);
+      const { rAuth, postmask } = rolePresetToAuth(preset);
       const nextRUsers = { ...rAuthMap.users };
       const nextPUsers = { ...postmaskMap.users };
       // Ensure at least one room owner exists
@@ -219,7 +219,7 @@
       if (!anyOwner && store.currentUserId) {
         nextRUsers[store.currentUserId.toLowerCase()] = PERM_ALL;
         nextPUsers[store.currentUserId.toLowerCase()] =
-          rolePresetValues("gm").postmask;
+          rolePresetToAuth("gm").postmask;
       }
       await store.updateRoomAuth({
         rAuth: { default: rAuth, users: nextRUsers },

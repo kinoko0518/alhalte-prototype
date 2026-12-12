@@ -116,15 +116,15 @@ function parseUserProfile(raw: TomlRecord): UserProfile {
   return profile;
 }
 
-function decodeStateDeltaSet(rawSet: unknown): Record<string, Uint8Array> {
-  const out: Record<string, Uint8Array> = {};
+function decodeStateDeltaSet(rawSet: unknown): Record<string, string> {
+  const out: Record<string, string> = {};
   if (!rawSet || typeof rawSet !== 'object') return out;
-  const encoder = new TextEncoder();
+  const decoder = new TextDecoder();
   for (const [key, val] of Object.entries(rawSet as Record<string, unknown>)) {
-    if (Array.isArray(val)) {
-      out[key] = new Uint8Array(val.map((n) => Number(n) & 0xff));
-    } else if (typeof val === 'string') {
-      out[key] = encoder.encode(val);
+    if (typeof val === 'string') {
+      out[key] = val;
+    } else if (Array.isArray(val)) {
+      out[key] = decoder.decode(new Uint8Array(val.map((n) => Number(n) & 0xff)));
     }
   }
   return out;
@@ -199,11 +199,13 @@ export class AlhalteApi {
     return res;
   }
 
-  private async getToml(path: string): Promise<TomlRecord> {
-    const res = await this.request('GET', path);
+  private async parseTomlResponse(res: Response): Promise<TomlRecord> {
     const text = await res.text();
-    if (!text.trim()) return {};
-    return parseToml(text) as TomlRecord;
+    return text.trim() ? (parseToml(text) as TomlRecord) : {};
+  }
+
+  private async getToml(path: string): Promise<TomlRecord> {
+    return this.parseTomlResponse(await this.request('GET', path));
   }
 
   private async sendToml(
@@ -218,9 +220,7 @@ export class AlhalteApi {
       },
       body,
     });
-    const text = await res.text();
-    if (!text.trim()) return {};
-    return parseToml(text) as TomlRecord;
+    return this.parseTomlResponse(res);
   }
 
   // =========================================================================
@@ -300,14 +300,6 @@ export class AlhalteApi {
     };
   }
 
-  /** `POST {base}/maitre-d/new-room` */
-  async newRoom(roomMeta?: string): Promise<{ room_id: string }> {
-    const parsed = await this.sendToml('POST', '/maitre-d/new-room', {
-      room_meta: roomMeta ?? '',
-    });
-    return { room_id: String(parsed.room_id ?? '') };
-  }
-
   /** `POST {base}/maitre-d/import-room` (Content-Type: application/zip) */
   async importRoom(
     zipBytes: Uint8Array | ArrayBuffer,
@@ -322,8 +314,7 @@ export class AlhalteApi {
       headers,
       body: new Blob([new Uint8Array(body)], { type: 'application/zip' }),
     });
-    const text = await res.text();
-    const parsed = (text.trim() ? parseToml(text) : {}) as TomlRecord;
+    const parsed = await this.parseTomlResponse(res);
     return { room_id: String(parsed.room_id ?? '') };
   }
 
@@ -383,8 +374,7 @@ export class AlhalteApi {
       headers,
       body: bodyBytes,
     });
-    const text = await res.text();
-    const parsed = (text.trim() ? parseToml(text) : {}) as TomlRecord;
+    const parsed = await this.parseTomlResponse(res);
     return {
       tin_id: String(parsed.tin_id ?? ''),
       size: toNumber(parsed.size),
@@ -435,22 +425,13 @@ export class AlhalteApi {
 
   /** `GET {base}/cellar/{hex}/claim` */
   async claim(tinId: string): Promise<boolean> {
-    const fullUrl = this.url(`/cellar/${encodeURIComponent(tinId)}/claim`);
-    const res = await this.fetchImpl(fullUrl, {
-      method: 'GET',
-      credentials: 'include',
-    });
-    if (res.status === 404) return false;
-    if (!res.ok) {
-      let errText = '';
-      try {
-        errText = await res.text();
-      } catch {
-        errText = '';
-      }
-      throw new AlhalteApiError(res.status, 'GET', fullUrl, errText);
+    try {
+      await this.request('GET', `/cellar/${encodeURIComponent(tinId)}/claim`);
+      return true;
+    } catch (err) {
+      if (err instanceof AlhalteApiError && err.status === 404) return false;
+      throw err;
     }
-    return true;
   }
 
   // =========================================================================
@@ -510,8 +491,7 @@ export class AlhalteApi {
         body: bodyBytes,
       },
     );
-    const text = await res.text();
-    const parsed = (text.trim() ? parseToml(text) : {}) as TomlRecord;
+    const parsed = await this.parseTomlResponse(res);
     return {
       head: String(parsed.head ?? ''),
       seq: toNumber(parsed.seq),
@@ -668,83 +648,57 @@ export class AlhalteApi {
       }
     };
 
-    const handleChannelHead = (evt: MessageEvent<string>) => {
-      try {
-        const data = JSON.parse(evt.data) as { channel?: string; head?: string };
-        onEvent({
-          type: 'channel_head',
-          channel: String(data.channel ?? ''),
-          head: String(data.head ?? ''),
-        });
-      } catch {
-        // Ignore malformed SSE payload
-      }
+    const bindJson = (
+      eventName: string,
+      parse: (data: Record<string, unknown>) => BanquetteNotifyEvent,
+    ): [string, EventListener] => {
+      const listener = ((evt: MessageEvent<string>) => {
+        try {
+          onEvent(parse(JSON.parse(evt.data) as Record<string, unknown>));
+        } catch {
+          // Ignore malformed SSE payload
+        }
+      }) as EventListener;
+      es.addEventListener(eventName, listener);
+      return [eventName, listener];
     };
 
-    const handleStateDelta = (evt: MessageEvent<string>) => {
-      try {
-        const data = JSON.parse(evt.data) as {
-          state?: string;
-          incrn?: unknown;
-          seq?: unknown;
-          set?: unknown;
-          delete?: unknown;
-        };
-        onEvent({
-          type: 'state_delta',
-          state: String(data.state ?? ''),
-          incrn: normalizeIncrnHex(data.incrn),
-          seq: toNumber(data.seq),
-          set: decodeStateDeltaSet(data.set),
-          delete: Array.isArray(data.delete) ? data.delete.map(String) : [],
-        });
-      } catch {
-        // Ignore malformed SSE payload
-      }
-    };
-
-    const handleManifestNew = (evt: MessageEvent<string>) => {
-      try {
-        const data = JSON.parse(evt.data) as { manifest_id?: string; timestamp?: unknown };
-        onEvent({
-          type: 'manifest_new',
-          manifest_id: String(data.manifest_id ?? ''),
-          timestamp: toNumber(data.timestamp),
-        });
-      } catch {
-        // Ignore malformed SSE payload
-      }
-    };
-
-    const handleManifestSet = (evt: MessageEvent<string>) => {
-      try {
-        const data = JSON.parse(evt.data) as { manifest_id?: string; timestamp?: unknown };
-        onEvent({
-          type: 'manifest_set',
-          manifest_id: String(data.manifest_id ?? ''),
-          timestamp: toNumber(data.timestamp),
-        });
-      } catch {
-        // Ignore malformed SSE payload
-      }
-    };
+    const listeners: Array<[string, EventListener]> = [
+      bindJson('channel_head', (d) => ({
+        type: 'channel_head',
+        channel: String(d.channel ?? ''),
+        head: String(d.head ?? ''),
+      })),
+      bindJson('state_delta', (d) => ({
+        type: 'state_delta',
+        state: String(d.state ?? ''),
+        incrn: normalizeIncrnHex(d.incrn),
+        seq: toNumber(d.seq),
+        set: decodeStateDeltaSet(d.set),
+        delete: Array.isArray(d.delete) ? d.delete.map(String) : [],
+      })),
+      bindJson('manifest_new', (d) => ({
+        type: 'manifest_new',
+        manifest_id: String(d.manifest_id ?? ''),
+        timestamp: toNumber(d.timestamp),
+      })),
+      bindJson('manifest_set', (d) => ({
+        type: 'manifest_set',
+        manifest_id: String(d.manifest_id ?? ''),
+        timestamp: toNumber(d.timestamp),
+      })),
+    ];
 
     es.addEventListener('open', handleOpen);
-    es.addEventListener('channel_head', handleChannelHead as EventListener);
-    es.addEventListener('state_delta', handleStateDelta as EventListener);
-    es.addEventListener('manifest_new', handleManifestNew as EventListener);
-    es.addEventListener('manifest_set', handleManifestSet as EventListener);
-
     if (onError) {
       es.addEventListener('error', onError);
     }
 
     return () => {
       es.removeEventListener('open', handleOpen);
-      es.removeEventListener('channel_head', handleChannelHead as EventListener);
-      es.removeEventListener('state_delta', handleStateDelta as EventListener);
-      es.removeEventListener('manifest_new', handleManifestNew as EventListener);
-      es.removeEventListener('manifest_set', handleManifestSet as EventListener);
+      for (const [name, fn] of listeners) {
+        es.removeEventListener(name, fn);
+      }
       if (onError) {
         es.removeEventListener('error', onError);
       }

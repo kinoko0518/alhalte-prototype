@@ -4,11 +4,9 @@
   import { Icon } from 'noph-ui/icons';
   import type { AlhalteApi } from '../../lib/api';
   import { resolveCharacterIconUrl, resolveInitial } from '../../lib/resolvers';
-  import {
-    formatManifestId,
-    sortCharactersByInitiative,
-    type RoomStore,
-  } from '../../lib/roomStore.svelte';
+  import { formatManifestId } from '../../lib/roomAuth';
+  import { sortCharactersByInitiative } from '../../lib/roomParsers';
+  import type { RoomStore } from '../../lib/roomStore.svelte';
   import type { CharacterStatusEntry, CharacterView } from '../../lib/types';
   import { usePortrait } from '../../utils/viewport.svelte';
   import AdaptiveMenu from '../ui/AdaptiveMenu.svelte';
