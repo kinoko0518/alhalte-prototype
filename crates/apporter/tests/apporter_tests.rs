@@ -149,7 +149,7 @@ fn ccfolia_channel_and_pack_roundtrip_into_banquette_import() {
     assert_eq!(ch_doc.messages[0].seq, 1);
     assert_eq!(ch_doc.messages[0].timestamp, 1782563115);
     assert_eq!(ch_doc.messages[1].seq, 2);
-    let second_payload = std::str::from_utf8(&ch_doc.messages[1].payload).unwrap();
+    let second_payload = &ch_doc.messages[1].payload;
     assert!(second_payload.contains("character_id = \"00000002\""));
     assert!(
         second_payload

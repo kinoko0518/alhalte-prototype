@@ -79,7 +79,7 @@
   let deleteCharDialogOpen = $state(false);
 
   // Shared AssetPickerModal target
-  type AssetTarget = 'panel' | 'bgi' | 'bgm' | 'attachment' | null;
+  type AssetTarget = 'panel' | 'bgi' | 'bg' | 'bgm' | 'attachment' | null;
   let assetPickerOpen = $state(false);
   let assetPickerKind = $state<'all' | 'image' | 'audio'>('all');
   let assetPickerTarget = $state<AssetTarget>(null);
@@ -213,6 +213,11 @@
           tin: tinId,
           size,
         });
+      } else if (target === 'bg' && sceneId) {
+        await store.setBg(sceneId, {
+          mimetype: mimeType || 'image/webp',
+          tin: tinId,
+        });
       } else if (target === 'bgm' && sceneId) {
         const resolvedName = fileName?.trim() || attachmentNames[tinId];
         await store.setBgm(sceneId, [
@@ -282,14 +287,22 @@
     await store.deleteMessage(store.activeTabAddr, head);
   }
 
-  async function handleExport(scope: 'scene' | 'room', format: 'html' | 'toml') {
+  async function handleExport(scope: 'scene' | 'room', format: 'html' | 'toml' | 'zip') {
     try {
-      const out = await store.exportLog({ scope, format });
-      const blob = new Blob([out.content], { type: out.mimeType });
+      let blob: Blob;
+      let filename: string;
+      if (format === 'zip') {
+        blob = await api.downloadBackup(store.roomId);
+        filename = `${store.roomName || store.roomId}-room.zip`;
+      } else {
+        const out = await store.exportLog({ scope, format });
+        blob = new Blob([out.content], { type: out.mimeType });
+        filename = out.filename;
+      }
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
       a.href = url;
-      a.download = out.filename;
+      a.download = filename;
       a.click();
       URL.revokeObjectURL(url);
     } catch (err) {
@@ -439,7 +452,13 @@
             sceneSplitOpen = true;
           }}
           onOpenAssetPicker={(kind) => {
-            openAssetPicker(kind === 'audio' ? 'bgm' : 'bgi', kind);
+            if (kind === 'audio') {
+              openAssetPicker('bgm', 'audio');
+            } else if (kind === 'background') {
+              openAssetPicker('bg', 'image');
+            } else {
+              openAssetPicker('bgi', 'image');
+            }
           }}
           onOpenAccountSettings={() => {
             accountSettingsOpen = true;

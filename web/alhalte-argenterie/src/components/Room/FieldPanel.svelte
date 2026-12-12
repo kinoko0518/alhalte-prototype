@@ -82,6 +82,10 @@
 
   const activeScene = $derived(store.activeScene);
   const bgi = $derived(activeScene?.bgi);
+  const effectiveBackdropUrl = $derived.by(() => {
+    const tin = activeScene?.bg?.tin || activeScene?.bgi?.tin || '';
+    return tin ? resolveTinOrUrl(tin, api, resolveAssetUrl) : '';
+  });
   const characterMap = $derived(new Map(store.characters.map((c) => [c.manifestId, c])));
 
   const sortedItems = $derived.by<RenderableItem[]>(() => {
@@ -427,6 +431,16 @@
   onpointerup={handleBoardPointerEnd}
   onpointercancel={handleBoardPointerEnd}
 >
+  {#if effectiveBackdropUrl}
+    <img
+      class="field-backdrop"
+      src={effectiveBackdropUrl}
+      alt=""
+      aria-hidden="true"
+      draggable="false"
+    />
+  {/if}
+
   <div
     class="field-stage"
     style="transform: translate({panX}px, {panY}px) scale({scale});"
@@ -435,7 +449,7 @@
       <img
         class="field-bgi"
         src={resolveTinOrUrl(bgi.tin, api, resolveAssetUrl)}
-        alt="シーン背景"
+        alt="シーン前景"
         draggable="false"
         style="width: {bgi.size.x}px; height: {bgi.size.y}px;"
       />
@@ -575,6 +589,21 @@
     cursor: grabbing;
   }
 
+  .field-backdrop {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    object-position: center;
+    filter: blur(18px);
+    transform: scale(1.08);
+    opacity: 0.85;
+    pointer-events: none;
+    user-select: none;
+    z-index: 0;
+  }
+
   .field-stage {
     position: absolute;
     left: 50%;
@@ -583,6 +612,7 @@
     height: 0;
     transform-origin: 0 0;
     will-change: transform;
+    z-index: 1;
   }
 
   .field-bgi {

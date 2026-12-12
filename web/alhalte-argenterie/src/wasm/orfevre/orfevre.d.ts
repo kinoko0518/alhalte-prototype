@@ -39,8 +39,7 @@ export function remap_room_zip_accounts_bytes(zip_bytes: Uint8Array, mapping_jso
 export function render_generast_html(ast_json: string): string;
 
 /**
- * Reconstructs a TOML document from a JSON object mapping dotted leaf keys to TOML value
- * strings or byte arrays.
+ * Reconstructs a TOML document from a JSON object mapping dotted leaf keys to TOML value strings.
  */
 export function unflatten_toml_json(entries_json: string): string;
 

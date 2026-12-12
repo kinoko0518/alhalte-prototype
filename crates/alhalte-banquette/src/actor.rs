@@ -190,7 +190,7 @@ enum CommandOp {
     },
     ChannelAppend {
         addr: Address64,
-        payload: Vec<u8>,
+        payload: String,
         reply: oneshot::Sender<Result<AppendResult, BanquetteError>>,
     },
     ChannelCatchup {
@@ -204,7 +204,7 @@ enum CommandOp {
     },
     StateMutate {
         addr: Address64,
-        set: BTreeMap<String, Vec<u8>>,
+        set: BTreeMap<String, String>,
         delete: Vec<String>,
         reply: oneshot::Sender<Result<StateMutateResult, BanquetteError>>,
     },
@@ -398,7 +398,7 @@ impl BanquetteHandle {
         &self,
         user: Option<UserId>,
         addr: Address64,
-        payload: Vec<u8>,
+        payload: String,
     ) -> Result<AppendResult, BanquetteError> {
         self.call_op(user, |reply| CommandOp::ChannelAppend {
             addr,
@@ -446,7 +446,7 @@ impl BanquetteHandle {
         &self,
         user: Option<UserId>,
         addr: Address64,
-        set: BTreeMap<String, Vec<u8>>,
+        set: BTreeMap<String, String>,
         delete: Vec<String>,
     ) -> Result<StateMutateResult, BanquetteError> {
         self.call_op(user, |reply| CommandOp::StateMutate {
@@ -881,7 +881,7 @@ impl BanquetteActor {
         &mut self,
         user: Option<UserId>,
         addr: Address64,
-        payload: Vec<u8>,
+        payload: String,
     ) -> Result<AppendResult, BanquetteError> {
         {
             let cache = read_unpoisoned(&self.cache);
@@ -998,7 +998,7 @@ impl BanquetteActor {
         &mut self,
         user: Option<UserId>,
         addr: Address64,
-        set: BTreeMap<String, Vec<u8>>,
+        set: BTreeMap<String, String>,
         delete: Vec<String>,
     ) -> Result<StateMutateResult, BanquetteError> {
         read_unpoisoned(&self.cache).require_resource_auth(
@@ -1239,7 +1239,7 @@ fn random_u64() -> Result<u64, BanquetteError> {
     Ok(u64::from_le_bytes(bytes))
 }
 
-fn compute_delta_size(set: &BTreeMap<String, Vec<u8>>, delete: &[String]) -> usize {
+fn compute_delta_size(set: &BTreeMap<String, String>, delete: &[String]) -> usize {
     let set_bytes = set.iter().fold(0usize, |acc, (k, v)| {
         acc.saturating_add(k.len()).saturating_add(v.len())
     });

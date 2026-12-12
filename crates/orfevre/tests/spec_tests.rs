@@ -82,12 +82,12 @@ score = 3.5
     let leaves = flatten_toml_leaves(input).unwrap();
     assert_eq!(
         leaves.get("argenterie.character.name").unwrap(),
-        b"\"Alice\""
+        "\"Alice\""
     );
-    assert_eq!(leaves.get("argenterie.character.hp").unwrap(), b"12");
-    assert_eq!(leaves.get("argenterie.character.active").unwrap(), b"true");
+    assert_eq!(leaves.get("argenterie.character.hp").unwrap(), "12");
+    assert_eq!(leaves.get("argenterie.character.active").unwrap(), "true");
     assert!(leaves.contains_key("argenterie.character.\"dot.key\".score"));
-    assert_eq!(leaves.get("argenterie.empty").unwrap(), b"{}");
+    assert_eq!(leaves.get("argenterie.empty").unwrap(), "{}");
 
     let reconstructed = unflatten_toml_leaves(&leaves).unwrap();
     let orig_val: toml::Value = toml::from_str(input).unwrap();
@@ -96,8 +96,8 @@ score = 3.5
 
     // Conflicting scalar vs table key must fail cleanly.
     let mut bad = BTreeMap::new();
-    bad.insert("a".to_string(), b"1".to_vec());
-    bad.insert("a.b".to_string(), b"2".to_vec());
+    bad.insert("a".to_string(), "1".to_string());
+    bad.insert("a.b".to_string(), "2".to_string());
     assert!(unflatten_toml_leaves(&bad).is_err());
 }
 

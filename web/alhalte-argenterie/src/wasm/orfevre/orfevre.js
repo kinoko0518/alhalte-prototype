@@ -176,8 +176,7 @@ export function render_generast_html(ast_json) {
 }
 
 /**
- * Reconstructs a TOML document from a JSON object mapping dotted leaf keys to TOML value
- * strings or byte arrays.
+ * Reconstructs a TOML document from a JSON object mapping dotted leaf keys to TOML value strings.
  * @param {string} entries_json
  * @returns {string}
  */

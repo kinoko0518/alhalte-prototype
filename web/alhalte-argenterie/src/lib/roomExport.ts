@@ -371,19 +371,6 @@ export async function exportRoomOrSceneLog(
 
   if (scope === 'room') {
     const collected = await Promise.all(ctx.scenes.map(collectScene));
-    if (format === 'toml') {
-      return {
-        filename: `${ctx.roomName}-room.toml`,
-        mimeType: 'application/toml',
-        content: stringifyToml({
-          room: {
-            room_id: ctx.roomId,
-            name: ctx.roomName,
-            scenes: collected.map((c) => c.tomlScene),
-          },
-        }),
-      };
-    }
     const graph = await buildMetroGraph(
       collected.map((c) => ({
         manifest_id: c.htmlScene.manifestId,

@@ -237,10 +237,10 @@ fn format_key_segment(segment: &str) -> String {
 fn collect_leaves(
     prefix: &str,
     table: &toml::map::Map<String, toml::Value>,
-    out: &mut BTreeMap<String, Vec<u8>>,
+    out: &mut BTreeMap<String, String>,
 ) {
     if table.is_empty() && !prefix.is_empty() {
-        out.insert(prefix.to_string(), b"{}".to_vec());
+        out.insert(prefix.to_string(), "{}".to_string());
         return;
     }
 
@@ -254,19 +254,19 @@ fn collect_leaves(
         match value {
             toml::Value::Table(sub) => collect_leaves(&full_key, sub, out),
             other => {
-                out.insert(full_key, other.to_string().into_bytes());
+                out.insert(full_key, other.to_string());
             }
         }
     }
 }
 
-/// Flattens a TOML document into dotted leaf keys mapping to serialized TOML value bytes.
+/// Flattens a TOML document into dotted leaf keys mapping to serialized TOML value strings.
 ///
 /// Nested tables become dotted keys (e.g. `argenterie.character.name`), with non-bare key
 /// segments quoted as TOML strings. Each scalar or array leaf is serialized as valid TOML
-/// value syntax UTF-8 bytes so it can be stored in `banquette` state KV entries and
+/// value syntax so it can be stored in `banquette` state KV entries and
 /// reconstructed later with [`unflatten_toml_leaves`].
-pub fn flatten_toml_leaves(toml_str: &str) -> Result<BTreeMap<String, Vec<u8>>, OrfevreError> {
+pub fn flatten_toml_leaves(toml_str: &str) -> Result<BTreeMap<String, String>, OrfevreError> {
     let val: toml::Value = toml::from_str(toml_str)?;
     let table = val
         .as_table()
@@ -308,18 +308,15 @@ fn merge_toml_tables(
 
 /// Reconstructs a valid TOML document string from dotted leaf key-value entries.
 ///
-/// Each entry value must be valid UTF-8 representing a TOML value expression (as produced
+/// Each entry value must represent a valid TOML value expression (as produced
 /// by [`flatten_toml_leaves`]).
-pub fn unflatten_toml_leaves(entries: &BTreeMap<String, Vec<u8>>) -> Result<String, OrfevreError> {
+pub fn unflatten_toml_leaves(entries: &BTreeMap<String, String>) -> Result<String, OrfevreError> {
     let mut root = toml::map::Map::new();
 
-    for (key, raw_bytes) in entries {
+    for (key, val_str) in entries {
         if key.trim().is_empty() {
             return Err(OrfevreError::InvalidToml("leaf key cannot be empty".into()));
         }
-        let val_str = std::str::from_utf8(raw_bytes).map_err(|e| {
-            OrfevreError::InvalidToml(format!("leaf '{key}' value is not valid UTF-8: {e}"))
-        })?;
         let line = format!("{key} = {val_str}");
         let parsed: toml::map::Map<String, toml::Value> = toml::from_str(&line)
             .map_err(|e| OrfevreError::InvalidToml(format!("invalid leaf entry '{key}': {e}")))?;

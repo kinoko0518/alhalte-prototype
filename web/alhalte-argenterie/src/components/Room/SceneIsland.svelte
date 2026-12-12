@@ -31,7 +31,7 @@
     bgmVolume?: number;
     bgmMuted?: boolean;
     onOpenSceneSplit?: () => void;
-    onOpenAssetPicker?: (kind: 'audio' | 'image') => void;
+    onOpenAssetPicker?: (kind: 'audio' | 'foreground' | 'background') => void;
     onSelectBackground?: (bgi: BackgroundImage | null) => void | Promise<void>;
     onStopBgm?: () => void | Promise<void>;
     onOpenAccountSettings?: () => void;
@@ -281,6 +281,12 @@
     }
   }
 
+  async function handleClearBg(event: MouseEvent): Promise<void> {
+    event.stopPropagation();
+    if (!canWriteTabletop || !store.activeScene) return;
+    await store.setBg(store.activeScene.manifestId, null);
+  }
+
   async function handleSignOut(): Promise<void> {
     accountOpen = false;
     if (onSignOut) {
@@ -292,7 +298,8 @@
 
   function formatTemplateSummary(tpl: TabletopTemplateView): string {
     const parts: string[] = [];
-    if (tpl.bgi) parts.push('背景');
+    if (tpl.bgi) parts.push('前景');
+    if (tpl.bg) parts.push('背景');
     if (tpl.panels.length > 0) parts.push(`パネル ${tpl.panels.length}`);
     if (tpl.pieces.length > 0) parts.push(`駒 ${tpl.pieces.length}`);
     if (tpl.bgms.length > 0) parts.push(`BGM ${tpl.bgms.length}`);
@@ -435,7 +442,7 @@
         bind:element={bgiAnchorEl}
         variant="text"
         size="s"
-        aria-label="背景画像"
+        aria-label="前景・背景画像"
         onpointerdown={() => handleAnchorPointerDown('bgi')}
         onclick={() => {
           bgiKeepAspect = true;
@@ -563,34 +570,37 @@
   bind:open={bgiOpen}
   anchor={bgiAnchorEl}
   {portrait}
-  headline="背景画像"
+  headline="前景・背景"
   placement="bottom-end"
-  options={{ offset: 6, estimatedWidth: 280, estimatedHeight: 280 }}
+  options={{ offset: 6, estimatedWidth: 280, estimatedHeight: 460 }}
   role="dialog"
-  ariaLabel="背景画像"
+  ariaLabel="前景・背景"
   class="scene-popover scene-bgi-popover"
 >
   {@const activeBgi = store.activeBgi}
   {@const bgiUrl = resolveUrl(activeBgi?.tin)}
+  {@const activeBg = store.activeBg}
+  {@const bgUrl = resolveUrl(activeBg?.tin)}
   <!-- svelte-ignore a11y_no_static_element_interactions -->
   <div class="scene-bgi-panel" onkeydown={(e) => e.stopPropagation()}>
+    <span class="bgi-section-label">前景</span>
     <div class="bgi-preview-wrapper">
       <Card
         variant="outlined"
         class="bgi-preview-card alht-media-card"
-        aria-label="背景画像を選択"
+        aria-label="前景画像を選択"
         onclick={() => {
           if (!canPickSceneAsset) return;
           bgiOpen = false;
-          onOpenAssetPicker?.('image');
+          onOpenAssetPicker?.('foreground');
         }}
       >
         {#if bgiUrl}
-          <img class="bgi-preview-img" src={bgiUrl} alt="現在の背景画像" />
+          <img class="bgi-preview-img" src={bgiUrl} alt="現在の前景画像" />
         {:else}
           <div class="bgi-preview-placeholder">
             <Icon>add_photo_alternate</Icon>
-            <span>背景画像を選択</span>
+            <span>前景画像を選択</span>
           </div>
         {/if}
       </Card>
@@ -598,7 +608,7 @@
         <button
           type="button"
           class="corner-clear-badge"
-          aria-label="背景画像を削除"
+          aria-label="前景画像を削除"
           onclick={(e) => void handleClearBgi(e)}
         >
           <Icon>close</Icon>
@@ -640,6 +650,51 @@
         aria-label="縦横比を固定"
       />
     </div>
+
+    <Divider />
+
+    <div class="bgi-section-header">
+      <span class="bgi-section-label">背景</span>
+      {#if !activeBg}
+        <span class="bgi-section-hint">未設定時は前景を使用</span>
+      {/if}
+    </div>
+    <div class="bgi-preview-wrapper">
+      <Card
+        variant="outlined"
+        class="bgi-preview-card alht-media-card"
+        aria-label="背景画像を選択"
+        onclick={() => {
+          if (!canPickSceneAsset) return;
+          bgiOpen = false;
+          onOpenAssetPicker?.('background');
+        }}
+      >
+        {#if bgUrl}
+          <img class="bgi-preview-img bgi-preview-img-blurred" src={bgUrl} alt="現在の背景画像" />
+        {:else if bgiUrl}
+          <img class="bgi-preview-img bgi-preview-img-blurred" src={bgiUrl} alt="前景を背景として使用中" />
+          <div class="alht-card-scrim-overlay">
+            <span class="alht-card-scrim-title bgi-fallback-caption">前景を使用中</span>
+          </div>
+        {:else}
+          <div class="bgi-preview-placeholder">
+            <Icon>blur_on</Icon>
+            <span>背景画像を選択</span>
+          </div>
+        {/if}
+      </Card>
+      {#if activeBg && canWriteTabletop}
+        <button
+          type="button"
+          class="corner-clear-badge"
+          aria-label="背景画像をリセット"
+          onclick={(e) => void handleClearBg(e)}
+        >
+          <Icon>close</Icon>
+        </button>
+      {/if}
+    </div>
   </div>
 </AdaptiveMenu>
 
@@ -668,7 +723,7 @@
       <div class="templates-list-scroll">
         <List class="templates-list">
           {#each store.templates as tpl (tpl.manifestId)}
-            {@const thumbUrl = resolveUrl(tpl.bgi?.tin)}
+            {@const thumbUrl = resolveUrl(tpl.bgi?.tin ?? tpl.bg?.tin)}
             {@const summary = formatTemplateSummary(tpl)}
             {@const isEditing = editingTemplateId === tpl.manifestId}
             <ListItem
@@ -1034,6 +1089,24 @@
     --np-outlined-card-container-shape: var(--np-shape-corner-medium);
   }
 
+  .bgi-section-header {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 0.5rem;
+  }
+
+  .bgi-section-label {
+    font-size: 0.8125rem;
+    font-weight: 600;
+    color: var(--np-color-on-surface);
+  }
+
+  .bgi-section-hint {
+    font-size: 0.75rem;
+    color: var(--np-color-on-surface-variant);
+  }
+
   .bgi-preview-img {
     position: absolute;
     inset: 0;
@@ -1041,6 +1114,16 @@
     height: 100%;
     object-fit: cover;
     display: block;
+  }
+
+  .bgi-preview-img-blurred {
+    filter: blur(4px);
+    transform: scale(1.06);
+  }
+
+  .bgi-fallback-caption {
+    font-size: 0.75rem;
+    font-weight: 500;
   }
 
   .bgi-preview-placeholder {

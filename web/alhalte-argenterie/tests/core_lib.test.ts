@@ -908,7 +908,6 @@ default = 0b0000
             entropy: '11111111111111111111111111111111',
             account_id: plUid,
             payload: '[message]\ncontent = "Hello"\nspeaker = "Alice"\n',
-            payload_b64: '',
           },
           {
             head: '000000010000000100000002',
@@ -917,7 +916,6 @@ default = 0b0000
             entropy: '22222222222222222222222222222222',
             account_id: plUid,
             payload: '[message]\nop = "edit"\ntarget = "000000010000000100000001"\ncontent = "Edited!"\n',
-            payload_b64: '',
           },
           {
             head: '000000010000000100000003',
@@ -926,7 +924,6 @@ default = 0b0000
             entropy: '33333333333333333333333333333333',
             account_id: plUid,
             payload: '[message]\ncontent = "Secret"\n',
-            payload_b64: '',
           },
           {
             head: '000000010000000100000004',
@@ -935,7 +932,6 @@ default = 0b0000
             entropy: '44444444444444444444444444444444',
             account_id: plUid,
             payload: '[message]\nop = "delete"\ntarget = "000000010000000100000003"\n',
-            payload_b64: '',
           },
         ];
       },
@@ -1521,7 +1517,6 @@ default = 0b0000
             entropy: '1'.repeat(32),
             account_id: plUid,
             payload: '[message]\ncontent = "Hi"\nspeaker = "削除対象"\n',
-            payload_b64: '',
           },
         ];
       },

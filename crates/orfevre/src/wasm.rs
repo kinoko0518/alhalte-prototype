@@ -4,10 +4,8 @@ use std::collections::BTreeMap;
 use std::fmt::Display;
 
 use alhalte_core::UserId;
-use serde::Deserialize;
 use wasm_bindgen::prelude::*;
 
-use crate::OrfevreError;
 use crate::carte::{GenerastNode, flatten_toml_leaves, unflatten_toml_leaves};
 use crate::cuisinier::{from_json, render_html, render_nodes_html};
 use crate::emporter::{build_default_room_zip, inspect_room_zip_accounts, remap_room_zip_accounts};
@@ -83,37 +81,13 @@ pub fn remap_room_zip_accounts_bytes(
 #[wasm_bindgen]
 pub fn flatten_toml_json(toml_str: &str) -> Result<String, JsValue> {
     let leaves = flatten_toml_leaves(toml_str).map_err(to_js_err)?;
-    let mut as_strings = BTreeMap::new();
-    for (k, bytes) in leaves {
-        let s = String::from_utf8(bytes).map_err(|e| {
-            to_js_err(OrfevreError::InvalidToml(format!(
-                "leaf '{k}' is not valid UTF-8: {e}"
-            )))
-        })?;
-        as_strings.insert(k, s);
-    }
-    serde_json::to_string(&as_strings).map_err(to_js_err)
+    serde_json::to_string(&leaves).map_err(to_js_err)
 }
 
-#[derive(Deserialize)]
-#[serde(untagged)]
-enum TomlLeafValueInput {
-    Str(String),
-    Bytes(Vec<u8>),
-}
-
-/// Reconstructs a TOML document from a JSON object mapping dotted leaf keys to TOML value
-/// strings or byte arrays.
+/// Reconstructs a TOML document from a JSON object mapping dotted leaf keys to TOML value strings.
 #[wasm_bindgen]
 pub fn unflatten_toml_json(entries_json: &str) -> Result<String, JsValue> {
-    let raw: BTreeMap<String, TomlLeafValueInput> =
+    let entries: BTreeMap<String, String> =
         serde_json::from_str(entries_json).map_err(to_js_err)?;
-    let entries: BTreeMap<String, Vec<u8>> = raw
-        .into_iter()
-        .map(|(k, v)| match v {
-            TomlLeafValueInput::Str(s) => (k, s.into_bytes()),
-            TomlLeafValueInput::Bytes(b) => (k, b),
-        })
-        .collect();
     unflatten_toml_leaves(&entries).map_err(to_js_err)
 }

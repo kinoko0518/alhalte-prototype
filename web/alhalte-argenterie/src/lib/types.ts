@@ -160,11 +160,17 @@ export interface BgmTrack {
   name?: string;
 }
 
-/** Scene background image metadata. */
+/** Scene foreground image metadata (`bgi.*`, pans/zooms with board). */
 export interface BackgroundImage {
   mimetype: string;
   tin: string;
   size: Vec2;
+}
+
+/** Static full-screen blurred background image metadata (`bg.*`). */
+export interface BackdropImage {
+  mimetype: string;
+  tin: string;
 }
 
 /** Character mutable status bar/counter entry. */
@@ -233,6 +239,7 @@ export interface SceneView {
   pieces: FieldPieceItem[];
   bgms: BgmTrack[];
   bgi?: BackgroundImage;
+  bg?: BackdropImage;
 }
 
 /** Resolved view of an `argenterie.template` manifest and its saved tabletop snapshot. */
@@ -244,6 +251,7 @@ export interface TabletopTemplateView {
   pieces: FieldPieceItem[];
   bgms: BgmTrack[];
   bgi?: BackgroundImage;
+  bg?: BackdropImage;
   canWrite: boolean;
   canDelete: boolean;
 }
@@ -302,8 +310,7 @@ export interface CatchupMessageItem {
   timestamp: number;
   entropy: string;
   account_id?: string;
-  payload?: string;
-  payload_b64?: string;
+  payload: string;
 }
 
 /** Response returned by `GET /banquette/{room}/state/{hex}/read`. */
@@ -311,7 +318,6 @@ export interface StateReadResponse {
   incrn: string;
   seq: number;
   entries: Record<string, string>;
-  entries_b64?: Record<string, string>;
 }
 
 /** Response returned by `POST /banquette/{room}/state/{hex}/mutate`. */
@@ -324,7 +330,6 @@ export interface StateMutateResponse {
 export interface SnapshotItem {
   snap: number;
   entries: Record<string, string>;
-  entries_b64?: Record<string, string>;
 }
 
 /** Real-time SSE notification event emitted by `GET /banquette/{room}/notify`. */

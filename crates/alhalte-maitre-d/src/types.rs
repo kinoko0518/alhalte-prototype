@@ -2,7 +2,7 @@
 
 use std::collections::BTreeMap;
 
-use alhalte_core::{Entropy, Head96, ManifestId, RoomId, SessionId, TinId, UserId};
+use alhalte_core::{ManifestId, RoomId, SessionId, TinId, UserId};
 use serde::{Deserialize, Serialize};
 
 /// Response returned by `GET /maitre-d/requirement`.
@@ -218,29 +218,7 @@ pub struct ManifestNewResponse {
 pub type ChannelAppendResponse = alhalte_banquette::AppendResult;
 
 /// Single channel message item in `GET /banquette/{room}/channel/{hex}/catchup`.
-///
-/// Valid UTF-8 payloads are serialized in `payload` (with `payload_b64` omitted);
-/// non-UTF-8 binary payloads are base64-encoded in `payload_b64` (with `payload` omitted).
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct CatchupMessageItem {
-    /// 96-bit message head.
-    pub head: Head96,
-    /// Monotonic sequence number.
-    pub seq: u32,
-    /// Server-assigned UNIX timestamp (seconds).
-    pub timestamp: i64,
-    /// Server-generated 128-bit entropy.
-    pub entropy: Entropy,
-    /// Authenticated author `UserId`, omitted for unauthenticated posts.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub account_id: Option<UserId>,
-    /// UTF-8 message payload when valid UTF-8.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub payload: Option<String>,
-    /// Base64-encoded raw payload bytes (present only when payload is non-UTF-8).
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub payload_b64: Option<String>,
-}
+pub type CatchupMessageItem = alhalte_banquette::ChannelMessage;
 
 /// Response payload for `GET /banquette/{room}/channel/{hex}/catchup`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -261,8 +239,6 @@ pub struct CatchupQuery {
 ///
 /// `incrn` is encoded as a 16-character lowercase hex string (`{:016x}`) because TOML 1.0 integers
 /// are signed 64-bit (`i64`) and random `u64` incarnation numbers may exceed `i64::MAX`.
-/// Valid UTF-8 entry values are returned in `entries`; any non-UTF-8 binary entries are
-/// base64-encoded in `entries_b64`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct StateReadResponse {
     /// 64-bit actor incarnation number encoded as 16 lowercase hex chars.
@@ -271,19 +247,14 @@ pub struct StateReadResponse {
     pub seq: u64,
     /// UTF-8 state key-value entries.
     pub entries: BTreeMap<String, String>,
-    /// Base64-encoded binary state entries (omitted when all entries are valid UTF-8).
-    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
-    pub entries_b64: BTreeMap<String, String>,
 }
 
 /// Request payload for `POST /banquette/{room}/state/{hex}/mutate`.
 #[derive(Clone, Debug, Default, Deserialize)]
 #[serde(default)]
 pub struct StateMutateRequest {
-    /// Keys to set or overwrite (scalar TOML values are converted to UTF-8 bytes).
+    /// Keys to set or overwrite (scalar TOML values are converted to UTF-8 strings).
     pub set: BTreeMap<String, toml::Value>,
-    /// Optional base64-encoded binary values to set or overwrite.
-    pub set_b64: BTreeMap<String, String>,
     /// Keys to delete.
     pub delete: Vec<String>,
 }
@@ -323,16 +294,7 @@ pub struct SnapshotGetRequest {
 }
 
 /// Single snapshot entry in `POST /banquette/{room}/state/{hex}/snapshot/get`.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct SnapshotItem {
-    /// 1-based snapshot sequence number.
-    pub snap: u64,
-    /// UTF-8 snapshot key-value entries.
-    pub entries: BTreeMap<String, String>,
-    /// Base64-encoded binary snapshot entries (omitted when all entries are valid UTF-8).
-    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
-    pub entries_b64: BTreeMap<String, String>,
-}
+pub type SnapshotItem = alhalte_banquette::SnapshotRecord;
 
 /// Response payload for `POST /banquette/{room}/state/{hex}/snapshot/get`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

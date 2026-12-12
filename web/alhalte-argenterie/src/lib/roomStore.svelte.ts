@@ -75,6 +75,7 @@ import {
   unquoteTomlSegment,
 } from './roomParsers';
 import type {
+  BackdropImage,
   BackgroundImage,
   BanquetteNotifyEvent,
   BgmTrack,
@@ -349,6 +350,7 @@ export function createRoomStore(roomId: string, api: AlhalteApi) {
           pieces: parsedTt.pieces,
           bgms: parsedTt.bgms,
           bgi: parsedTt.bgi,
+          bg: parsedTt.bg,
           canWrite: canWriteState(tabletopAddr),
           canDelete: canWriteRoom && canOwnManifest(m.manifestId),
         },
@@ -431,6 +433,7 @@ export function createRoomStore(roomId: string, api: AlhalteApi) {
 
   const activeBgms = $derived(activeScene?.bgms ?? []);
   const activeBgi = $derived(activeScene?.bgi);
+  const activeBg = $derived(activeScene?.bg);
 
   const roomMemberUserIds = $derived.by<string[]>(() => {
     const ids = new Set<string>();
@@ -471,7 +474,9 @@ export function createRoomStore(roomId: string, api: AlhalteApi) {
   function syncRoomMeta(overrideName?: string, overrideThumbnail?: string | null): void {
     if (!isRoomOwner || !currentUser || typeof api.updateRoomMeta !== 'function') return;
     const thumbnail =
-      overrideThumbnail !== undefined ? (overrideThumbnail ?? undefined) : lobbyScene?.bgi?.tin;
+      overrideThumbnail !== undefined
+        ? (overrideThumbnail ?? undefined)
+        : (lobbyScene?.bgi?.tin ?? lobbyScene?.bg?.tin);
     void api
       .updateRoomMeta(
         roomId,
@@ -483,8 +488,10 @@ export function createRoomStore(roomId: string, api: AlhalteApi) {
       .catch(() => {});
   }
 
-  function applyBgiMaterialYouIfNeeded(bgi: BackgroundImage | undefined): void {
-    const tin = bgi?.tin ?? '';
+  function applySceneMaterialYouIfNeeded(
+    scene: { bgi?: BackgroundImage; bg?: BackdropImage } | undefined,
+  ): void {
+    const tin = scene?.bg?.tin || scene?.bgi?.tin || '';
     if (tin === lastAppliedBgiTin) return;
     lastAppliedBgiTin = tin;
     const url = tin ? api.downloadUrl(tin) : null;
@@ -559,7 +566,7 @@ export function createRoomStore(roomId: string, api: AlhalteApi) {
     if (activeTabAddr) {
       await catchupChannel(activeTabAddr);
     }
-    applyBgiMaterialYouIfNeeded(activeScene?.bgi);
+    applySceneMaterialYouIfNeeded(activeScene);
   }
 
   function handleNotifyEvent(evt: BanquetteNotifyEvent): void {
@@ -605,7 +612,7 @@ export function createRoomStore(roomId: string, api: AlhalteApi) {
           },
         };
         if (addr === activeScene?.tabletopStateAddr) {
-          applyBgiMaterialYouIfNeeded(activeScene.bgi);
+          applySceneMaterialYouIfNeeded(activeScene);
         }
       } else if (evt.incrn === existing.incrn && evt.seq <= existing.seq) {
         // Duplicate or already-applied delta
@@ -830,7 +837,7 @@ export function createRoomStore(roomId: string, api: AlhalteApi) {
         },
       };
       if (addr === activeScene?.tabletopStateAddr) {
-        applyBgiMaterialYouIfNeeded(activeScene.bgi);
+        applySceneMaterialYouIfNeeded(activeScene);
       }
     } catch (err) {
       const current = stateCache[addr];
@@ -900,7 +907,7 @@ export function createRoomStore(roomId: string, api: AlhalteApi) {
     const scene = scenes.find((s) => s.manifestId === id);
     if (!scene) return;
 
-    applyBgiMaterialYouIfNeeded(scene.bgi);
+    applySceneMaterialYouIfNeeded(scene);
     const readableLocal = scene.localTabs.find((t) => t.canRead);
     if (!readableLocal) return;
 
@@ -1781,10 +1788,10 @@ export function createRoomStore(roomId: string, api: AlhalteApi) {
         'bgi.size.y',
       ]);
       if (scene.manifestId === activeScene?.manifestId) {
-        applyBgiMaterialYouIfNeeded(undefined);
+        applySceneMaterialYouIfNeeded({ bgi: undefined, bg: scene.bg });
       }
       if (scene.isLobby) {
-        syncRoomMeta(undefined, null);
+        syncRoomMeta(undefined, scene.bg?.tin ?? null);
       }
       return;
     }
@@ -1796,10 +1803,37 @@ export function createRoomStore(roomId: string, api: AlhalteApi) {
       'bgi.size.y': bgi.size.y,
     });
     if (scene.manifestId === activeScene?.manifestId) {
-      applyBgiMaterialYouIfNeeded(bgi);
+      applySceneMaterialYouIfNeeded({ bgi, bg: scene.bg });
     }
     if (scene.isLobby) {
       syncRoomMeta(undefined, bgi.tin);
+    }
+  }
+
+  async function setBg(sceneManifestId: string, bg: BackdropImage | null): Promise<void> {
+    const scene = scenes.find((s) => s.manifestId === formatManifestId(sceneManifestId));
+    if (!scene) throw new Error(`Scene ${sceneManifestId} not found`);
+
+    if (bg === null) {
+      await mutateState(scene.tabletopStateAddr, {}, ['bg.mimetype', 'bg.tin']);
+      if (scene.manifestId === activeScene?.manifestId) {
+        applySceneMaterialYouIfNeeded({ bgi: scene.bgi, bg: undefined });
+      }
+      if (scene.isLobby) {
+        syncRoomMeta(undefined, scene.bgi?.tin ?? null);
+      }
+      return;
+    }
+
+    await mutateState(scene.tabletopStateAddr, {
+      'bg.mimetype': bg.mimetype,
+      'bg.tin': bg.tin,
+    });
+    if (scene.manifestId === activeScene?.manifestId) {
+      applySceneMaterialYouIfNeeded({ bgi: scene.bgi, bg });
+    }
+    if (scene.isLobby && !scene.bgi) {
+      syncRoomMeta(undefined, bg.tin);
     }
   }
 
@@ -1933,10 +1967,10 @@ export function createRoomStore(roomId: string, api: AlhalteApi) {
     }
 
     if (targetScene.manifestId === activeScene?.manifestId) {
-      applyBgiMaterialYouIfNeeded(tpl.bgi);
+      applySceneMaterialYouIfNeeded(tpl);
     }
     if (targetScene.isLobby) {
-      syncRoomMeta(undefined, tpl.bgi?.tin ?? null);
+      syncRoomMeta(undefined, tpl.bgi?.tin ?? tpl.bg?.tin ?? null);
     }
   }
 
@@ -2068,6 +2102,9 @@ export function createRoomStore(roomId: string, api: AlhalteApi) {
     get activeBgi() {
       return activeBgi;
     },
+    get activeBg() {
+      return activeBg;
+    },
     get canUseAssets() {
       return canUseAssets;
     },
@@ -2120,6 +2157,7 @@ export function createRoomStore(roomId: string, api: AlhalteApi) {
     deletePanelOrPiece,
     placeCharacterPiece,
     setBgi,
+    setBg,
     setBgm,
     saveTabletopTemplate,
     overwriteTabletopTemplate,

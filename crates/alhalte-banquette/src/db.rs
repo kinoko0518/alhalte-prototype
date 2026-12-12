@@ -9,8 +9,6 @@ use alhalte_core::{
     Address64, Entropy, Head96, ManifestDoc, ManifestId, UserId, default_root_manifest_toml,
     is_fixed_lower_hex,
 };
-use base64::Engine;
-use base64::engine::general_purpose::STANDARD;
 use rusqlite::{Connection, OptionalExtension, Transaction, params};
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
@@ -21,12 +19,12 @@ use crate::types::{
     ChannelMessage, ImportRoomReport, ManifestRecord, RoomGcReport, SnapshotRecord,
 };
 
-/// Invalid UTF-8 sentinel key used to represent a snapshot with zero matching keys
+/// Sentinel key used to represent a snapshot with zero matching keys
 /// inside the `(manifest_id, state_id, snap, key)` schema.
-const EMPTY_SNAPSHOT_SENTINEL: &[u8] = &[0xff];
+const EMPTY_SNAPSHOT_SENTINEL: &str = "\0";
 
 /// In-memory dirty state buffer: `state_addr -> (key -> Some(value) | None for delete)`.
-pub(crate) type DirtyStates = BTreeMap<Address64, BTreeMap<String, Option<Vec<u8>>>>;
+pub(crate) type DirtyStates = BTreeMap<Address64, BTreeMap<String, Option<String>>>;
 
 /// Opens a per-room SQLite database with WAL + `synchronous = FULL` and ensures schema exists.
 pub(crate) fn open_room_db(db_path: &Path) -> Result<Connection, BanquetteError> {
@@ -53,22 +51,22 @@ pub(crate) fn open_room_db(db_path: &Path) -> Result<Connection, BanquetteError>
             timestamp INTEGER NOT NULL,
             entropy BLOB NOT NULL,
             account_id BLOB NOT NULL,
-            payload BLOB NOT NULL,
+            payload TEXT NOT NULL,
             PRIMARY KEY (manifest_id, channel_id, seq)
         );
         CREATE TABLE IF NOT EXISTS states (
             manifest_id INTEGER NOT NULL,
             state_id INTEGER NOT NULL,
-            key BLOB NOT NULL,
-            value BLOB NOT NULL,
+            key TEXT NOT NULL,
+            value TEXT NOT NULL,
             PRIMARY KEY (manifest_id, state_id, key)
         );
         CREATE TABLE IF NOT EXISTS snapshot (
             manifest_id INTEGER NOT NULL,
             state_id INTEGER NOT NULL,
             snap INTEGER NOT NULL,
-            key BLOB NOT NULL,
-            value BLOB NOT NULL,
+            key TEXT NOT NULL,
+            value TEXT NOT NULL,
             PRIMARY KEY (manifest_id, state_id, snap, key)
         );
         CREATE TABLE IF NOT EXISTS members (
@@ -167,7 +165,7 @@ pub(crate) fn load_all_manifests(
 pub(crate) fn write_single_state_dirty_to_tx(
     tx: &Transaction<'_>,
     addr: Address64,
-    changes: &BTreeMap<String, Option<Vec<u8>>>,
+    changes: &BTreeMap<String, Option<String>>,
 ) -> Result<(), BanquetteError> {
     if changes.is_empty() {
         return Ok(());
@@ -186,10 +184,10 @@ pub(crate) fn write_single_state_dirty_to_tx(
     for (key, val_opt) in changes {
         match val_opt {
             Some(val) => {
-                upsert_stmt.execute(params![m_id, s_id, key.as_bytes(), val.as_slice()])?;
+                upsert_stmt.execute(params![m_id, s_id, key.as_str(), val.as_str()])?;
             }
             None => {
-                delete_stmt.execute(params![m_id, s_id, key.as_bytes()])?;
+                delete_stmt.execute(params![m_id, s_id, key.as_str()])?;
             }
         }
     }
@@ -284,7 +282,7 @@ pub(crate) fn channel_stats(
     addr: Address64,
 ) -> Result<(u32, u64), BanquetteError> {
     let (max_seq_i64, total_bytes_i64): (i64, i64) = conn.query_row(
-        "SELECT COALESCE(MAX(seq), 0), COALESCE(SUM(LENGTH(payload)), 0)
+        "SELECT COALESCE(MAX(seq), 0), COALESCE(SUM(LENGTH(CAST(payload AS BLOB))), 0)
          FROM messages
          WHERE manifest_id = ?1 AND channel_id = ?2",
         params![i64::from(addr.manifest_id().0), i64::from(addr.local_id())],
@@ -307,7 +305,7 @@ pub(crate) fn append_message_with_piggyback(
     timestamp: i64,
     entropy: Entropy,
     user: Option<UserId>,
-    payload: &[u8],
+    payload: &str,
 ) -> Result<(), BanquetteError> {
     let account_blob: &[u8] = match user {
         Some(ref uid) => uid.as_bytes().as_slice(),
@@ -358,7 +356,7 @@ pub(crate) fn catchup_messages(
                 row.get::<_, i64>(1)?,
                 row.get::<_, Vec<u8>>(2)?,
                 row.get::<_, Vec<u8>>(3)?,
-                row.get::<_, Vec<u8>>(4)?,
+                row.get::<_, String>(4)?,
             ))
         },
     )?;
@@ -391,21 +389,18 @@ pub(crate) fn catchup_messages(
 pub(crate) fn read_committed_state(
     conn: &Connection,
     addr: Address64,
-) -> Result<BTreeMap<String, Vec<u8>>, BanquetteError> {
+) -> Result<BTreeMap<String, String>, BanquetteError> {
     let mut stmt = conn
         .prepare_cached("SELECT key, value FROM states WHERE manifest_id = ?1 AND state_id = ?2")?;
     let rows = stmt.query_map(
         params![i64::from(addr.manifest_id().0), i64::from(addr.local_id())],
-        |row| Ok((row.get::<_, Vec<u8>>(0)?, row.get::<_, Vec<u8>>(1)?)),
+        |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?)),
     )?;
 
     let mut map = BTreeMap::new();
     for row in rows {
         let (k, v) = row?;
-        let key_str = String::from_utf8(k).map_err(|e| {
-            BanquetteError::BadRequest(format!("non-UTF8 state key in database: {e}"))
-        })?;
-        map.insert(key_str, v);
+        map.insert(k, v);
     }
     Ok(map)
 }
@@ -419,16 +414,12 @@ pub(crate) fn read_committed_state_keys(
         conn.prepare_cached("SELECT key FROM states WHERE manifest_id = ?1 AND state_id = ?2")?;
     let rows = stmt.query_map(
         params![i64::from(addr.manifest_id().0), i64::from(addr.local_id())],
-        |row| row.get::<_, Vec<u8>>(0),
+        |row| row.get::<_, String>(0),
     )?;
 
     let mut keys = HashSet::new();
     for row in rows {
-        let k = row?;
-        let key_str = String::from_utf8(k).map_err(|e| {
-            BanquetteError::BadRequest(format!("non-UTF8 state key in database: {e}"))
-        })?;
-        keys.insert(key_str);
+        keys.insert(row?);
     }
     Ok(keys)
 }
@@ -437,7 +428,7 @@ fn insert_snapshot_rows(
     tx: &Transaction<'_>,
     addr: Address64,
     snap_i64: i64,
-    entries: &BTreeMap<String, Vec<u8>>,
+    entries: &BTreeMap<String, String>,
 ) -> Result<(), BanquetteError> {
     let m_id = i64::from(addr.manifest_id().0);
     let s_id = i64::from(addr.local_id());
@@ -445,16 +436,10 @@ fn insert_snapshot_rows(
         "INSERT INTO snapshot (manifest_id, state_id, snap, key, value) VALUES (?1, ?2, ?3, ?4, ?5)",
     )?;
     if entries.is_empty() {
-        stmt.execute(params![
-            m_id,
-            s_id,
-            snap_i64,
-            EMPTY_SNAPSHOT_SENTINEL,
-            b"".as_slice(),
-        ])?;
+        stmt.execute(params![m_id, s_id, snap_i64, EMPTY_SNAPSHOT_SENTINEL, ""])?;
     } else {
         for (k, v) in entries {
-            stmt.execute(params![m_id, s_id, snap_i64, k.as_bytes(), v.as_slice()])?;
+            stmt.execute(params![m_id, s_id, snap_i64, k.as_str(), v.as_str()])?;
         }
     }
     Ok(())
@@ -535,7 +520,7 @@ fn read_snapshot_entries(
     conn: &Connection,
     addr: Address64,
     snap_i64: i64,
-) -> Result<Option<BTreeMap<String, Vec<u8>>>, BanquetteError> {
+) -> Result<Option<BTreeMap<String, String>>, BanquetteError> {
     let mut stmt = conn.prepare_cached(
         "SELECT key, value FROM snapshot WHERE manifest_id = ?1 AND state_id = ?2 AND snap = ?3",
     )?;
@@ -545,7 +530,7 @@ fn read_snapshot_entries(
             i64::from(addr.local_id()),
             snap_i64
         ],
-        |row| Ok((row.get::<_, Vec<u8>>(0)?, row.get::<_, Vec<u8>>(1)?)),
+        |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?)),
     )?;
 
     let mut found = false;
@@ -556,10 +541,7 @@ fn read_snapshot_entries(
         if k == EMPTY_SNAPSHOT_SENTINEL {
             continue;
         }
-        let key_str = String::from_utf8(k).map_err(|e| {
-            BanquetteError::BadRequest(format!("non-UTF8 snapshot key in database: {e}"))
-        })?;
-        map.insert(key_str, v);
+        map.insert(k, v);
     }
     Ok(found.then_some(map))
 }
@@ -602,12 +584,12 @@ pub(crate) fn read_all_snapshots(
     let rows = stmt.query_map(params![m_id, s_id], |row| {
         Ok((
             row.get::<_, i64>(0)?,
-            row.get::<_, Vec<u8>>(1)?,
-            row.get::<_, Vec<u8>>(2)?,
+            row.get::<_, String>(1)?,
+            row.get::<_, String>(2)?,
         ))
     })?;
 
-    let mut by_snap: BTreeMap<u64, BTreeMap<String, Vec<u8>>> = BTreeMap::new();
+    let mut by_snap: BTreeMap<u64, BTreeMap<String, String>> = BTreeMap::new();
     for row in rows {
         let (snap_i64, k, v) = row?;
         let snap = u64::try_from(snap_i64).map_err(|_| {
@@ -617,10 +599,7 @@ pub(crate) fn read_all_snapshots(
         if k == EMPTY_SNAPSHOT_SENTINEL {
             continue;
         }
-        let key_str = String::from_utf8(k).map_err(|e| {
-            BanquetteError::BadRequest(format!("non-UTF8 snapshot key in database: {e}"))
-        })?;
-        entries.insert(key_str, v);
+        entries.insert(k, v);
     }
 
     Ok(by_snap
@@ -737,8 +716,6 @@ struct BackupStateFile {
     address: Option<String>,
     #[serde(default)]
     entries: BTreeMap<String, String>,
-    #[serde(default)]
-    entries_b64: BTreeMap<String, String>,
 }
 
 #[derive(Deserialize)]
@@ -750,18 +727,9 @@ struct BackupChannelFile {
 }
 
 #[derive(Deserialize)]
-struct BackupSnapshotItem {
-    snap: u64,
-    #[serde(default)]
-    entries: BTreeMap<String, String>,
-    #[serde(default)]
-    entries_b64: BTreeMap<String, String>,
-}
-
-#[derive(Deserialize)]
 struct BackupSnapshotFile {
     #[serde(default)]
-    snapshots: Vec<BackupSnapshotItem>,
+    snapshots: Vec<SnapshotRecord>,
 }
 
 const MAX_IMPORT_ZIP_ENTRIES: usize = 65_536;
@@ -798,31 +766,6 @@ fn read_zip_entry_utf8<R: Read>(
     String::from_utf8(buf).map_err(|e| {
         BanquetteError::BadRequest(format!("zip entry '{entry_name}' is not valid UTF-8: {e}"))
     })
-}
-
-fn decode_utf8_and_b64_entries(
-    entries: BTreeMap<String, String>,
-    entries_b64: BTreeMap<String, String>,
-    entry_name: &str,
-) -> Result<BTreeMap<String, Vec<u8>>, BanquetteError> {
-    let mut out = BTreeMap::new();
-    for (k, v) in entries {
-        out.insert(k, v.into_bytes());
-    }
-    for (k, b64) in entries_b64 {
-        if out.contains_key(&k) {
-            return Err(BanquetteError::BadRequest(format!(
-                "duplicate key '{k}' in entries and entries_b64 in '{entry_name}'"
-            )));
-        }
-        let decoded = STANDARD.decode(b64.trim()).map_err(|e| {
-            BanquetteError::BadRequest(format!(
-                "invalid base64 for key '{k}' in '{entry_name}': {e}"
-            ))
-        })?;
-        out.insert(k, decoded);
-    }
-    Ok(out)
 }
 
 /// Best-effort removes a SQLite database file along with its `-wal` and `-shm` sidecar files.
@@ -1076,20 +1019,19 @@ pub fn import_room_zip(
         )));
     }
 
-    let mut parsed_states: BTreeMap<Address64, BTreeMap<String, Vec<u8>>> = BTreeMap::new();
+    let mut parsed_states: BTreeMap<Address64, BTreeMap<String, String>> = BTreeMap::new();
     for (addr, (entry_name, body)) in raw_states {
         let parsed: BackupStateFile =
             parse_declared_zip_toml(&manifests, addr, &entry_name, &body, "state", false)?;
         check_declared_address(parsed.address.as_deref(), addr, &entry_name, "state")?;
-        let entries = decode_utf8_and_b64_entries(parsed.entries, parsed.entries_b64, &entry_name)?;
-        if entries.len() > config.state.kv_limit {
+        if parsed.entries.len() > config.state.kv_limit {
             return Err(BanquetteError::LimitExceeded(format!(
                 "state {addr} key count {} exceeds kv-limit {}",
-                entries.len(),
+                parsed.entries.len(),
                 config.state.kv_limit
             )));
         }
-        parsed_states.insert(addr, entries);
+        parsed_states.insert(addr, parsed.entries);
     }
 
     let channel_size_limit = config.channel.channel_size_limit_bytes();
@@ -1154,11 +1096,7 @@ pub fn import_room_zip(
                     item.snap
                 )));
             }
-            let entries = decode_utf8_and_b64_entries(item.entries, item.entries_b64, &entry_name)?;
-            recs.push(SnapshotRecord {
-                snap: item.snap,
-                entries,
-            });
+            recs.push(item);
         }
         total_snapshots = total_snapshots.saturating_add(recs.len());
         parsed_snapshots.insert(addr, recs);
@@ -1194,7 +1132,7 @@ pub fn import_room_zip(
                 let m_id = i64::from(addr.manifest_id().0);
                 let s_id = i64::from(addr.local_id());
                 for (k, v) in entries {
-                    s_stmt.execute(params![m_id, s_id, k.as_bytes(), v.as_slice()])?;
+                    s_stmt.execute(params![m_id, s_id, k.as_str(), v.as_str()])?;
                 }
             }
         }
@@ -1219,7 +1157,7 @@ pub fn import_room_zip(
                         msg.timestamp,
                         msg.entropy.as_bytes().as_slice(),
                         account_blob,
-                        msg.payload.as_slice(),
+                        msg.payload.as_str(),
                     ])?;
                 }
             }

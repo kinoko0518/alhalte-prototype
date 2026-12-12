@@ -6,6 +6,7 @@ import {
   formatManifestId,
 } from './roomAuth';
 import type {
+  BackdropImage,
   BackgroundImage,
   BgmTrack,
   CharacterEmotionEntry,
@@ -183,16 +184,6 @@ export function randomHex32(): string {
   return randomHex(16);
 }
 
-/** Decodes a Base64 string into a `Uint8Array`. */
-export function decodeBase64Bytes(b64: string): Uint8Array {
-  const bin = atob(b64);
-  const bytes = new Uint8Array(bin.length);
-  for (let i = 0; i < bin.length; i += 1) {
-    bytes[i] = bin.charCodeAt(i);
-  }
-  return bytes;
-}
-
 // ============================================================================
 // Tabletop State Parsers & Builders (Canonical v2 Keys Only)
 // ============================================================================
@@ -218,12 +209,13 @@ const PIECE_FIELD_SUFFIXES = [
   'pos.z',
 ] as const;
 
-/** Parses `argenterie.scene.tabletop` KV entries into panels, pieces, BGMs, and BGI. */
+/** Parses `argenterie.scene.tabletop` KV entries into panels, pieces, BGMs, foreground (bgi), and background (bg). */
 export function parseTabletopItems(entries: Record<string, string>): {
   panels: FieldPanelItem[];
   pieces: FieldPieceItem[];
   bgms: BgmTrack[];
   bgi?: BackgroundImage;
+  bg?: BackdropImage;
 } {
   const panelIds = new Set<string>();
   const pieceIds = new Set<string>();
@@ -291,7 +283,15 @@ export function parseTabletopItems(entries: Record<string, string>): {
       }
     : undefined;
 
-  return { panels, pieces, bgms, bgi };
+  const bgTin = asString(entries, 'bg.tin');
+  const bg: BackdropImage | undefined = bgTin
+    ? {
+        mimetype: asString(entries, 'bg.mimetype') ?? 'image/webp',
+        tin: bgTin,
+      }
+    : undefined;
+
+  return { panels, pieces, bgms, bgi, bg };
 }
 
 /** Builds canonical `panels.<id>.*` KV entries for `state/mutate`. */
@@ -687,6 +687,7 @@ export function parseSceneDag(
       pieces: parsedTt.pieces,
       bgms: parsedTt.bgms,
       bgi: parsedTt.bgi,
+      bg: parsedTt.bg,
     });
   }
   return list;

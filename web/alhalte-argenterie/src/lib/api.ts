@@ -517,11 +517,10 @@ export class AlhalteApi {
         seq: toNumber(m.seq),
         timestamp: toNumber(m.timestamp),
         entropy: String(m.entropy ?? ''),
+        payload: typeof m.payload === 'string' ? m.payload : '',
       };
       const accountId = toOptionalString(m.account_id);
       if (accountId !== undefined) item.account_id = accountId;
-      if (typeof m.payload === 'string') item.payload = m.payload;
-      if (typeof m.payload_b64 === 'string') item.payload_b64 = m.payload_b64;
       return item;
     });
   }
@@ -531,15 +530,11 @@ export class AlhalteApi {
     const parsed = await this.getToml(
       `/banquette/${encodeURIComponent(roomId)}/state/${encodeURIComponent(addrHex)}/read`,
     );
-    const resp: StateReadResponse = {
+    return {
       incrn: normalizeIncrnHex(parsed.incrn),
       seq: toNumber(parsed.seq),
       entries: toStringRecord(parsed.entries),
     };
-    if (parsed.entries_b64 && typeof parsed.entries_b64 === 'object') {
-      resp.entries_b64 = toStringRecord(parsed.entries_b64);
-    }
-    return resp;
   }
 
   /** `POST {base}/banquette/{room}/state/{hex}/mutate` */
@@ -548,19 +543,14 @@ export class AlhalteApi {
     addrHex: string,
     setMap: Record<string, unknown>,
     deleteKeys: string[] = [],
-    setB64?: Record<string, string>,
   ): Promise<StateMutateResponse> {
-    const body: Record<string, unknown> = {
-      set: sanitizeTomlTable(setMap),
-      delete: deleteKeys,
-    };
-    if (setB64 && Object.keys(setB64).length > 0) {
-      body.set_b64 = sanitizeTomlTable(setB64);
-    }
     const parsed = await this.sendToml(
       'POST',
       `/banquette/${encodeURIComponent(roomId)}/state/${encodeURIComponent(addrHex)}/mutate`,
-      body,
+      {
+        set: sanitizeTomlTable(setMap),
+        delete: deleteKeys,
+      },
     );
     return {
       incrn: normalizeIncrnHex(parsed.incrn),
@@ -597,14 +587,10 @@ export class AlhalteApi {
     const list = Array.isArray(parsed.snapshots) ? parsed.snapshots : [];
     return list.map((entry) => {
       const s = entry as TomlRecord;
-      const item: SnapshotItem = {
+      return {
         snap: toNumber(s.snap),
         entries: toStringRecord(s.entries),
       };
-      if (s.entries_b64 && typeof s.entries_b64 === 'object') {
-        item.entries_b64 = toStringRecord(s.entries_b64);
-      }
-      return item;
     });
   }
 
@@ -623,6 +609,12 @@ export class AlhalteApi {
   /** Synchronous URL builder for `GET {base}/banquette/{room}/backup`. */
   backupUrl(roomId: string): string {
     return this.url(`/banquette/${encodeURIComponent(roomId)}/backup`);
+  }
+
+  /** Downloads the room backup ZIP archive (`GET {base}/banquette/{room}/backup`). */
+  async downloadBackup(roomId: string): Promise<Blob> {
+    const res = await this.request('GET', `/banquette/${encodeURIComponent(roomId)}/backup`);
+    return res.blob();
   }
 
   /**

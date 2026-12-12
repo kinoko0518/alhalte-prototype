@@ -4,8 +4,6 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::io::{Cursor, Write};
 
 use alhalte_core::{Address64, UserId};
-use base64::Engine;
-use base64::engine::general_purpose::STANDARD;
 use serde::Serialize;
 use zip::write::SimpleFileOptions;
 use zip::{CompressionMethod, ZipWriter};
@@ -20,24 +18,14 @@ struct ChannelBackupToml<'a> {
 }
 
 #[derive(Serialize)]
-struct StateBackupToml {
+struct StateBackupToml<'a> {
     address: String,
-    entries: BTreeMap<String, String>,
-    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
-    entries_b64: BTreeMap<String, String>,
+    entries: &'a BTreeMap<String, String>,
 }
 
 #[derive(Serialize)]
-struct SnapshotBackupItem {
-    snap: u64,
-    entries: BTreeMap<String, String>,
-    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
-    entries_b64: BTreeMap<String, String>,
-}
-
-#[derive(Serialize)]
-struct SnapshotBackupToml {
-    snapshots: Vec<SnapshotBackupItem>,
+struct SnapshotBackupToml<'a> {
+    snapshots: &'a [SnapshotRecord],
 }
 
 /// Builds an uncompressed (`Stored`) ZIP archive containing all manifests, channels,
@@ -45,7 +33,7 @@ struct SnapshotBackupToml {
 pub(crate) fn build_backup_zip(
     manifests: &[ManifestRecord],
     channels: &[(Address64, Vec<ChannelMessage>)],
-    states: &[(Address64, BTreeMap<String, Vec<u8>>)],
+    states: &[(Address64, BTreeMap<String, String>)],
     snapshots: &[(Address64, Vec<SnapshotRecord>)],
     account_names: &BTreeMap<UserId, String>,
 ) -> Result<Vec<u8>, BanquetteError> {
@@ -79,12 +67,10 @@ pub(crate) fn build_backup_zip(
             )?;
         }
 
-        for (addr, raw_entries) in states {
-            let (entries, entries_b64) = split_utf8_and_b64(raw_entries);
+        for (addr, entries) in states {
             let doc = StateBackupToml {
                 address: addr.to_hex(),
                 entries,
-                entries_b64,
             };
             write_zip_toml(
                 &mut zip,
@@ -98,18 +84,7 @@ pub(crate) fn build_backup_zip(
             if recs.is_empty() {
                 continue;
             }
-            let items = recs
-                .iter()
-                .map(|rec| {
-                    let (entries, entries_b64) = split_utf8_and_b64(&rec.entries);
-                    SnapshotBackupItem {
-                        snap: rec.snap,
-                        entries,
-                        entries_b64,
-                    }
-                })
-                .collect();
-            let doc = SnapshotBackupToml { snapshots: items };
+            let doc = SnapshotBackupToml { snapshots: recs };
             write_zip_toml(
                 &mut zip,
                 &format!("snapshots/{}.toml", addr.to_hex()),
@@ -134,27 +109,6 @@ pub(crate) fn build_backup_zip(
     }
 
     Ok(cursor.into_inner())
-}
-
-/// Splits raw key-value bytes into UTF-8 string entries (`entries`) and base64-encoded
-/// binary entries (`entries_b64`).
-#[must_use]
-pub fn split_utf8_and_b64(
-    raw: &BTreeMap<String, Vec<u8>>,
-) -> (BTreeMap<String, String>, BTreeMap<String, String>) {
-    let mut entries = BTreeMap::new();
-    let mut entries_b64 = BTreeMap::new();
-    for (k, v) in raw {
-        match std::str::from_utf8(v) {
-            Ok(s) => {
-                entries.insert(k.clone(), s.to_string());
-            }
-            Err(_) => {
-                entries_b64.insert(k.clone(), STANDARD.encode(v));
-            }
-        }
-    }
-    (entries, entries_b64)
 }
 
 fn write_zip_bytes<W: Write + std::io::Seek>(

@@ -9,7 +9,7 @@ import {
   parseAddress64,
   type PostmaskTable,
 } from './roomAuth';
-import { decodeBase64Bytes, parseStateLeaf } from './roomParsers';
+import { parseStateLeaf } from './roomParsers';
 import type {
   CatchupMessageItem,
   CharacterView,
@@ -207,7 +207,6 @@ export async function resolveChannelTimeline(
     }
   }
 
-  const decoder = new TextDecoder();
   const sortedRaw = [...entry.rawItems.values()].sort((a, b) => a.seq - b.seq);
 
   // 1. Parse raw message TOML payloads and collect missing lock snapshots.
@@ -221,12 +220,7 @@ export async function resolveChannelTimeline(
   const missingByState = new Map<string, Set<number>>();
 
   for (const raw of sortedRaw) {
-    const text =
-      raw.payload !== undefined
-        ? raw.payload
-        : raw.payload_b64
-          ? decoder.decode(decodeBase64Bytes(raw.payload_b64))
-          : '';
+    const text = raw.payload;
     let rootTbl: Record<string, unknown> = {};
     try {
       rootTbl = parseToml(text) as Record<string, unknown>;

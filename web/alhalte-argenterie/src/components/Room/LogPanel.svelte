@@ -46,7 +46,7 @@
     onClose?: () => void;
     onSelectTab?: (addrHex: string) => void;
     onCreateTab?: (payload: CreateTabPayload) => void | Promise<void>;
-    onExport?: (scope: 'scene' | 'room', format: 'html' | 'toml') => void | Promise<void>;
+    onExport?: (scope: 'scene' | 'room', format: 'html' | 'toml' | 'zip') => void | Promise<void>;
     onSendMessage?: (payload: LogPanelSendPayload) => void | Promise<void>;
     onEditMessage?: (head: string, newContent: string) => void | Promise<void>;
     onDeleteMessage?: (head: string) => void | Promise<void>;
@@ -307,7 +307,10 @@
     await handleShare();
   }
 
-  async function triggerExport(scope: 'scene' | 'room', format: 'html' | 'toml'): Promise<void> {
+  async function triggerExport(
+    scope: 'scene' | 'room',
+    format: 'html' | 'toml' | 'zip',
+  ): Promise<void> {
     exportMenuOpen = false;
     await onExport?.(scope, format);
   }
@@ -764,9 +767,9 @@
     {#snippet start()}<Icon>code</Icon>{/snippet}
     全体HTML出力
   </MenuItem>
-  <MenuItem onclick={() => triggerExport('room', 'toml')}>
-    {#snippet start()}<Icon>description</Icon>{/snippet}
-    全体toml出力
+  <MenuItem onclick={() => triggerExport('room', 'zip')}>
+    {#snippet start()}<Icon>folder_zip</Icon>{/snippet}
+    部屋ZIP出力
   </MenuItem>
 </AdaptiveMenu>
 

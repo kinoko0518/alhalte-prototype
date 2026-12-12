@@ -22,8 +22,8 @@ pub struct ChannelMessageRecord {
     /// Optional author `UserId`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub account_id: Option<UserId>,
-    /// Raw UTF-8 TOML message payload bytes.
-    pub payload: Vec<u8>,
+    /// UTF-8 TOML message payload string.
+    pub payload: String,
 }
 
 /// Serializable `channels/<16hex>.toml` document accepted by `alhalte-banquette::import_room_zip`.
@@ -102,7 +102,7 @@ fn deterministic_entropy(
 fn build_message_payload_toml(
     msg: &CcfoliaLogMessage,
     opts: &ChannelBuildOptions,
-) -> Result<Vec<u8>, ApporterError> {
+) -> Result<String, ApporterError> {
     let content = format_log_message_content(msg, opts.freeze_rolls);
     let mut msg_tbl = toml::map::Map::new();
     let speaker = msg.name.trim();
@@ -116,8 +116,7 @@ fn build_message_payload_toml(
 
     let mut root = toml::map::Map::new();
     root.insert("message".into(), toml::Value::Table(msg_tbl));
-    let serialized = toml::to_string(&toml::Value::Table(root))?;
-    Ok(serialized.into_bytes())
+    Ok(toml::to_string(&toml::Value::Table(root))?)
 }
 
 /// Filters, chronologically sorts (`createdAt` ascending, stable tie-break), and converts
@@ -150,7 +149,7 @@ pub fn build_ccfolia_channel(
             ApporterError::InvalidInput("channel message count exceeds u32::MAX".into())
         })?;
         let payload = build_message_payload_toml(msg, opts)?;
-        let entropy = deterministic_entropy(opts.address, seq, msg.created_at, &payload);
+        let entropy = deterministic_entropy(opts.address, seq, msg.created_at, payload.as_bytes());
         let timestamp = msg.created_at.div_euclid(1000);
         messages.push(ChannelMessageRecord {
             head: Head96::new(opts.address.manifest_id(), opts.address.local_id(), seq),

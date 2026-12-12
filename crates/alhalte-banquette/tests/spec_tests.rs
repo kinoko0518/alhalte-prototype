@@ -401,11 +401,11 @@ default = 0b0000
     // GM has postmask 0b1111_1111 -> overrides c-auth=0b0000 and can read/write secret resources & manifest 1
     assert_eq!(handle.manifest_list(Some(gm)).await.unwrap().len(), 2);
     handle
-        .channel_append(Some(gm), sec_ch, b"gm secret".to_vec())
+        .channel_append(Some(gm), sec_ch, "gm secret".into())
         .await
         .unwrap();
     let mut gm_set = BTreeMap::new();
-    gm_set.insert("hp".into(), b"99".to_vec());
+    gm_set.insert("hp".into(), "99".into());
     handle
         .state_mutate(Some(gm), sec_st, gm_set, vec![])
         .await
@@ -413,12 +413,12 @@ default = 0b0000
 
     // PL has postmask 0b0000_1111 -> can read/write public, forbidden on secret
     handle
-        .channel_append(Some(pl), pub_ch, b"pl public".to_vec())
+        .channel_append(Some(pl), pub_ch, "pl public".into())
         .await
         .unwrap();
     assert!(matches!(
         handle
-            .channel_append(Some(pl), sec_ch, b"nope".to_vec())
+            .channel_append(Some(pl), sec_ch, "nope".into())
             .await
             .unwrap_err(),
         BanquetteError::Forbidden
@@ -446,7 +446,7 @@ default = 0b0000
     );
     assert!(matches!(
         handle
-            .channel_append(Some(spectator), pub_ch, b"fail".to_vec())
+            .channel_append(Some(spectator), pub_ch, "fail".into())
             .await
             .unwrap_err(),
         BanquetteError::Forbidden
@@ -470,10 +470,10 @@ default = 0b0000
         1
     );
     let sec_state = handle.state_read(Some(omni), sec_st).await.unwrap();
-    assert_eq!(sec_state.entries.get("hp").unwrap(), b"99");
+    assert_eq!(sec_state.entries.get("hp").unwrap(), "99");
     assert!(matches!(
         handle
-            .channel_append(Some(omni), pub_ch, b"fail".to_vec())
+            .channel_append(Some(omni), pub_ch, "fail".into())
             .await
             .unwrap_err(),
         BanquetteError::Forbidden
@@ -541,7 +541,7 @@ default = 0b0110
 
     // Mutate state (stays in dirty buffer, not yet in SQLite)
     let mut set = BTreeMap::new();
-    set.insert("token".into(), b"goblin".to_vec());
+    set.insert("token".into(), "goblin".into());
     handle
         .state_mutate(Some(gm), st, set, vec![])
         .await
@@ -557,7 +557,7 @@ default = 0b0110
 
     // Append message (unauthenticated None -> account_id = None, plus piggyback flush!)
     let r1 = handle
-        .channel_append(None, ch, vec![0xAA; 1024])
+        .channel_append(None, ch, "a".repeat(1024))
         .await
         .unwrap();
     assert_eq!(r1.seq, 1);
@@ -566,19 +566,19 @@ default = 0b0110
     // Verify dirty state was flushed via piggyback in SQLite!
     {
         let conn = Connection::open(&db_path).unwrap();
-        let val: Vec<u8> = conn
+        let val: String = conn
             .query_row(
                 "SELECT value FROM states WHERE manifest_id = 1 AND state_id = 2 AND key = ?1",
-                [b"token".as_slice()],
+                ["token"],
                 |r| r.get(0),
             )
             .unwrap();
-        assert_eq!(val, b"goblin");
+        assert_eq!(val, "goblin");
     }
 
     // Append second message as GM (total 2048 bytes == 2 KiB limit)
     let r2 = handle
-        .channel_append(Some(gm), ch, vec![0xBB; 1024])
+        .channel_append(Some(gm), ch, "b".repeat(1024))
         .await
         .unwrap();
     assert_eq!(r2.seq, 2);
@@ -586,14 +586,14 @@ default = 0b0110
 
     // Append exceeds append_size_limit (1025 > 1024)
     let err = handle
-        .channel_append(Some(gm), ch, vec![0xCC; 1025])
+        .channel_append(Some(gm), ch, "c".repeat(1025))
         .await
         .unwrap_err();
     assert!(matches!(err, BanquetteError::LimitExceeded(_)));
 
     // Append exceeds channel_size_limit (2048 + 1 > 2048)
     let err = handle
-        .channel_append(Some(gm), ch, vec![0xCC; 1])
+        .channel_append(Some(gm), ch, "c".into())
         .await
         .unwrap_err();
     assert!(matches!(err, BanquetteError::LimitExceeded(_)));
@@ -607,7 +607,7 @@ default = 0b0110
     let tail = handle.channel_catchup(None, ch, 1).await.unwrap();
     assert_eq!(tail.len(), 1);
     assert_eq!(tail[0].seq, 2);
-    assert_eq!(tail[0].payload, vec![0xBB; 1024]);
+    assert_eq!(tail[0].payload, "b".repeat(1024));
 
     handle.shutdown().await.unwrap();
 }
@@ -652,8 +652,8 @@ default = 0b0110
 
     // 2 dirty entries (< dirty_buffer=3) stay in memory initially
     let mut set1 = BTreeMap::new();
-    set1.insert("k1".into(), b"v1".to_vec());
-    set1.insert("k2".into(), b"v2".to_vec());
+    set1.insert("k1".into(), "v1".into());
+    set1.insert("k2".into(), "v2".into());
     let m_res1 = handle
         .state_mutate(Some(gm), st, set1, vec![])
         .await
@@ -678,7 +678,7 @@ default = 0b0110
 
     // Exceeding delta_size_limit (1 KiB) fails
     let mut big_set = BTreeMap::new();
-    big_set.insert("big".into(), vec![0u8; 1025]);
+    big_set.insert("big".into(), "x".repeat(1025));
     let err = handle
         .state_mutate(Some(gm), st, big_set, vec![])
         .await
@@ -687,8 +687,8 @@ default = 0b0110
 
     // Adding 2 more keys when 2 already exist -> 4 > kv_limit(3) fails
     let mut over_kv = BTreeMap::new();
-    over_kv.insert("k3".into(), b"v3".to_vec());
-    over_kv.insert("k4".into(), b"v4".to_vec());
+    over_kv.insert("k3".into(), "v3".into());
+    over_kv.insert("k4".into(), "v4".into());
     let err = handle
         .state_mutate(Some(gm), st, over_kv, vec![])
         .await
@@ -698,8 +698,8 @@ default = 0b0110
     // Delete k1 while adding k3 & k4 -> 3 <= kv_limit(3) succeeds!
     // Also total dirty entries = 3 (k1=None, k3=Some, k4=Some) >= dirty_buffer(3) -> flushes immediately!
     let mut swap_set = BTreeMap::new();
-    swap_set.insert("k3".into(), b"v3".to_vec());
-    swap_set.insert("k4".into(), b"v4".to_vec());
+    swap_set.insert("k3".into(), "v3".into());
+    swap_set.insert("k4".into(), "v4".into());
     let m_res2 = handle
         .state_mutate(Some(gm), st, swap_set, vec!["k1".into()])
         .await
@@ -716,7 +716,7 @@ default = 0b0110
 
     // One more buffered mutation flushed by shutdown()
     let mut final_set = BTreeMap::new();
-    final_set.insert("k2".into(), b"v2_updated".to_vec());
+    final_set.insert("k2".into(), "v2_updated".into());
     handle
         .state_mutate(Some(gm), st, final_set, vec![])
         .await
@@ -731,14 +731,14 @@ default = 0b0110
 
     // Verify shutdown flushed k2_updated
     let conn = Connection::open(&db_path).unwrap();
-    let v: Vec<u8> = conn
+    let v: String = conn
         .query_row(
             "SELECT value FROM states WHERE manifest_id = 1 AND state_id = 1 AND key = ?1",
-            [b"k2".as_slice()],
+            ["k2"],
             |r| r.get(0),
         )
         .unwrap();
-    assert_eq!(v, b"v2_updated");
+    assert_eq!(v, "v2_updated");
 }
 
 #[tokio::test]
@@ -792,8 +792,8 @@ default = 0b0110
 
     // Mutate without flushing first -> snapshot_take flushes target state first
     let mut set = BTreeMap::new();
-    set.insert("hp".into(), b"12".to_vec());
-    set.insert("mp".into(), b"8".to_vec());
+    set.insert("hp".into(), "12".into());
+    set.insert("mp".into(), "8".into());
     handle
         .state_mutate(Some(gm), st, set, vec![])
         .await
@@ -808,7 +808,7 @@ default = 0b0110
 
     // Mutate "mp" only -> taking snapshot of ["hp"] deduplicates to snap 2!
     let mut set_mp = BTreeMap::new();
-    set_mp.insert("mp".into(), b"4".to_vec());
+    set_mp.insert("mp".into(), "4".into());
     handle
         .state_mutate(Some(gm), st, set_mp, vec![])
         .await
@@ -828,7 +828,7 @@ default = 0b0110
 
     // Snapshot limit = 3 reached -> changing hp and taking another snapshot fails
     let mut set_hp = BTreeMap::new();
-    set_hp.insert("hp".into(), b"1".to_vec());
+    set_hp.insert("hp".into(), "1".into());
     handle
         .state_mutate(Some(gm), st, set_hp, vec![])
         .await
@@ -846,10 +846,10 @@ default = 0b0110
         .unwrap();
     assert_eq!(snaps.len(), 3);
     assert!(snaps[0].entries.is_empty());
-    assert_eq!(snaps[1].entries.get("hp").unwrap(), b"12");
+    assert_eq!(snaps[1].entries.get("hp").unwrap(), "12");
     assert_eq!(snaps[1].entries.len(), 1);
-    assert_eq!(snaps[2].entries.get("hp").unwrap(), b"12");
-    assert_eq!(snaps[2].entries.get("mp").unwrap(), b"4");
+    assert_eq!(snaps[2].entries.get("hp").unwrap(), "12");
+    assert_eq!(snaps[2].entries.get("mp").unwrap(), "4");
 
     handle.shutdown().await.unwrap();
 }
@@ -946,17 +946,17 @@ default = 0b0000
 
     // Post as PL in pub channel, as GM in secret channel
     handle
-        .channel_append(Some(pl), Address64::new(m1, 1), b"hello".to_vec())
+        .channel_append(Some(pl), Address64::new(m1, 1), "hello".into())
         .await
         .unwrap();
     handle
-        .channel_append(Some(gm), Address64::new(m1, 2), b"secret".to_vec())
+        .channel_append(Some(gm), Address64::new(m1, 2), "secret".into())
         .await
         .unwrap();
 
     // Mutate pub state (buffered dirty)
     let mut set = BTreeMap::new();
-    set.insert("scene".into(), b"tavern".to_vec());
+    set.insert("scene".into(), "tavern".into());
     handle
         .state_mutate(Some(gm), Address64::new(m1, 1), set, vec![])
         .await
@@ -1069,14 +1069,14 @@ default = 0b0110
     // 1. Append to secret channel -> omni gets it, PL skips it
     let sec_ch = Address64::new(m1, 1);
     handle
-        .channel_append(Some(gm), sec_ch, b"whisper".to_vec())
+        .channel_append(Some(gm), sec_ch, "whisper".into())
         .await
         .unwrap();
 
     // 2. Mutate public state -> both get it
     let pub_st = Address64::new(m1, 2);
     let mut set = BTreeMap::new();
-    set.insert("turn".into(), b"1".to_vec());
+    set.insert("turn".into(), "1".into());
     handle
         .state_mutate(Some(gm), pub_st, set, vec![])
         .await
@@ -1119,7 +1119,7 @@ default = 0b00001111
 
     // 4. Mutate public state again -> omni gets StateDelta, PL does NOT!
     let mut set2 = BTreeMap::new();
-    set2.insert("turn".into(), b"2".to_vec());
+    set2.insert("turn".into(), "2".into());
     handle
         .state_mutate(Some(gm), pub_st, set2, vec![])
         .await
@@ -1199,16 +1199,16 @@ default = 0b0110
 
     // Populate m1 (to be orphaned) and m2 (to be kept)
     handle
-        .channel_append(Some(gm), Address64::new(m1, 1), b"orphan msg 1".to_vec())
+        .channel_append(Some(gm), Address64::new(m1, 1), "orphan msg 1".into())
         .await
         .unwrap();
     handle
-        .channel_append(Some(gm), Address64::new(m1, 1), b"orphan msg 2".to_vec())
+        .channel_append(Some(gm), Address64::new(m1, 1), "orphan msg 2".into())
         .await
         .unwrap();
     let mut s1 = BTreeMap::new();
-    s1.insert("k1".into(), b"v1".to_vec());
-    s1.insert("k2".into(), b"v2".to_vec());
+    s1.insert("k1".into(), "v1".into());
+    s1.insert("k2".into(), "v2".into());
     handle
         .state_mutate(Some(gm), Address64::new(m1, 2), s1, vec![])
         .await
@@ -1223,11 +1223,11 @@ default = 0b0110
         .unwrap();
 
     handle
-        .channel_append(Some(gm), Address64::new(m2, 1), b"keep msg".to_vec())
+        .channel_append(Some(gm), Address64::new(m2, 1), "keep msg".into())
         .await
         .unwrap();
     let mut s2 = BTreeMap::new();
-    s2.insert("keep".into(), b"yes".to_vec());
+    s2.insert("keep".into(), "yes".into());
     handle
         .state_mutate(Some(gm), Address64::new(m2, 1), s2, vec![])
         .await
@@ -1277,18 +1277,18 @@ default = 0b0110
         .await
         .unwrap();
     assert_eq!(msgs.len(), 1);
-    assert_eq!(msgs[0].payload, b"keep msg");
+    assert_eq!(msgs[0].payload, "keep msg");
     let st = handle2
         .state_read(Some(gm), Address64::new(m2, 1))
         .await
         .unwrap();
-    assert_eq!(st.entries.get("keep").unwrap(), b"yes");
+    assert_eq!(st.entries.get("keep").unwrap(), "yes");
     let snaps = handle2
         .state_snapshot_get(Some(gm), Address64::new(m2, 1), vec![1])
         .await
         .unwrap();
     assert_eq!(snaps.len(), 1);
-    assert_eq!(snaps[0].entries.get("keep").unwrap(), b"yes");
+    assert_eq!(snaps[0].entries.get("keep").unwrap(), "yes");
     handle2.shutdown().await.unwrap();
 }
 
@@ -1341,24 +1341,24 @@ default = 0b0110
     let st_addr = Address64::new(m1, 1);
 
     let msg1 = handle
-        .channel_append(Some(gm), ch_addr, b"hello world".to_vec())
+        .channel_append(Some(gm), ch_addr, "hello world".into())
         .await
         .unwrap();
     let msg2 = handle
-        .channel_append(Some(pl), ch_addr, b"binary\x00msg".to_vec())
+        .channel_append(Some(pl), ch_addr, "日本語メッセージ\n2行目".into())
         .await
         .unwrap();
 
     let mut st_set = BTreeMap::new();
-    st_set.insert("title".into(), b"Tavern".to_vec());
-    st_set.insert("raw".into(), vec![0xff, 0x00, 0xfe]);
+    st_set.insert("title".into(), "Tavern".into());
+    st_set.insert("note".into(), "霧の港町".into());
     handle
         .state_mutate(Some(gm), st_addr, st_set, vec![])
         .await
         .unwrap();
 
     let snap1 = handle
-        .state_snapshot_take(Some(gm), st_addr, vec!["title".into(), "raw".into()])
+        .state_snapshot_take(Some(gm), st_addr, vec!["title".into(), "note".into()])
         .await
         .unwrap();
     assert_eq!(snap1, 1);
@@ -1374,9 +1374,16 @@ default = 0b0110
     let backup_zip = handle.backup(Some(gm), names).await.unwrap();
     handle.shutdown().await.unwrap();
 
-    // Verify snapshots/<16hex>.toml exists in backup ZIP with Stored compression
+    // Verify channels/*.toml & snapshots/*.toml serialize readable UTF-8 strings in backup ZIP
     {
         let mut archive = ZipArchive::new(Cursor::new(&backup_zip)).unwrap();
+        let ch_path = format!("channels/{}.toml", ch_addr.to_hex());
+        let mut ch_file = archive.by_name(&ch_path).unwrap();
+        let mut ch_content = String::new();
+        ch_file.read_to_string(&mut ch_content).unwrap();
+        assert!(ch_content.contains("payload = \"hello world\""));
+        drop(ch_file);
+
         let snap_path = format!("snapshots/{}.toml", st_addr.to_hex());
         let mut snap_file = archive.by_name(&snap_path).unwrap();
         assert_eq!(snap_file.compression(), CompressionMethod::Stored);
@@ -1384,7 +1391,7 @@ default = 0b0110
         snap_file.read_to_string(&mut content).unwrap();
         assert!(content.contains("[[snapshots]]"));
         assert!(content.contains("title = \"Tavern\""));
-        assert!(content.contains("[snapshots.entries_b64]"));
+        assert!(content.contains("note = \"霧の港町\""));
     }
 
     // Re-pack backup entries as Deflated to verify import_room_zip handles both Stored & Deflated
@@ -1433,14 +1440,14 @@ default = 0b0110
     assert_eq!(msgs.len(), 2);
     assert_eq!(msgs[0].head, msg1.head);
     assert_eq!(msgs[0].entropy, msg1.entropy);
-    assert_eq!(msgs[0].payload, b"hello world");
+    assert_eq!(msgs[0].payload, "hello world");
     assert_eq!(msgs[1].head, msg2.head);
     assert_eq!(msgs[1].account_id, Some(pl));
-    assert_eq!(msgs[1].payload, b"binary\x00msg");
+    assert_eq!(msgs[1].payload, "日本語メッセージ\n2行目");
 
     let st = imported.state_read(Some(gm), st_addr).await.unwrap();
-    assert_eq!(st.entries.get("title").unwrap(), b"Tavern");
-    assert_eq!(st.entries.get("raw").unwrap(), &[0xff, 0x00, 0xfe]);
+    assert_eq!(st.entries.get("title").unwrap(), "Tavern");
+    assert_eq!(st.entries.get("note").unwrap(), "霧の港町");
 
     let snaps = imported
         .state_snapshot_get(Some(gm), st_addr, vec![1, 2])
@@ -1448,8 +1455,8 @@ default = 0b0110
         .unwrap();
     assert_eq!(snaps.len(), 2);
     assert_eq!(snaps[0].snap, 1);
-    assert_eq!(snaps[0].entries.get("title").unwrap(), b"Tavern");
-    assert_eq!(snaps[0].entries.get("raw").unwrap(), &[0xff, 0x00, 0xfe]);
+    assert_eq!(snaps[0].entries.get("title").unwrap(), "Tavern");
+    assert_eq!(snaps[0].entries.get("note").unwrap(), "霧の港町");
     assert_eq!(snaps[1].snap, 2);
     assert!(snaps[1].entries.is_empty());
     imported.shutdown().await.unwrap();

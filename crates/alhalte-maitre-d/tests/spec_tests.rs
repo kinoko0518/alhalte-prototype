@@ -807,12 +807,24 @@ default = 0b0110
     let app1: ChannelAppendResponse = parse_toml(&b);
     assert_eq!(app1.seq, 1);
 
-    let (st, _, b) = send(
+    // Invalid UTF-8 channel append is rejected with 400 Bad Request
+    let (st, _, _) = send(
         &app,
         Method::POST,
         &format!("/banquette/{room_hex}/channel/{}/append", ch_addr.to_hex()),
         vec![("Content-Type", "application/octet-stream")],
         vec![0xffu8, 0x00, 0xfe],
+    )
+    .await;
+    assert_eq!(st, StatusCode::BAD_REQUEST);
+
+    // Unauthenticated UTF-8 channel append
+    let (st, _, b) = send(
+        &app,
+        Method::POST,
+        &format!("/banquette/{room_hex}/channel/{}/append", ch_addr.to_hex()),
+        vec![("Content-Type", "application/octet-stream")],
+        "guest message".as_bytes().to_vec(),
     )
     .await;
     assert_eq!(st, StatusCode::CREATED);
@@ -844,16 +856,9 @@ default = 0b0110
     assert_eq!(st, StatusCode::OK);
     let catchup: ChannelCatchupResponse = parse_toml(&b);
     assert_eq!(catchup.messages.len(), 2);
-    assert_eq!(catchup.messages[0].payload.as_deref(), Some("hello world"));
-    assert_eq!(catchup.messages[0].payload_b64, None);
+    assert_eq!(catchup.messages[0].payload, "hello world");
     assert_eq!(catchup.messages[0].account_id, Some(alice.user_id));
-    assert_eq!(catchup.messages[1].payload, None);
-    assert_eq!(
-        STANDARD
-            .decode(catchup.messages[1].payload_b64.as_deref().unwrap())
-            .unwrap(),
-        vec![0xff, 0x00, 0xfe]
-    );
+    assert_eq!(catchup.messages[1].payload, "guest message");
     assert_eq!(catchup.messages[1].account_id, None);
 
     let (st, _, b) = send(
@@ -874,9 +879,7 @@ default = 0b0110
 
     // State mutate -> read -> snapshot take -> snapshot get
     let st_addr = Address64::new(mnew.manifest_id, 1);
-    let bin_b64 = STANDARD.encode([0x80u8, 0x81u8]);
-    let mutate_toml =
-        format!("[set]\nhp = \"15\"\nname = \"Hero\"\n[set_b64]\nraw = \"{bin_b64}\"\n");
+    let mutate_toml = "[set]\nhp = \"15\"\nname = \"Hero\"\nnote = \"ready\"\n";
     let (st, _, b) = send(
         &app,
         Method::POST,
@@ -919,7 +922,10 @@ default = 0b0110
     assert_eq!(read_res.seq, 2);
     assert_eq!(read_res.entries.get("hp").map(String::as_str), Some("15"));
     assert!(!read_res.entries.contains_key("name"));
-    assert_eq!(read_res.entries_b64.get("raw"), Some(&bin_b64));
+    assert_eq!(
+        read_res.entries.get("note").map(String::as_str),
+        Some("ready")
+    );
 
     // Snapshot take & get
     let (st, _, b) = send(
@@ -930,7 +936,7 @@ default = 0b0110
             st_addr.to_hex()
         ),
         vec![("Content-Type", "application/toml")],
-        "keys = [\"hp\", \"raw\"]\n",
+        "keys = [\"hp\", \"note\"]\n",
     )
     .await;
     assert_eq!(st, StatusCode::OK);
@@ -1365,10 +1371,7 @@ default = 0b0110
     assert_eq!(st, StatusCode::OK);
     let catchup: ChannelCatchupResponse = parse_toml(&b);
     assert_eq!(catchup.messages.len(), 1);
-    assert_eq!(
-        catchup.messages[0].payload.as_deref(),
-        Some("imported hello")
-    );
+    assert_eq!(catchup.messages[0].payload, "imported hello");
 
     let (st, _, b) = send(
         &app,

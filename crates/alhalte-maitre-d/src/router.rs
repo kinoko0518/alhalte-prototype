@@ -4,7 +4,7 @@
 use std::collections::BTreeMap;
 use std::convert::Infallible;
 
-use alhalte_banquette::{BanquetteHandle, remove_sqlite_files, split_utf8_and_b64};
+use alhalte_banquette::{BanquetteHandle, remove_sqlite_files};
 use alhalte_core::config::AccessPolicy;
 use alhalte_core::{Address64, ManifestId, RoomId, SessionId, TinId, UserId};
 use axum::Router;
@@ -29,13 +29,12 @@ use crate::auth::{
 use crate::db::ActiveSession;
 use crate::error::MaitreDError;
 use crate::types::{
-    AuthRequest, AuthResponse, CatchupMessageItem, CatchupQuery, CellarListResponse,
-    ChannelCatchupResponse, CurrentResponse, ManifestListResponse, ManifestNewResponse,
-    MembersResponse, NewRoomRequest, NewRoomResponse, RegisterRequest, RegisterResponse,
-    RequirementResponse, RoomListResponse, SnapshotGetRequest, SnapshotGetResponse, SnapshotItem,
-    SnapshotTakeRequest, SnapshotTakeResponse, StateMutateRequest, StateMutateResponse,
-    StateReadResponse, UpdateAccountRequest, UpdateRoomMetaRequest, UserProfile, UsersBatchRequest,
-    UsersBatchResponse,
+    AuthRequest, AuthResponse, CatchupQuery, CellarListResponse, ChannelCatchupResponse,
+    CurrentResponse, ManifestListResponse, ManifestNewResponse, MembersResponse, NewRoomRequest,
+    NewRoomResponse, RegisterRequest, RegisterResponse, RequirementResponse, RoomListResponse,
+    SnapshotGetRequest, SnapshotGetResponse, SnapshotTakeRequest, SnapshotTakeResponse,
+    StateMutateRequest, StateMutateResponse, StateReadResponse, UpdateAccountRequest,
+    UpdateRoomMetaRequest, UserProfile, UsersBatchRequest, UsersBatchResponse,
 };
 
 const MAX_USERS_BATCH: usize = 128;
@@ -803,8 +802,11 @@ async fn handle_channel_append(
     body: Bytes,
 ) -> Result<Response, MaitreDError> {
     let (addr, user, handle) = resolve_room_addr(&state, &headers, &room, &hex).await?;
+    let payload = String::from_utf8(body.to_vec()).map_err(|e| {
+        MaitreDError::BadRequest(format!("channel payload must be valid UTF-8: {e}"))
+    })?;
     let res = handle
-        .channel_append(user, addr, body.to_vec())
+        .channel_append(user, addr, payload)
         .await
         .map_err(|e| MaitreDError::from_banquette(e, false))?;
     toml_response(StatusCode::CREATED, &res)
@@ -817,29 +819,10 @@ async fn handle_channel_catchup(
     Query(query): Query<CatchupQuery>,
 ) -> Result<Response, MaitreDError> {
     let (addr, user, handle) = resolve_room_addr(&state, &headers, &room, &hex).await?;
-    let msgs = handle
+    let messages = handle
         .channel_catchup(user, addr, query.after)
         .await
         .map_err(|e| MaitreDError::from_banquette(e, false))?;
-
-    let messages = msgs
-        .into_iter()
-        .map(|m| {
-            let (payload, payload_b64) = match String::from_utf8(m.payload) {
-                Ok(s) => (Some(s), None),
-                Err(err) => (None, Some(STANDARD.encode(err.into_bytes()))),
-            };
-            CatchupMessageItem {
-                head: m.head,
-                seq: m.seq,
-                timestamp: m.timestamp,
-                entropy: m.entropy,
-                account_id: m.account_id,
-                payload,
-                payload_b64,
-            }
-        })
-        .collect();
 
     toml_response(StatusCode::OK, &ChannelCatchupResponse { messages })
 }
@@ -855,14 +838,12 @@ async fn handle_state_read(
         .await
         .map_err(|e| MaitreDError::from_banquette(e, false))?;
 
-    let (entries, entries_b64) = split_utf8_and_b64(&res.entries);
     toml_response(
         StatusCode::OK,
         &StateReadResponse {
             incrn: format!("{:016x}", res.incrn),
             seq: res.seq,
-            entries,
-            entries_b64,
+            entries: res.entries,
         },
     )
 }
@@ -875,10 +856,10 @@ async fn handle_state_mutate(
 ) -> Result<Response, MaitreDError> {
     let (addr, user, handle) = resolve_room_addr(&state, &headers, &room, &hex).await?;
     let req: StateMutateRequest = parse_toml_body(&body)?;
-    let set_bytes = convert_mutate_set(req.set, req.set_b64)?;
+    let set_values = convert_mutate_set(req.set)?;
 
     let res = handle
-        .state_mutate(user, addr, set_bytes, req.delete)
+        .state_mutate(user, addr, set_values, req.delete)
         .await
         .map_err(|e| MaitreDError::from_banquette(e, false))?;
 
@@ -915,22 +896,10 @@ async fn handle_state_snapshot_get(
 ) -> Result<Response, MaitreDError> {
     let (addr, user, handle) = resolve_room_addr(&state, &headers, &room, &hex).await?;
     let req: SnapshotGetRequest = parse_toml_body(&body)?;
-    let recs = handle
+    let snapshots = handle
         .state_snapshot_get(user, addr, req.snaps)
         .await
         .map_err(|e| MaitreDError::from_banquette(e, false))?;
-
-    let snapshots = recs
-        .into_iter()
-        .map(|rec| {
-            let (entries, entries_b64) = split_utf8_and_b64(&rec.entries);
-            SnapshotItem {
-                snap: rec.snap,
-                entries,
-                entries_b64,
-            }
-        })
-        .collect();
 
     toml_response(StatusCode::OK, &SnapshotGetResponse { snapshots })
 }
@@ -1025,8 +994,6 @@ enum SseNotifyPayload {
         seq: u64,
         #[serde(skip_serializing_if = "BTreeMap::is_empty")]
         set: BTreeMap<String, String>,
-        #[serde(skip_serializing_if = "BTreeMap::is_empty")]
-        set_b64: BTreeMap<String, String>,
         #[serde(skip_serializing_if = "Vec::is_empty")]
         delete: Vec<String>,
     },
@@ -1052,17 +1019,13 @@ impl SseNotifyPayload {
                 seq,
                 set,
                 delete,
-            } => {
-                let (set_utf8, set_b64) = split_utf8_and_b64(&set);
-                Self::StateDelta {
-                    state,
-                    incrn: format!("{incrn:016x}"),
-                    seq,
-                    set: set_utf8,
-                    set_b64,
-                    delete,
-                }
-            }
+            } => Self::StateDelta {
+                state,
+                incrn: format!("{incrn:016x}"),
+                seq,
+                set,
+                delete,
+            },
             alhalte_banquette::NotifyEvent::ManifestNew {
                 manifest_id,
                 timestamp,
@@ -1083,16 +1046,15 @@ impl SseNotifyPayload {
 
 fn convert_mutate_set(
     set: BTreeMap<String, toml::Value>,
-    set_b64: BTreeMap<String, String>,
-) -> Result<BTreeMap<String, Vec<u8>>, MaitreDError> {
+) -> Result<BTreeMap<String, String>, MaitreDError> {
     let mut out = BTreeMap::new();
     for (k, v) in set {
-        let bytes = match v {
-            toml::Value::String(s) => s.into_bytes(),
-            toml::Value::Integer(i) => i.to_string().into_bytes(),
-            toml::Value::Float(f) => f.to_string().into_bytes(),
-            toml::Value::Boolean(b) => b.to_string().into_bytes(),
-            toml::Value::Array(arr) => toml::Value::Array(arr).to_string().into_bytes(),
+        let text = match v {
+            toml::Value::String(s) => s,
+            toml::Value::Integer(i) => i.to_string(),
+            toml::Value::Float(f) => f.to_string(),
+            toml::Value::Boolean(b) => b.to_string(),
+            toml::Value::Array(arr) => toml::Value::Array(arr).to_string(),
             other => {
                 return Err(MaitreDError::BadRequest(format!(
                     "state value for key '{k}' must be a scalar or array (got {})",
@@ -1100,13 +1062,7 @@ fn convert_mutate_set(
                 )));
             }
         };
-        out.insert(k, bytes);
-    }
-    for (k, b64) in set_b64 {
-        let decoded = STANDARD.decode(b64.trim()).map_err(|e| {
-            MaitreDError::BadRequest(format!("invalid base64 in set_b64['{k}']: {e}"))
-        })?;
-        out.insert(k, decoded);
+        out.insert(k, text);
     }
     Ok(out)
 }

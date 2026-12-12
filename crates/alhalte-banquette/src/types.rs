@@ -41,9 +41,10 @@ pub struct ChannelMessage {
     /// Server-generated 128-bit entropy.
     pub entropy: Entropy,
     /// Authenticated author `UserId`, or `None` for unauthenticated posts.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub account_id: Option<UserId>,
-    /// Raw message payload bytes.
-    pub payload: Vec<u8>,
+    /// UTF-8 message payload string.
+    pub payload: String,
 }
 
 /// Result returned by `state_read`.
@@ -54,7 +55,7 @@ pub struct StateReadResult {
     /// Current in-memory sequence number for this state (starts at 0).
     pub seq: u64,
     /// Effective key-value entries (SQLite merged with uncommitted dirty buffer).
-    pub entries: BTreeMap<String, Vec<u8>>,
+    pub entries: BTreeMap<String, String>,
 }
 
 /// Result returned by `state_mutate`.
@@ -67,12 +68,12 @@ pub struct StateMutateResult {
 }
 
 /// Snapshot record returned by `state_snapshot_get`.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SnapshotRecord {
     /// 1-based snapshot sequence number for the state.
     pub snap: u64,
     /// Captured key-value entries at the time the snapshot was taken.
-    pub entries: BTreeMap<String, Vec<u8>>,
+    pub entries: BTreeMap<String, String>,
 }
 
 /// Real-time SSE notification event broadcast by a room actor.
@@ -95,7 +96,7 @@ pub enum NotifyEvent {
         /// Updated state sequence number.
         seq: u64,
         /// Keys set or overwritten in this mutation.
-        set: BTreeMap<String, Vec<u8>>,
+        set: BTreeMap<String, String>,
         /// Keys deleted in this mutation.
         delete: Vec<String>,
     },
