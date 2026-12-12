@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { tick } from 'svelte';
   import {
     ButtonGroup,
     Card,
@@ -92,18 +93,29 @@
   let metroAnchorEl = $state<HTMLElement | undefined>(undefined);
   let wasMetroOpenOnDown = false;
 
-  let activePanel = $state<PanelKind | null>(null);
-  let popoverOpen = $state(false);
+  let bgmOpen = $state(false);
+  let bgmMounted = $state(false);
+  let bgiOpen = $state(false);
+  let templatesOpen = $state(false);
+  let accountOpen = $state(false);
 
   let bgmAnchorEl = $state<HTMLElement | undefined>(undefined);
   let bgiAnchorEl = $state<HTMLElement | undefined>(undefined);
   let templatesAnchorEl = $state<HTMLElement | undefined>(undefined);
   let accountAnchorEl = $state<HTMLElement | undefined>(undefined);
-  let wasOpenSameOnDown = false;
+
+  const wasOpenOnDown: Record<PanelKind, boolean> = {
+    bgm: false,
+    bgi: false,
+    templates: false,
+    account: false,
+  };
 
   // Tabletop templates state
-  let templateNameInput = $state<string | number | null>('');
   let templateBusy = $state(false);
+  let editingTemplateId = $state<string | null>(null);
+  let editingTemplateDraft = $state('');
+  let templateRenameInputEl = $state<HTMLInputElement | undefined>(undefined);
 
   // Background image editor state
   let bgiWidthInput = $state<string | number | null>('1920');
@@ -112,27 +124,33 @@
   let bgiAspectRatio = $state(1920 / 1080);
   let bgiSaveTimer: ReturnType<typeof setTimeout> | null = null;
 
-  const currentAnchor = $derived.by<HTMLElement | undefined>(() => {
-    switch (activePanel) {
+  function isPanelOpen(kind: PanelKind): boolean {
+    switch (kind) {
       case 'bgm':
-        return bgmAnchorEl;
+        return bgmOpen;
       case 'bgi':
-        return bgiAnchorEl;
+        return bgiOpen;
       case 'templates':
-        return templatesAnchorEl;
+        return templatesOpen;
       case 'account':
-        return accountAnchorEl;
-      default:
-        return undefined;
+        return accountOpen;
     }
-  });
+  }
+
+  function closeAllPanels(except?: PanelKind | 'metro'): void {
+    if (except !== 'metro') metroOpen = false;
+    if (except !== 'bgm') bgmOpen = false;
+    if (except !== 'bgi') bgiOpen = false;
+    if (except !== 'templates') templatesOpen = false;
+    if (except !== 'account') accountOpen = false;
+  }
 
   function handleMetroPointerDown(): void {
     wasMetroOpenOnDown = metroOpen;
   }
 
   function handleMetroClick(): void {
-    popoverOpen = false;
+    closeAllPanels('metro');
     if (onOpenMetro) {
       wasMetroOpenOnDown = false;
       metroOpen = false;
@@ -149,19 +167,28 @@
   }
 
   function handleAnchorPointerDown(kind: PanelKind): void {
-    wasOpenSameOnDown = popoverOpen && activePanel === kind;
+    wasOpenOnDown[kind] = isPanelOpen(kind);
   }
 
   function togglePanel(kind: PanelKind): void {
-    metroOpen = false;
-    if (wasOpenSameOnDown) {
-      wasOpenSameOnDown = false;
-      popoverOpen = false;
-      return;
+    const wasOpen = wasOpenOnDown[kind];
+    wasOpenOnDown[kind] = false;
+    closeAllPanels(kind);
+    const nextOpen = !wasOpen;
+    switch (kind) {
+      case 'bgm':
+        bgmOpen = nextOpen;
+        break;
+      case 'bgi':
+        bgiOpen = nextOpen;
+        break;
+      case 'templates':
+        templatesOpen = nextOpen;
+        break;
+      case 'account':
+        accountOpen = nextOpen;
+        break;
     }
-    wasOpenSameOnDown = false;
-    activePanel = kind;
-    popoverOpen = true;
   }
 
   async function handleStopBgm(): Promise<void> {
@@ -183,9 +210,21 @@
   }
 
   $effect(() => {
+    if (bgmOpen && !bgmMounted) {
+      bgmMounted = true;
+    }
+  });
+
+  $effect(() => {
     const bgi = store.activeBgi;
-    if (popoverOpen && activePanel === 'bgi') {
+    if (bgiOpen) {
       syncBgiInputsFromStore(bgi);
+    }
+  });
+
+  $effect(() => {
+    if (!templatesOpen && editingTemplateId !== null) {
+      editingTemplateId = null;
     }
   });
 
@@ -279,19 +318,13 @@
   }
 
   async function handleSignOut(): Promise<void> {
-    popoverOpen = false;
+    accountOpen = false;
     if (onSignOut) {
       await onSignOut();
     } else if (api) {
       await api.logout();
     }
   }
-
-  const defaultTemplateName = $derived.by(() => {
-    const sceneName = store.activeScene?.name.trim();
-    if (sceneName) return sceneName;
-    return `テンプレート ${store.templates.length + 1}`;
-  });
 
   function formatTemplateSummary(tpl: TabletopTemplateView): string {
     const parts: string[] = [];
@@ -304,11 +337,10 @@
 
   async function handleCreateTemplate(): Promise<void> {
     if (templateBusy || !store.canWriteRoom || !store.activeScene) return;
-    const name = String(templateNameInput ?? '').trim() || defaultTemplateName;
+    const name = '新しいテンプレート';
     templateBusy = true;
     try {
       await store.saveTabletopTemplate(name);
-      templateNameInput = '';
       onFeedback?.(`テンプレート「${name}」を保存しました`);
     } catch (err) {
       onFeedback?.(err instanceof Error ? err.message : String(err));
@@ -317,12 +349,50 @@
     }
   }
 
+  function startRenamingTemplate(event: MouseEvent, tpl: TabletopTemplateView): void {
+    event.stopPropagation();
+    if (templateBusy || !tpl.canDelete) return;
+    editingTemplateId = tpl.manifestId;
+    editingTemplateDraft = tpl.name;
+    void tick().then(() => {
+      templateRenameInputEl?.focus();
+      templateRenameInputEl?.select();
+    });
+  }
+
+  async function commitTemplateRename(tpl: TabletopTemplateView): Promise<void> {
+    if (editingTemplateId !== tpl.manifestId) return;
+    const trimmed = editingTemplateDraft.trim();
+    editingTemplateId = null;
+    if (!trimmed || trimmed === tpl.name) return;
+    templateBusy = true;
+    try {
+      await store.renameTabletopTemplate(tpl.manifestId, trimmed);
+      onFeedback?.(`テンプレート名を「${trimmed}」に変更しました`);
+    } catch (err) {
+      onFeedback?.(err instanceof Error ? err.message : String(err));
+    } finally {
+      templateBusy = false;
+    }
+  }
+
+  function handleTemplateRenameKeydown(event: KeyboardEvent, tpl: TabletopTemplateView): void {
+    event.stopPropagation();
+    if (event.key === 'Enter' && !event.isComposing) {
+      event.preventDefault();
+      void commitTemplateRename(tpl);
+    } else if (event.key === 'Escape') {
+      event.preventDefault();
+      editingTemplateId = null;
+    }
+  }
+
   async function handleApplyTemplate(tpl: TabletopTemplateView): Promise<void> {
-    if (templateBusy || !canWriteTabletop) return;
+    if (templateBusy || !canWriteTabletop || editingTemplateId === tpl.manifestId) return;
     templateBusy = true;
     try {
       await store.applyTabletopTemplate(tpl.manifestId);
-      popoverOpen = false;
+      templatesOpen = false;
       onFeedback?.(`テンプレート「${tpl.name}」を適用しました`);
     } catch (err) {
       onFeedback?.(err instanceof Error ? err.message : String(err));
@@ -346,6 +416,9 @@
 
   async function handleDeleteTemplate(tpl: TabletopTemplateView): Promise<void> {
     if (templateBusy || !tpl.canDelete) return;
+    if (editingTemplateId === tpl.manifestId) {
+      editingTemplateId = null;
+    }
     templateBusy = true;
     try {
       await store.deleteTabletopTemplate(tpl.manifestId);
@@ -365,21 +438,6 @@
     const track = store.activeBgms[0];
     if (!track) return '再生中のBGMなし';
     return track.name || `${track.tin.slice(0, 12)}...`;
-  });
-
-  const panelHeadline = $derived.by(() => {
-    switch (activePanel) {
-      case 'bgm':
-        return 'BGM コントロール';
-      case 'bgi':
-        return '背景画像';
-      case 'templates':
-        return 'テンプレート';
-      case 'account':
-        return 'アカウント';
-      default:
-        return '';
-    }
   });
 </script>
 
@@ -432,7 +490,7 @@
         onpointerdown={() => handleAnchorPointerDown('templates')}
         onclick={() => togglePanel('templates')}
       >
-        <Icon>dashboard</Icon>
+        <Icon>crop</Icon>
       </IconButton>
     {/if}
 
@@ -466,8 +524,18 @@
   {onOpenSceneSplit}
 />
 
-{#snippet panelBody()}
-  {#if activePanel === 'bgm'}
+<AdaptiveMenu
+  bind:open={bgmOpen}
+  anchor={bgmAnchorEl}
+  {portrait}
+  headline="BGM コントロール"
+  placement="bottom-end"
+  options={{ offset: 6, estimatedWidth: 280, estimatedHeight: 190 }}
+  role="dialog"
+  ariaLabel="BGM コントロール"
+  class="scene-popover scene-bgm-popover"
+>
+  {#if bgmMounted}
     <!-- svelte-ignore a11y_no_static_element_interactions -->
     <div class="scene-bgm-panel" onkeydown={(e) => e.stopPropagation()}>
       <ButtonGroup variant="connected" size="s">
@@ -476,7 +544,7 @@
             variant="tonal"
             aria-label="音声アセットを選択"
             onclick={() => {
-              popoverOpen = false;
+              bgmOpen = false;
               onOpenAssetPicker?.('audio');
             }}
           >
@@ -524,252 +592,275 @@
         ♪ {trackName}
       </div>
     </div>
-  {:else if activePanel === 'bgi'}
-    {@const activeBgi = store.activeBgi}
-    {@const bgiUrl = resolveUrl(activeBgi?.tin)}
-    <!-- svelte-ignore a11y_no_static_element_interactions -->
-    <div class="scene-bgi-panel" onkeydown={(e) => e.stopPropagation()}>
-      <div class="bgi-preview-wrapper">
-        <Card
-          variant="outlined"
-          class="bgi-preview-card"
-          aria-label="背景画像を選択"
-          onclick={() => {
-            if (!canPickSceneAsset) return;
-            popoverOpen = false;
-            onOpenAssetPicker?.('image');
-          }}
-        >
-          {#if bgiUrl}
-            <img class="bgi-preview-img" src={bgiUrl} alt="現在の背景画像" />
-          {:else}
-            <div class="bgi-preview-placeholder">
-              <Icon>add_photo_alternate</Icon>
-              <span>背景画像を選択</span>
-            </div>
-          {/if}
-        </Card>
-        {#if activeBgi && canWriteTabletop}
-          <button
-            type="button"
-            class="corner-clear-badge"
-            aria-label="背景画像を削除"
-            onclick={(e) => void handleClearBgi(e)}
-          >
-            <Icon>close</Icon>
-          </button>
+  {/if}
+</AdaptiveMenu>
+
+<AdaptiveMenu
+  bind:open={bgiOpen}
+  anchor={bgiAnchorEl}
+  {portrait}
+  headline="背景画像"
+  placement="bottom-end"
+  options={{ offset: 6, estimatedWidth: 280, estimatedHeight: 280 }}
+  role="dialog"
+  ariaLabel="背景画像"
+  class="scene-popover scene-bgi-popover"
+>
+  {@const activeBgi = store.activeBgi}
+  {@const bgiUrl = resolveUrl(activeBgi?.tin)}
+  <!-- svelte-ignore a11y_no_static_element_interactions -->
+  <div class="scene-bgi-panel" onkeydown={(e) => e.stopPropagation()}>
+    <div class="bgi-preview-wrapper">
+      <Card
+        variant="outlined"
+        class="bgi-preview-card"
+        aria-label="背景画像を選択"
+        onclick={() => {
+          if (!canPickSceneAsset) return;
+          bgiOpen = false;
+          onOpenAssetPicker?.('image');
+        }}
+      >
+        {#if bgiUrl}
+          <img class="bgi-preview-img" src={bgiUrl} alt="現在の背景画像" />
+        {:else}
+          <div class="bgi-preview-placeholder">
+            <Icon>add_photo_alternate</Icon>
+            <span>背景画像を選択</span>
+          </div>
         {/if}
-      </div>
-
-      <div class="bgi-size-row">
-        <TextField
-          type="number"
-          label="縦幅"
-          variant="outlined"
-          min={1}
-          step={1}
-          disabled={!activeBgi || !canWriteTabletop}
-          bind:value={bgiHeightInput}
-          oninput={handleBgiHeightInput}
-          onchange={() => void commitBgiSize()}
-        />
-        <TextField
-          type="number"
-          label="横幅"
-          variant="outlined"
-          min={1}
-          step={1}
-          disabled={!activeBgi || !canWriteTabletop}
-          bind:value={bgiWidthInput}
-          oninput={handleBgiWidthInput}
-          onchange={() => void commitBgiSize()}
-        />
-      </div>
-
-      <div class="bgi-aspect-row">
-        <span class="bgi-aspect-label">縦横比を固定</span>
-        <Switch
-          bind:selected={bgiKeepAspect}
-          icons="selected"
-          disabled={!activeBgi || !canWriteTabletop}
-          aria-label="縦横比を固定"
-        />
-      </div>
+      </Card>
+      {#if activeBgi && canWriteTabletop}
+        <button
+          type="button"
+          class="corner-clear-badge"
+          aria-label="背景画像を削除"
+          onclick={(e) => void handleClearBgi(e)}
+        >
+          <Icon>close</Icon>
+        </button>
+      {/if}
     </div>
-  {:else if activePanel === 'templates'}
-    <!-- svelte-ignore a11y_no_static_element_interactions -->
-    <div class="scene-templates-panel" onkeydown={(e) => e.stopPropagation()}>
-      <div class="templates-create-row">
-        <TextField
-          class="templates-name-input"
-          variant="outlined"
-          label="テンプレート名"
-          placeholder={defaultTemplateName}
-          bind:value={templateNameInput}
-          disabled={templateBusy || !store.canWriteRoom}
-          onkeydown={(e) => {
-            if (e.key === 'Enter' && !e.isComposing) {
-              e.preventDefault();
-              void handleCreateTemplate();
-            }
-          }}
-        />
+
+    <div class="bgi-size-row">
+      <TextField
+        type="number"
+        label="横幅"
+        variant="outlined"
+        min={1}
+        step={1}
+        disabled={!activeBgi || !canWriteTabletop}
+        bind:value={bgiWidthInput}
+        oninput={handleBgiWidthInput}
+        onchange={() => void commitBgiSize()}
+      />
+      <TextField
+        type="number"
+        label="縦幅"
+        variant="outlined"
+        min={1}
+        step={1}
+        disabled={!activeBgi || !canWriteTabletop}
+        bind:value={bgiHeightInput}
+        oninput={handleBgiHeightInput}
+        onchange={() => void commitBgiSize()}
+      />
+    </div>
+
+    <div class="bgi-aspect-row">
+      <span class="bgi-aspect-label">縦横比を固定</span>
+      <Switch
+        bind:selected={bgiKeepAspect}
+        icons="selected"
+        disabled={!activeBgi || !canWriteTabletop}
+        aria-label="縦横比を固定"
+      />
+    </div>
+  </div>
+</AdaptiveMenu>
+
+<AdaptiveMenu
+  bind:open={templatesOpen}
+  anchor={templatesAnchorEl}
+  {portrait}
+  headline="テンプレート"
+  placement="bottom-end"
+  options={{
+    offset: 6,
+    estimatedWidth: 320,
+    estimatedHeight: Math.min(380, Math.max(140, store.templates.length * 64 + 84)),
+  }}
+  role="dialog"
+  ariaLabel="テンプレート"
+  class="scene-popover scene-templates-popover"
+>
+  <!-- svelte-ignore a11y_no_static_element_interactions -->
+  <div class="scene-templates-panel" onkeydown={(e) => e.stopPropagation()}>
+    {#if store.templates.length === 0}
+      <p class="templates-empty">
+        テンプレートがありません。＋ボタンで現在の盤面を保存できます。
+      </p>
+    {:else}
+      <div class="templates-list-scroll">
+        <List class="templates-list">
+          {#each store.templates as tpl (tpl.manifestId)}
+            {@const thumbUrl = resolveUrl(tpl.bgi?.tin)}
+            {@const summary = formatTemplateSummary(tpl)}
+            {@const isEditing = editingTemplateId === tpl.manifestId}
+            <ListItem
+              type="text"
+              role="button"
+              tabindex={0}
+              class="template-list-item"
+              supportingText={summary}
+              onclick={() => {
+                if (!templateBusy && canWriteTabletop && !isEditing) {
+                  void handleApplyTemplate(tpl);
+                }
+              }}
+              onkeydown={(e) => {
+                if ((e.key === 'Enter' || e.key === ' ') && e.target === e.currentTarget) {
+                  e.preventDefault();
+                  if (!templateBusy && canWriteTabletop && !isEditing) {
+                    void handleApplyTemplate(tpl);
+                  }
+                }
+              }}
+            >
+              {#snippet start()}
+                <div class="template-thumb" aria-hidden="true">
+                  {#if thumbUrl}
+                    <img class="template-thumb-img" src={thumbUrl} alt="" />
+                  {:else}
+                    <Icon>crop</Icon>
+                  {/if}
+                </div>
+              {/snippet}
+              {#if isEditing}
+                <input
+                  bind:this={templateRenameInputEl}
+                  type="text"
+                  class="template-rename-input"
+                  aria-label="テンプレート名を変更"
+                  bind:value={editingTemplateDraft}
+                  onclick={(e) => e.stopPropagation()}
+                  onblur={() => void commitTemplateRename(tpl)}
+                  onkeydown={(e) => handleTemplateRenameKeydown(e, tpl)}
+                />
+              {:else if tpl.canDelete}
+                <button
+                  type="button"
+                  class="template-name-btn"
+                  title="クリックして名前を変更"
+                  onclick={(e) => startRenamingTemplate(e, tpl)}
+                >
+                  <span class="template-item-name">{tpl.name}</span>
+                </button>
+              {:else}
+                <span class="template-item-name">{tpl.name}</span>
+              {/if}
+              {#snippet end()}
+                <div class="template-row-actions">
+                  {#if tpl.canWrite}
+                    <IconButton
+                      variant="text"
+                      size="s"
+                      aria-label={`${tpl.name} を上書き保存`}
+                      disabled={templateBusy}
+                      onclick={(e) => {
+                        e.stopPropagation();
+                        void handleOverwriteTemplate(tpl);
+                      }}
+                    >
+                      <Icon>save</Icon>
+                    </IconButton>
+                  {/if}
+                  {#if tpl.canDelete}
+                    <IconButton
+                      variant="text"
+                      size="s"
+                      class="template-delete-btn"
+                      aria-label={`${tpl.name} を削除`}
+                      disabled={templateBusy}
+                      onclick={(e) => {
+                        e.stopPropagation();
+                        void handleDeleteTemplate(tpl);
+                      }}
+                    >
+                      <Icon>delete</Icon>
+                    </IconButton>
+                  {/if}
+                </div>
+              {/snippet}
+            </ListItem>
+          {/each}
+        </List>
+      </div>
+    {/if}
+
+    {#if store.canWriteRoom}
+      <div class="templates-footer">
         <IconButton
           variant="tonal"
           size="s"
           aria-label="現在の盤面をテンプレート保存"
-          disabled={templateBusy || !store.canWriteRoom || !store.activeScene}
+          disabled={templateBusy || !store.activeScene}
           onclick={() => void handleCreateTemplate()}
         >
           <Icon>add</Icon>
         </IconButton>
       </div>
-
-      {#if store.templates.length === 0}
-        <p class="templates-empty">
-          テンプレートがありません。＋ボタンで現在の盤面を保存できます。
-        </p>
-      {:else}
-        <div class="templates-list-scroll">
-          <List class="templates-list">
-            {#each store.templates as tpl (tpl.manifestId)}
-              {@const thumbUrl = resolveUrl(tpl.bgi?.tin)}
-              {@const summary = formatTemplateSummary(tpl)}
-              <ListItem
-                type="text"
-                role="button"
-                tabindex={0}
-                class="template-list-item"
-                supportingText={summary}
-                onclick={() => {
-                  if (!templateBusy && canWriteTabletop) {
-                    void handleApplyTemplate(tpl);
-                  }
-                }}
-                onkeydown={(e) => {
-                  if ((e.key === 'Enter' || e.key === ' ') && e.target === e.currentTarget) {
-                    e.preventDefault();
-                    if (!templateBusy && canWriteTabletop) {
-                      void handleApplyTemplate(tpl);
-                    }
-                  }
-                }}
-              >
-                {#snippet start()}
-                  <div class="template-thumb" aria-hidden="true">
-                    {#if thumbUrl}
-                      <img class="template-thumb-img" src={thumbUrl} alt="" />
-                    {:else}
-                      <Icon>dashboard</Icon>
-                    {/if}
-                  </div>
-                {/snippet}
-                <span class="template-item-name">{tpl.name}</span>
-                {#snippet end()}
-                  <div class="template-row-actions">
-                    {#if tpl.canWrite}
-                      <IconButton
-                        variant="text"
-                        size="xs"
-                        aria-label={`${tpl.name} を上書き保存`}
-                        disabled={templateBusy}
-                        onclick={(e) => {
-                          e.stopPropagation();
-                          void handleOverwriteTemplate(tpl);
-                        }}
-                      >
-                        <Icon>save</Icon>
-                      </IconButton>
-                    {/if}
-                    {#if tpl.canDelete}
-                      <IconButton
-                        variant="text"
-                        size="xs"
-                        class="template-delete-btn"
-                        aria-label={`${tpl.name} を削除`}
-                        disabled={templateBusy}
-                        onclick={(e) => {
-                          e.stopPropagation();
-                          void handleDeleteTemplate(tpl);
-                        }}
-                      >
-                        <Icon>delete</Icon>
-                      </IconButton>
-                    {/if}
-                  </div>
-                {/snippet}
-              </ListItem>
-            {/each}
-          </List>
-        </div>
-      {/if}
-    </div>
-  {:else if activePanel === 'account'}
-    {#if store.currentUser}
-      <div class="account-profile-header">
-        <span class="account-dispname">{store.currentUser.dispname}</span>
-        <span class="account-username">@{store.currentUser.username}</span>
-      </div>
-      <Divider />
-      <MenuItem
-        onclick={() => {
-          popoverOpen = false;
-          onOpenAccountSettings?.();
-        }}
-      >
-        {#snippet start()}
-          <Icon>manage_accounts</Icon>
-        {/snippet}
-        アカウント設定
-      </MenuItem>
-      <MenuItem onclick={handleSignOut}>
-        {#snippet start()}
-          <Icon>logout</Icon>
-        {/snippet}
-        ログアウト
-      </MenuItem>
-    {:else}
-      <MenuItem
-        onclick={() => {
-          popoverOpen = false;
-          onSignIn?.();
-        }}
-      >
-        {#snippet start()}
-          <Icon>login</Icon>
-        {/snippet}
-        サインイン
-      </MenuItem>
     {/if}
-  {/if}
-{/snippet}
+  </div>
+</AdaptiveMenu>
 
 <AdaptiveMenu
-  bind:open={popoverOpen}
-  anchor={currentAnchor}
+  bind:open={accountOpen}
+  anchor={accountAnchorEl}
   {portrait}
-  headline={panelHeadline}
+  headline="アカウント"
   placement="bottom-end"
-  options={{
-    offset: 6,
-    estimatedWidth:
-      activePanel === 'templates'
-        ? 320
-        : activePanel === 'bgm' || activePanel === 'bgi'
-          ? 280
-          : 220,
-    estimatedHeight:
-      activePanel === 'templates'
-        ? Math.min(380, Math.max(160, store.templates.length * 64 + 100))
-        : activePanel === 'bgi'
-          ? 280
-          : 200,
-  }}
-  role={activePanel === 'account' ? 'menu' : 'dialog'}
-  ariaLabel={panelHeadline || undefined}
-  class={activePanel === 'templates' ? 'scene-popover scene-templates-popover' : 'scene-popover'}
+  options={{ offset: 6, estimatedWidth: 220, estimatedHeight: 180 }}
+  role="menu"
+  ariaLabel="アカウント"
+  class="scene-popover scene-account-popover"
 >
-  {@render panelBody()}
+  {#if store.currentUser}
+    <div class="account-profile-header">
+      <span class="account-dispname">{store.currentUser.dispname}</span>
+      <span class="account-username">@{store.currentUser.username}</span>
+    </div>
+    <Divider />
+    <MenuItem
+      onclick={() => {
+        accountOpen = false;
+        onOpenAccountSettings?.();
+      }}
+    >
+      {#snippet start()}
+        <Icon>manage_accounts</Icon>
+      {/snippet}
+      アカウント設定
+    </MenuItem>
+    <MenuItem onclick={handleSignOut}>
+      {#snippet start()}
+        <Icon>logout</Icon>
+      {/snippet}
+      ログアウト
+    </MenuItem>
+  {:else}
+    <MenuItem
+      onclick={() => {
+        accountOpen = false;
+        onSignIn?.();
+      }}
+    >
+      {#snippet start()}
+        <Icon>login</Icon>
+      {/snippet}
+      サインイン
+    </MenuItem>
+  {/if}
 </AdaptiveMenu>
 
 <style>
@@ -804,32 +895,39 @@
     --np-menu-max-width: 18rem;
   }
 
+  :global(.scene-bgm-popover) {
+    width: 17.5rem;
+    max-width: min(17.5rem, calc(100vw - 1.5rem));
+  }
+
+  :global(.scene-bgi-popover) {
+    width: 17.5rem;
+    min-width: 17.5rem;
+    max-width: min(17.5rem, calc(100vw - 1.5rem));
+  }
+
   :global(.scene-templates-popover) {
-    --np-menu-min-width: 18rem;
-    --np-menu-max-width: 22rem;
+    width: 21rem;
+    min-width: 18.5rem;
+    max-width: min(22rem, calc(100vw - 1.5rem));
+  }
+
+  :global(.scene-account-popover) {
+    --np-menu-min-width: 13.5rem;
+    --np-menu-max-width: 17rem;
   }
 
   .scene-templates-panel {
     display: flex;
     flex-direction: column;
-    gap: 0.5rem;
-    padding: 0.5rem 0.75rem 0.625rem;
-    min-width: 16.5rem;
-  }
-
-  .templates-create-row {
-    display: flex;
-    align-items: center;
-    gap: 0.5rem;
-  }
-
-  :global(.templates-name-input) {
-    flex: 1 1 auto;
-    min-width: 0;
+    gap: 0.375rem;
+    padding: 0.375rem 0.625rem 0.5rem;
+    width: 100%;
+    box-sizing: border-box;
   }
 
   .templates-empty {
-    margin: 0.25rem 0.25rem 0.375rem;
+    margin: 0.375rem 0.375rem 0.25rem;
     font-size: 0.8125rem;
     line-height: 1.45;
     color: var(--np-color-on-surface-variant);
@@ -859,6 +957,7 @@
   }
 
   .template-thumb {
+    position: relative;
     width: 2.75rem;
     height: 2rem;
     border-radius: var(--np-shape-corner-small);
@@ -873,10 +972,33 @@
   }
 
   .template-thumb-img {
+    position: absolute;
+    inset: 0;
     width: 100%;
     height: 100%;
     object-fit: cover;
     display: block;
+  }
+
+  .template-name-btn {
+    display: inline-flex;
+    align-items: center;
+    max-width: 100%;
+    margin: 0;
+    padding: 0.0625rem 0.25rem;
+    margin-left: -0.25rem;
+    border: none;
+    border-radius: var(--np-shape-corner-extra-small);
+    background: transparent;
+    color: inherit;
+    font: inherit;
+    text-align: left;
+    cursor: text;
+    transition: background-color var(--np-motion-expressive-fast-effects, 150ms ease);
+  }
+
+  .template-name-btn:hover {
+    background-color: color-mix(in srgb, var(--np-color-primary) 12%, transparent);
   }
 
   .template-item-name {
@@ -885,6 +1007,21 @@
     text-overflow: ellipsis;
     white-space: nowrap;
     font-weight: 500;
+  }
+
+  .template-rename-input {
+    width: 100%;
+    min-width: 0;
+    padding: 0.125rem 0.375rem;
+    border: 1px solid var(--np-color-primary);
+    border-radius: var(--np-shape-corner-extra-small);
+    background-color: var(--np-color-surface-container-lowest);
+    color: var(--np-color-on-surface);
+    font: inherit;
+    font-size: 0.9375rem;
+    font-weight: 500;
+    outline: none;
+    box-sizing: border-box;
   }
 
   .template-row-actions {
@@ -898,12 +1035,19 @@
     --np-icon-button-icon-color: var(--np-color-error);
   }
 
+  .templates-footer {
+    display: flex;
+    justify-content: flex-end;
+    padding-top: 0.25rem;
+  }
+
   .scene-bgm-panel {
     display: flex;
     flex-direction: column;
     gap: 0.75rem;
     padding: 0.5rem 1rem;
-    min-width: 14.5rem;
+    width: 100%;
+    box-sizing: border-box;
   }
 
   .scene-bgi-panel {
@@ -911,16 +1055,22 @@
     flex-direction: column;
     gap: 0.75rem;
     padding: 0.625rem 0.875rem 0.75rem;
-    min-width: 15.5rem;
+    width: 100%;
+    max-width: 17.5rem;
+    margin-inline: auto;
+    box-sizing: border-box;
   }
 
   .bgi-preview-wrapper {
     position: relative;
-    width: 100%;
+    width: 15.75rem;
+    max-width: 100%;
+    margin-inline: auto;
     display: flex;
   }
 
   :global(.bgi-preview-card) {
+    position: relative;
     width: 100%;
     aspect-ratio: 16 / 9;
     padding: 0;
@@ -933,17 +1083,21 @@
   }
 
   :global(.bgi-preview-card .np-card-content) {
+    position: relative;
     margin: 0;
     padding: 0;
     width: 100%;
     height: 100%;
-    min-width: 100%;
+    min-width: 0;
+    overflow: hidden;
     display: flex;
     align-items: center;
     justify-content: center;
   }
 
   .bgi-preview-img {
+    position: absolute;
+    inset: 0;
     width: 100%;
     height: 100%;
     object-fit: cover;

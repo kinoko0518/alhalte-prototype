@@ -2045,8 +2045,7 @@ export function createRoomStore(roomId: string, api: AlhalteApi) {
     flushTabletopThrottles(sourceScene.tabletopStateAddr);
 
     const trimmedInput = name?.trim() ?? '';
-    const resolvedName =
-      trimmedInput || sourceScene.name.trim() || `テンプレート ${templates.length + 1}`;
+    const resolvedName = trimmedInput || '新しいテンプレート';
     const creatorUid = currentUserId ? currentUserId.toLowerCase() : null;
     const ownerUsers: Record<string, number> = creatorUid ? { [creatorUid]: PERM_ALL } : {};
 
@@ -2171,6 +2170,29 @@ export function createRoomStore(roomId: string, api: AlhalteApi) {
 
     await api.setManifest(roomId, tplId, tombstoneBody);
     await reloadManifests();
+  }
+
+  async function renameTabletopTemplate(
+    templateManifestId: string,
+    nextName: string,
+  ): Promise<void> {
+    const tplId = formatManifestId(templateManifestId);
+    const trimmed = nextName.trim();
+    if (!trimmed) return;
+    const manifest = manifests.find((m) => m.manifestId === tplId && m.scheme === SCHEME_TEMPLATE);
+    if (!manifest) {
+      throw new Error(`Template ${templateManifestId} not found`);
+    }
+    if (manifest.name?.trim() === trimmed) return;
+    await persistManifestFrom(manifest, {
+      meta: {
+        scheme: SCHEME_TEMPLATE,
+        name: trimmed,
+        parents: manifest.parents,
+        extra: manifest.extraMeta,
+        auth: manifest.metaAuth ?? { default: PERM_READ_WRITE, users: {} },
+      },
+    });
   }
 
   async function setRoomJargonExtensions(extensions: string[]): Promise<void> {
@@ -2370,6 +2392,7 @@ export function createRoomStore(roomId: string, api: AlhalteApi) {
     saveTabletopTemplate,
     overwriteTabletopTemplate,
     applyTabletopTemplate,
+    renameTabletopTemplate,
     deleteTabletopTemplate,
     setRoomJargonExtensions,
     setRoomJargon,

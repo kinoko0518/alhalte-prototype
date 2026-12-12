@@ -1976,19 +1976,23 @@ default = 0b0110
     await store.initialize();
     await store.setActiveScene('00000000');
 
-    // 1. Save active scene (lobby) as a new template
-    const tplId = await store.saveTabletopTemplate('ロビー盤面');
+    // 1. Save active scene (lobby) as a new template (defaults to '新しいテンプレート')
+    const tplId = await store.saveTabletopTemplate();
     expect(store.scenes.map((s) => s.manifestId)).toEqual(['00000000', '00000001']);
     expect(store.templates).toHaveLength(1);
     expect(store.templates[0]).toMatchObject({
       manifestId: tplId,
-      name: 'ロビー盤面',
+      name: '新しいテンプレート',
       bgi: { tin: 'lobby_bgi', mimetype: 'image/png', size: { x: 1920, y: 1080 } },
       canWrite: true,
       canDelete: true,
     });
     expect(store.templates[0].panels).toHaveLength(1);
     expect(manifestStore.get(tplId)?.body).toContain(`scheme = "${SCHEME_TEMPLATE}"`);
+
+    // 1b. Rename template inline
+    await store.renameTabletopTemplate(tplId, 'ロビー盤面');
+    expect(store.templates[0].name).toBe('ロビー盤面');
 
     // 2. Switch to 捜査会議 and apply template — board updates, scene name & assigned users preserved
     await store.setActiveScene('00000001');

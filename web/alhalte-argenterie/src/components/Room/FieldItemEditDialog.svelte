@@ -193,16 +193,6 @@
     <div class="field-edit-metrics-row">
       <TextField
         type="number"
-        label="縦幅"
-        variant="outlined"
-        min={1}
-        step={1}
-        bind:value={heightInput}
-        disabled={busy}
-        oninput={handleHeightInput}
-      />
-      <TextField
-        type="number"
         label="横幅"
         variant="outlined"
         min={1}
@@ -210,6 +200,16 @@
         bind:value={widthInput}
         disabled={busy}
         oninput={handleWidthInput}
+      />
+      <TextField
+        type="number"
+        label="縦幅"
+        variant="outlined"
+        min={1}
+        step={1}
+        bind:value={heightInput}
+        disabled={busy}
+        oninput={handleHeightInput}
       />
       <TextField
         type="number"
