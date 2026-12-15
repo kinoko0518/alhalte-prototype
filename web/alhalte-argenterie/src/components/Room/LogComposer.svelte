@@ -55,11 +55,16 @@
   let composerFocused = $state(false);
   let paletteDismissedText = $state<string | null>(null);
   let paletteActiveIdx = $state(0);
+  let composerWrapperEl = $state<HTMLDivElement | undefined>(undefined);
   let composerFrameEl = $state<HTMLDivElement | undefined>(undefined);
   let composerInputAreaEl = $state<HTMLDivElement | undefined>(undefined);
   let composerPlusAreaEl = $state<HTMLDivElement | undefined>(undefined);
   let composerInputEl = $state<HTMLTextAreaElement | undefined>(undefined);
   let sendingMessage = $state(false);
+  let blurCloseTimer: ReturnType<typeof setTimeout> | null = null;
+  let suggestionPointerActive = false;
+  let suggestionTouchStart: { x: number; y: number; moved: boolean } | null = null;
+  let lastTouchApplyAt = 0;
 
   // Speaker override persists until a character is re-selected
   let speakerOverride = $state('');
@@ -207,12 +212,79 @@
     }
   });
 
+  function clearBlurCloseTimer(): void {
+    if (blurCloseTimer !== null) {
+      clearTimeout(blurCloseTimer);
+      blurCloseTimer = null;
+    }
+  }
+
+  $effect(() => () => clearBlurCloseTimer());
+
+  function handleComposerFocusIn(): void {
+    clearBlurCloseTimer();
+    composerFocused = true;
+  }
+
   function handleComposerFocusOut(event: FocusEvent): void {
     const next = event.relatedTarget as Node | null;
-    if (next && composerFrameEl?.contains(next)) {
+    if (next && composerWrapperEl?.contains(next)) {
       return;
     }
-    composerFocused = false;
+    if (suggestionPointerActive) {
+      return;
+    }
+    // Defer unfocus briefly so iOS Safari (which fires focusout with relatedTarget=null
+    // before click/touchend when tapping a suggestion item) does not unmount the popup first.
+    clearBlurCloseTimer();
+    blurCloseTimer = setTimeout(() => {
+      blurCloseTimer = null;
+      if (suggestionPointerActive) return;
+      const active = typeof document !== 'undefined' ? document.activeElement : null;
+      if (active && composerWrapperEl?.contains(active)) return;
+      composerFocused = false;
+    }, 180);
+  }
+
+  function handleSuggestionTouchStart(event: TouchEvent): void {
+    clearBlurCloseTimer();
+    suggestionPointerActive = true;
+    const touch = event.touches[0];
+    suggestionTouchStart = touch
+      ? { x: touch.clientX, y: touch.clientY, moved: false }
+      : { x: 0, y: 0, moved: false };
+  }
+
+  function handleSuggestionTouchMove(event: TouchEvent): void {
+    if (!suggestionTouchStart || suggestionTouchStart.moved) return;
+    const touch = event.touches[0];
+    if (!touch) return;
+    if (Math.hypot(touch.clientX - suggestionTouchStart.x, touch.clientY - suggestionTouchStart.y) > 8) {
+      suggestionTouchStart.moved = true;
+    }
+  }
+
+  function handleSuggestionTouchEnd(event: TouchEvent, apply: () => void): void {
+    const wasTap = suggestionTouchStart !== null && !suggestionTouchStart.moved;
+    suggestionTouchStart = null;
+    suggestionPointerActive = false;
+    if (wasTap) {
+      // Apply synchronously inside touchend so iOS Safari treats textarea.focus() as a
+      // direct user gesture and does not drop the tap due to pre-click blur.
+      event.preventDefault();
+      lastTouchApplyAt = Date.now();
+      apply();
+    }
+  }
+
+  function handleSuggestionTouchCancel(): void {
+    suggestionTouchStart = null;
+    suggestionPointerActive = false;
+  }
+
+  function handleSuggestionClick(apply: () => void): void {
+    if (Date.now() - lastTouchApplyAt < 500) return;
+    apply();
   }
 
   function selectCharacter(charId: string | null): void {
@@ -319,12 +391,25 @@
     }
   });
 
+  function handleComposerInput(): void {
+    paletteDismissedText = null;
+    syncComposerCursor();
+  }
+
   function applyPaletteLine(line: string): void {
+    clearBlurCloseTimer();
+    suggestionPointerActive = false;
     const nl = composerText.indexOf('\n');
     const rest = nl >= 0 ? composerText.slice(nl) : '';
-    composerText = `${line}${rest}`;
+    const nextText = `${line}${rest}`;
+    composerText = nextText;
     composerCursor = line.length;
     paletteDismissedText = line.trim();
+    composerFocused = true;
+    if (composerInputEl) {
+      composerInputEl.value = nextText;
+      composerInputEl.focus();
+    }
     void tick().then(() => {
       if (composerInputEl) {
         composerInputEl.focus();
@@ -334,10 +419,19 @@
   }
 
   function insertMentionFilename(filename: string): void {
-    composerText = composerText.replace(
+    clearBlurCloseTimer();
+    suggestionPointerActive = false;
+    const nextText = composerText.replace(
       /(^|\s)@[^\s]*$/,
       (_full, prefix: string) => `${prefix}@${filename} `,
     );
+    composerText = nextText;
+    composerCursor = nextText.length;
+    composerFocused = true;
+    if (composerInputEl) {
+      composerInputEl.value = nextText;
+      composerInputEl.focus();
+    }
     void tick().then(() => {
       composerInputEl?.focus();
     });
@@ -380,6 +474,8 @@
         attachments,
       });
       composerText = '';
+      composerCursor = 0;
+      paletteDismissedText = null;
       replyToHead = undefined;
       pendingAttachments = [];
       if (typeof document !== 'undefined' && document.activeElement !== composerInputEl) {
@@ -422,14 +518,25 @@
   }
 </script>
 
-<div class="composer-wrapper">
+<div
+  class="composer-wrapper"
+  bind:this={composerWrapperEl}
+  onfocusin={handleComposerFocusIn}
+  onfocusout={handleComposerFocusOut}
+>
   {#if mentionMatch}
     <div class="mention-suggestions" role="listbox" aria-label="添付ファイル候補">
       <List>
         {#each mentionMatch.candidates as candidate (candidate.raw)}
           <ListItem
             type="button"
-            onclick={() => insertMentionFilename(candidate.name)}
+            onmousedown={(e) => e.preventDefault()}
+            ontouchstart={handleSuggestionTouchStart}
+            ontouchmove={handleSuggestionTouchMove}
+            ontouchend={(e) =>
+              handleSuggestionTouchEnd(e, () => insertMentionFilename(candidate.name))}
+            ontouchcancel={handleSuggestionTouchCancel}
+            onclick={() => handleSuggestionClick(() => insertMentionFilename(candidate.name))}
           >
             {#snippet start()}<Icon>attach_file</Icon>{/snippet}
             @{candidate.name}
@@ -444,8 +551,12 @@
           <ListItem
             type="button"
             selected={idx === paletteActiveIdx}
-            onpointerdown={(e) => e.preventDefault()}
-            onclick={() => applyPaletteLine(line)}
+            onmousedown={(e) => e.preventDefault()}
+            ontouchstart={handleSuggestionTouchStart}
+            ontouchmove={handleSuggestionTouchMove}
+            ontouchend={(e) => handleSuggestionTouchEnd(e, () => applyPaletteLine(line))}
+            ontouchcancel={handleSuggestionTouchCancel}
+            onclick={() => handleSuggestionClick(() => applyPaletteLine(line))}
           >
             {#snippet start()}<Icon>casino</Icon>{/snippet}
             {line}
@@ -493,8 +604,6 @@
   <div
     class={['composer-frame', isComposerExpanded && 'composer-frame-expanded']}
     bind:this={composerFrameEl}
-    onfocusin={() => (composerFocused = true)}
-    onfocusout={handleComposerFocusOut}
   >
     <div class={['composer-grid', isComposerExpanded && 'composer-expanded']}>
       <!-- Text input (kept mounted across compact <-> expanded to preserve focus & IME) -->
@@ -511,10 +620,12 @@
             ? `${effectiveSpeakerName}として発言`
             : 'このタブへの書き込み権限がありません'}
           onfocus={() => {
+            clearBlurCloseTimer();
             composerFocused = true;
             syncComposerCursor();
           }}
-          oninput={syncComposerCursor}
+          oninput={handleComposerInput}
+          oncompositionend={handleComposerInput}
           onclick={syncComposerCursor}
           onkeyup={syncComposerCursor}
           onselect={syncComposerCursor}

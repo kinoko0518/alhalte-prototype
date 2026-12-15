@@ -39,6 +39,7 @@
     canCreateGlobalTab?: boolean;
     canUseAssets?: boolean;
     canSplitScene?: boolean;
+    canManageScenePermissions?: boolean;
     downloadUrl?: (tin: string) => string;
     replyToHead?: string | undefined;
     pendingAttachments?: string[];
@@ -52,6 +53,7 @@
     onDeleteMessage?: (head: string) => void | Promise<void>;
     onAttachFile?: () => void | string | string[] | Promise<void | string | string[]>;
     onOpenSceneSplit?: () => void;
+    onOpenScenePermissions?: () => void;
     onOpenMetro?: (anchorEl?: HTMLElement) => void;
     onRenameScene?: (nextName: string) => void | Promise<void>;
     onFeedback?: (message: string) => void;
@@ -95,6 +97,7 @@
     canCreateGlobalTab = true,
     canUseAssets = true,
     canSplitScene = true,
+    canManageScenePermissions = false,
     downloadUrl = (tin: string) => `/cellar/${encodeURIComponent(tin)}/download`,
     replyToHead = $bindable<string | undefined>(undefined),
     pendingAttachments = $bindable<string[]>([]),
@@ -108,6 +111,7 @@
     onDeleteMessage,
     onAttachFile,
     onOpenSceneSplit,
+    onOpenScenePermissions,
     onOpenMetro,
     onRenameScene,
     onFeedback,
@@ -741,19 +745,30 @@
   aria-hidden="true"
 ></span>
 
-<!-- Export Menu (Landscape) / Bottom Sheet (Portrait) -->
+<!-- 3-dot Scene / Export Menu (Landscape) / Bottom Sheet (Portrait) -->
 <AdaptiveMenu
   bind:open={exportMenuOpen}
   anchor={exportAnchorEl ?? null}
   portrait={isPortrait}
-  headline="ログ出力"
-  ariaLabel="ログ出力メニュー"
+  headline="メニュー"
+  ariaLabel="シーン・ログ出力メニュー"
   placement="bottom-end"
 >
   <MenuItem onclick={handleShareClick}>
     {#snippet start()}<Icon>share</Icon>{/snippet}
     共有
   </MenuItem>
+  {#if canManageScenePermissions && onOpenScenePermissions}
+    <MenuItem
+      onclick={() => {
+        exportMenuOpen = false;
+        onOpenScenePermissions();
+      }}
+    >
+      {#snippet start()}<Icon>admin_panel_settings</Icon>{/snippet}
+      権限設定
+    </MenuItem>
+  {/if}
   <Divider />
   <MenuItem onclick={() => triggerExport('scene', 'html')}>
     {#snippet start()}<Icon>code</Icon>{/snippet}

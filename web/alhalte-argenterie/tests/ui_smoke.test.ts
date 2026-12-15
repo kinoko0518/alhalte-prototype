@@ -1,7 +1,9 @@
 import { flushSync, mount, unmount } from 'svelte';
 import { describe, expect, it, vi } from 'vitest';
 import App from '../src/App.svelte';
+import LogComposer from '../src/components/Room/LogComposer.svelte';
 import { AlhalteApi } from '../src/lib/api';
+import type { CharacterView } from '../src/lib/types';
 
 function createMockApi(): AlhalteApi {
   const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
@@ -180,6 +182,121 @@ describe('Argenterie App routing & UI smoke tests', () => {
     rosterBtn?.click();
     await new Promise((r) => setTimeout(r, 20));
     expect(target.textContent).toContain('現在の盤面に駒を配置済み');
+
+    unmount(instance);
+    target.remove();
+  });
+
+  // Regression test for iOS Safari chat palette tap-to-apply (focusout fires with relatedTarget=null before touchend/click)
+  it('applies chat palette suggestions on iOS Safari touch sequence and remains usable after sending', async () => {
+    const sent: string[] = [];
+    const char: CharacterView = {
+      manifestId: '00000001',
+      profileStateAddr: '0000000100000001',
+      statusStateAddr: '0000000100000002',
+      secretStateAddr: '0000000100000003',
+      ownerUserIds: [],
+      name: '光天使',
+      canReadStatus: true,
+      canWriteStatus: true,
+      initiative: 12,
+      statuses: [],
+      parameters: [],
+      emotions: [],
+      memo: '',
+      refUrl: '',
+      chatPalette: [
+        'CCB<=50 【こぶし】',
+        'CCB<=65 【キック】',
+        'CCB<=70 【ライフル】',
+      ],
+    };
+
+    const target = document.createElement('div');
+    document.body.appendChild(target);
+    const instance = mount(LogComposer, {
+      target,
+      props: {
+        activeTabAddr: '0000000000000001',
+        canWriteActiveTab: true,
+        characters: [char],
+        selectedCharacterId: '00000001',
+        onSendMessage: (payload) => {
+          sent.push(payload.content);
+        },
+      },
+    });
+    flushSync();
+
+    const textarea = target.querySelector<HTMLTextAreaElement>('textarea.composer-textarea');
+    expect(textarea).not.toBeNull();
+
+    const typeText = (val: string) => {
+      textarea!.focus();
+      textarea!.dispatchEvent(new FocusEvent('focusin', { bubbles: true }));
+      textarea!.value = val;
+      textarea!.selectionStart = val.length;
+      textarea!.selectionEnd = val.length;
+      textarea!.dispatchEvent(new Event('input', { bubbles: true }));
+      flushSync();
+    };
+
+    const dispatchTouch = (el: HTMLElement, type: string, clientX: number, clientY: number) => {
+      const evt = new Event(type, { bubbles: true, cancelable: true }) as Event & {
+        touches?: Array<{ clientX: number; clientY: number }>;
+      };
+      if (type !== 'touchend') {
+        Object.defineProperty(evt, 'touches', {
+          value: [{ clientX, clientY }],
+        });
+      }
+      el.dispatchEvent(evt);
+      flushSync();
+    };
+
+    // 1. Type "CCB" -> 3 suggestions appear
+    typeText('CCB');
+    let items = target.querySelectorAll<HTMLElement>('.mention-suggestions li button');
+    expect(items.length).toBe(3);
+
+    // 2. Simulate scrolling the suggestion list (touchmove > 8px) -> should NOT apply
+    dispatchTouch(items[1], 'touchstart', 50, 100);
+    dispatchTouch(items[1], 'touchmove', 50, 130);
+    dispatchTouch(items[1], 'touchend', 50, 130);
+    expect(textarea!.value).toBe('CCB');
+
+    // 3. Simulate iOS Safari tap on "CCB<=65 【キック】":
+    //    touchstart -> focusout(relatedTarget: null) -> touchend -> delayed synthetic click
+    dispatchTouch(items[1], 'touchstart', 50, 100);
+    textarea!.dispatchEvent(
+      new FocusEvent('focusout', { bubbles: true, relatedTarget: null }),
+    );
+    flushSync();
+    // Suggestion list must still be mounted during the touch gesture!
+    expect(target.querySelector('.mention-suggestions')).not.toBeNull();
+    dispatchTouch(items[1], 'touchend', 50, 100);
+    expect(textarea!.value).toBe('CCB<=65 【キック】');
+
+    // 4. Send the message and type "CCB" again -> suggestions must reappear and apply cleanly
+    const sendBtn = target.querySelector<HTMLButtonElement>('button[aria-label="送信"]');
+    expect(sendBtn).not.toBeNull();
+    sendBtn!.click();
+    await new Promise((r) => setTimeout(r, 10));
+    flushSync();
+    expect(sent).toEqual(['CCB<=65 【キック】']);
+    expect(textarea!.value).toBe('');
+
+    typeText('CCB');
+    items = target.querySelectorAll<HTMLElement>('.mention-suggestions li button');
+    expect(items.length).toBe(3);
+
+    dispatchTouch(items[2], 'touchstart', 50, 100);
+    textarea!.dispatchEvent(
+      new FocusEvent('focusout', { bubbles: true, relatedTarget: null }),
+    );
+    flushSync();
+    dispatchTouch(items[2], 'touchend', 50, 100);
+    expect(textarea!.value).toBe('CCB<=70 【ライフル】');
 
     unmount(instance);
     target.remove();

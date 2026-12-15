@@ -2235,4 +2235,183 @@ default = 0b0110
     expect(stateStore.get('0000000100000001')?.entries.name).toBe('GM確定名');
     gmStore.dispose();
   });
+
+  // spec: ARCHITECTURE.md#権限モデル（シーン権限の事後変更: meta.auth / tabletop / local tabs）
+  it('updates scene permissions via updateSceneAuth for non-lobby scenes and lobby without breaking secret tabs or room auth', async () => {
+    const gmUid = '00000000000000000000000000000001';
+    const pl1Uid = '00000000000000000000000000000002';
+    const pl2Uid = '00000000000000000000000000000003';
+
+    const manifestStore = new Map<string, { manifest_id: string; timestamp: number; body: string }>([
+      [
+        '00000000',
+        {
+          manifest_id: '00000000',
+          timestamp: 1,
+          body: `
+[room.auth]
+default = 0b0110
+"${gmUid}" = 0b0111
+
+[room.postmask]
+default = 0b00001111
+"${gmUid}" = 0b11111111
+
+[[state]]
+binding = "argenterie.lobby.roomdata"
+ptr = 1
+[state.auth]
+default = 0b0100
+"${gmUid}" = 0b0111
+
+[[state]]
+binding = "argenterie.scene.tabletop"
+ptr = 2
+[state.auth]
+default = 0b0110
+
+[[channel]]
+binding = "argenterie.lobby.log.雑談"
+ptr = 1
+[channel.auth]
+default = 0b0110
+
+[[channel]]
+binding = "argenterie.scene.log.シーン"
+ptr = 2
+[channel.auth]
+default = 0b0110
+`,
+        },
+      ],
+      [
+        '00000001',
+        {
+          manifest_id: '00000001',
+          timestamp: 2,
+          body: `
+[meta]
+scheme = "argenterie.scene"
+name = "密談シーン"
+parents = ["00000000"]
+[meta.auth]
+default = 0b0110
+"${gmUid}" = 0b0111
+
+[[state]]
+binding = "argenterie.scene.tabletop"
+ptr = 1
+[state.auth]
+default = 0b0110
+"${gmUid}" = 0b0111
+
+[[channel]]
+binding = "argenterie.scene.log.シーン"
+ptr = 1
+[channel.auth]
+default = 0b0110
+"${gmUid}" = 0b0111
+
+[[channel]]
+binding = "argenterie.scene.log.秘匿メモ"
+ptr = 2
+[channel.auth]
+default = 0b0000
+"${gmUid}" = 0b0111
+"${pl1Uid}" = 0b0110
+"${pl2Uid}" = 0b0110
+`,
+        },
+      ],
+    ]);
+
+    const fakeApi = {
+      downloadUrl: (tin: string) => `/cellar/${tin}/download`,
+      current: async () => ({
+        user_id: gmUid,
+        username: 'gm',
+        dispname: 'GM',
+        expired_at: 2000000000,
+      }),
+      listManifests: async () => [...manifestStore.values()],
+      listRoomMembers: async () => [],
+      resolveUsers: async () => [],
+      setManifest: async (_roomId: string, manifestId: string, body: string) => {
+        manifestStore.set(manifestId, { manifest_id: manifestId, timestamp: 10, body });
+      },
+      readState: async () => ({ incrn: '0000000000000001', seq: 1, entries: {} }),
+      catchupChannel: async () => [],
+      subscribeNotify: () => () => {},
+    } as unknown as AlhalteApi;
+
+    const store = createRoomStore('AbCdEf12_', fakeApi);
+    await store.initialize();
+
+    // 1. Restrict non-lobby scene 00000001: default -> PERM_NONE, pl1 -> read/write, pl2 -> PERM_NONE
+    await store.updateSceneAuth('00000001', {
+      default: 0b0000,
+      users: {
+        [gmUid]: 0b0111,
+        [pl1Uid]: 0b0110,
+        [pl2Uid]: 0b0000,
+      },
+    });
+
+    const updatedSceneManifest = parseManifestRecord(manifestStore.get('00000001')!);
+    expect(updatedSceneManifest.metaAuth).toEqual({
+      default: 0b0000,
+      users: {
+        [gmUid]: 0b0111,
+        [pl1Uid]: 0b0110,
+        [pl2Uid]: 0b0000,
+      },
+    });
+    const sceneTabletop = updatedSceneManifest.states.find(
+      (s) => s.binding === 'argenterie.scene.tabletop',
+    );
+    expect(sceneTabletop?.auth).toEqual(updatedSceneManifest.metaAuth);
+
+    const regularTab = updatedSceneManifest.channels.find(
+      (c) => c.binding === 'argenterie.scene.log.シーン',
+    );
+    expect(regularTab?.auth).toEqual(updatedSceneManifest.metaAuth);
+
+    // Separately restricted secret tab stays default=0, keeps pl1, but propagates pl2 PERM_NONE revocation
+    const secretTab = updatedSceneManifest.channels.find(
+      (c) => c.binding === 'argenterie.scene.log.秘匿メモ',
+    );
+    expect(secretTab?.auth.default).toBe(0b0000);
+    expect(secretTab?.auth.users[pl1Uid]).toBe(0b0110);
+    expect(secretTab?.auth.users[pl2Uid]).toBe(0b0000);
+
+    // 2. Update Lobby (00000000) scene permissions -> updates tabletop + local scene tab only
+    await store.updateSceneAuth('00000000', {
+      default: 0b0100,
+      users: {
+        [gmUid]: 0b0111,
+        [pl1Uid]: 0b0110,
+      },
+    });
+
+    const updatedLobby = parseManifestRecord(manifestStore.get('00000000')!);
+    // Room-wide auth, postmask, roomdata, and global chat tab are untouched
+    expect(updatedLobby.roomAuth).toEqual({ default: 0b0110, users: { [gmUid]: 0b0111 } });
+    expect(updatedLobby.postmask).toEqual({ default: 0b00001111, users: { [gmUid]: 0b11111111 } });
+    expect(
+      updatedLobby.states.find((s) => s.binding === 'argenterie.lobby.roomdata')?.auth,
+    ).toEqual({ default: 0b0100, users: { [gmUid]: 0b0111 } });
+    expect(
+      updatedLobby.channels.find((c) => c.binding === 'argenterie.lobby.log.雑談')?.auth,
+    ).toEqual({ default: 0b0110, users: {} });
+
+    // Lobby tabletop & local scene tab are updated
+    expect(
+      updatedLobby.states.find((s) => s.binding === 'argenterie.scene.tabletop')?.auth,
+    ).toEqual({ default: 0b0100, users: { [gmUid]: 0b0111, [pl1Uid]: 0b0110 } });
+    expect(
+      updatedLobby.channels.find((c) => c.binding === 'argenterie.scene.log.シーン')?.auth,
+    ).toEqual({ default: 0b0100, users: { [gmUid]: 0b0111, [pl1Uid]: 0b0110 } });
+
+    store.dispose();
+  });
 });

@@ -31,6 +31,7 @@
   import RoomSettingsModal from './RoomSettingsModal.svelte';
   import SceneIsland from './SceneIsland.svelte';
   import SceneMetroPopover from './SceneMetroPopover.svelte';
+  import ScenePermissionsModal from './ScenePermissionsModal.svelte';
   import SceneSplitModal, { type SceneSplitConfirmPayload } from './SceneSplitModal.svelte';
   import TabletopIsland from './TabletopIsland.svelte';
 
@@ -69,6 +70,7 @@
   );
   let accountSettingsOpen = $state(false);
   let roomSettingsOpen = $state(false);
+  let scenePermissionsOpen = $state(false);
   let sceneSplitOpen = $state(false);
   let logMetroOpen = $state(false);
   let logMetroAnchorEl = $state<HTMLElement | undefined>(undefined);
@@ -511,6 +513,12 @@
     canCreateGlobalTab={store.canCreateGlobalTab}
     canUseAssets={store.canUseAssets}
     canSplitScene={store.canSplitScene}
+    canManageScenePermissions={Boolean(
+      store.activeScene &&
+        (store.activeScene.isLobby
+          ? store.isRoomOwner
+          : store.canWriteRoom && store.canOwnManifest(store.activeScene.manifestId)),
+    )}
     downloadUrl={(tin) => api.downloadUrl(tin)}
     bind:replyToHead
     bind:pendingAttachments
@@ -531,6 +539,9 @@
     onAttachFile={() => openAssetPicker('attachment', 'all')}
     onOpenSceneSplit={() => {
       sceneSplitOpen = true;
+    }}
+    onOpenScenePermissions={() => {
+      scenePermissionsOpen = true;
     }}
     onRenameScene={async (nextName) => {
       if (!store.activeSceneId) return;
@@ -584,6 +595,16 @@
     {api}
     onClose={() => {
       roomSettingsOpen = false;
+    }}
+  />
+
+  <ScenePermissionsModal
+    bind:open={scenePermissionsOpen}
+    {store}
+    {api}
+    sceneManifestId={store.activeSceneId}
+    onClose={() => {
+      scenePermissionsOpen = false;
     }}
   />
 

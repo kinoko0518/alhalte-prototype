@@ -1602,6 +1602,79 @@ export function createRoomStore(roomId: string, api: AlhalteApi) {
     });
   }
 
+  async function updateSceneAuth(sceneManifestId: string, nextAuth: AuthMap): Promise<void> {
+    const targetId = formatManifestId(sceneManifestId);
+    const manifest = manifests.find((m) => m.manifestId === targetId);
+    if (!manifest) throw new Error(`Manifest ${targetId} not found`);
+
+    const normalizedUsers: Record<string, number> = {};
+    for (const [uid, bits] of Object.entries(nextAuth.users)) {
+      const norm = uid.trim().toLowerCase();
+      if (norm) normalizedUsers[norm] = bits & PERM_ALL;
+    }
+    const cleanAuth: AuthMap = {
+      default: nextAuth.default & PERM_ALL,
+      users: normalizedUsers,
+    };
+
+    const isRoot = targetId === ROOT_MANIFEST_ID;
+    const prevTabletop = manifest.states.find((s) => s.binding === BINDING_SCENE_TABLETOP);
+    const prevSceneDefault = isRoot
+      ? (prevTabletop?.auth.default ?? PERM_READ_WRITE)
+      : (manifest.metaAuth?.default ?? prevTabletop?.auth.default ?? PERM_READ_WRITE);
+
+    const cloneAuth = (): AuthMap => ({
+      default: cleanAuth.default,
+      users: { ...cleanAuth.users },
+    });
+
+    const nextStates = manifest.states.map((s) =>
+      s.binding === BINDING_SCENE_TABLETOP
+        ? { binding: s.binding, ptr: s.ptr, auth: cloneAuth() }
+        : { binding: s.binding, ptr: s.ptr, auth: s.auth },
+    );
+
+    const nextChannels = manifest.channels.map((c) => {
+      if (!c.binding.startsWith(BINDING_SCENE_LOG_PREFIX)) {
+        return { binding: c.binding, ptr: c.ptr, auth: c.auth };
+      }
+      // Keep separately restricted secret local tabs untouched except when revoking a user's access
+      if (c.auth.default !== prevSceneDefault) {
+        const patchedUsers = { ...c.auth.users };
+        for (const [uid, bits] of Object.entries(cleanAuth.users)) {
+          if (bits === PERM_NONE) {
+            patchedUsers[uid] = PERM_NONE;
+          }
+        }
+        return {
+          binding: c.binding,
+          ptr: c.ptr,
+          auth: { default: c.auth.default, users: patchedUsers },
+        };
+      }
+      return { binding: c.binding, ptr: c.ptr, auth: cloneAuth() };
+    });
+
+    if (isRoot) {
+      await persistManifestFrom(manifest, {
+        states: nextStates,
+        channels: nextChannels,
+      });
+      return;
+    }
+
+    await persistManifestFrom(manifest, {
+      meta: {
+        scheme: manifest.scheme ?? SCHEME_SCENE,
+        parents: manifest.parents,
+        extra: manifest.extraMeta,
+        auth: cloneAuth(),
+      },
+      states: nextStates,
+      channels: nextChannels,
+    });
+  }
+
   async function setUserRole(userId: string, preset: RoomRolePreset): Promise<void> {
     const root = rootManifest;
     if (!root) throw new Error('Root manifest 0 is not loaded');
@@ -2150,6 +2223,7 @@ export function createRoomStore(roomId: string, api: AlhalteApi) {
     updateCharacterStatus,
     deleteCharacter,
     updateRoomAuth,
+    updateSceneAuth,
     setUserRole,
     createTab,
     addPanel,
