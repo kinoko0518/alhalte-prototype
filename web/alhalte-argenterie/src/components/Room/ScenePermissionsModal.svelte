@@ -23,7 +23,7 @@
     formatManifestId,
   } from '../../lib/roomAuth';
   import type { RoomStore } from '../../lib/roomStore.svelte';
-  import type { AuthMap, UserProfile } from '../../lib/types';
+  import type { AuthMap, ParsedManifest, UserProfile } from '../../lib/types';
   import AdaptiveMenu from '../ui/AdaptiveMenu.svelte';
   import UserLookupDialog from './UserLookupDialog.svelte';
 
@@ -62,6 +62,69 @@
     return 'none';
   }
 
+  function cloneAuthMap(src: AuthMap): AuthMap {
+    return {
+      default: src.default & PERM_ALL,
+      users: { ...src.users },
+    };
+  }
+
+  /**
+   * Computes the effective scene permission map from a manifest.
+   * For secret scenes created via splitScenes(), `[meta.auth]` may grant `PERM_READ`
+   * while `tabletop` grants `PERM_READ_WRITE`, so we combine ownership from `meta.auth`
+   * with read/write bits from `tabletop.auth`.
+   */
+  function extractEffectiveSceneAuth(
+    manifest: ParsedManifest | undefined,
+    isLobby: boolean,
+  ): AuthMap {
+    if (!manifest) return { default: PERM_READ_WRITE, users: {} };
+    const tabletopAuth = manifest.states.find(
+      (s) => s.binding === BINDING_SCENE_TABLETOP,
+    )?.auth;
+    if (isLobby) {
+      return cloneAuthMap(tabletopAuth ?? { default: PERM_READ_WRITE, users: {} });
+    }
+    const metaAuth = manifest.metaAuth;
+    if (!metaAuth) {
+      return cloneAuthMap(tabletopAuth ?? { default: PERM_READ_WRITE, users: {} });
+    }
+    if (!tabletopAuth) {
+      return cloneAuthMap(metaAuth);
+    }
+
+    const defaultBits =
+      (metaAuth.default & PERM_OWNERSHIP) !== 0
+        ? PERM_ALL
+        : tabletopAuth.default & PERM_ALL;
+
+    const uids = new Set<string>([
+      ...Object.keys(metaAuth.users),
+      ...Object.keys(tabletopAuth.users),
+    ]);
+    const users: Record<string, number> = {};
+    for (const uid of uids) {
+      const mBits = metaAuth.users[uid];
+      const tBits = tabletopAuth.users[uid];
+      if (mBits !== undefined && (mBits & PERM_OWNERSHIP) !== 0) {
+        users[uid] = PERM_ALL;
+      } else if (tBits !== undefined) {
+        users[uid] = tBits & PERM_ALL;
+      } else if (mBits !== undefined) {
+        users[uid] = mBits & PERM_ALL;
+      }
+    }
+    return { default: defaultBits, users };
+  }
+
+  function serializeAuthForCompare(auth: AuthMap): string {
+    const sortedUsers = Object.keys(auth.users)
+      .sort()
+      .map((uid) => `${uid}:${auth.users[uid] & PERM_ALL}`);
+    return `${auth.default & PERM_ALL}|${sortedUsers.join(',')}`;
+  }
+
   let { open = $bindable(false), store, api, sceneManifestId, onClose }: Props = $props();
 
   let busy = $state(false);
@@ -72,32 +135,50 @@
   let roleMenuOpen = $state(false);
   let addUserDialogOpen = $state(false);
 
+  // Local draft state flushed atomically when the user clicks "確定"
+  let draftAuth = $state<AuthMap>({ default: PERM_READ_WRITE, users: {} });
+  let initialAuthSignature = $state('');
+  let loadedForKey = $state<string | null>(null);
+
   const normSceneId = $derived(formatManifestId(sceneManifestId));
   const isLobby = $derived(normSceneId === ROOT_MANIFEST_ID);
   const sceneView = $derived(store.scenes.find((s) => s.manifestId === normSceneId));
   const sceneManifest = $derived(store.manifests.find((m) => m.manifestId === normSceneId));
 
-  const authMap = $derived.by<AuthMap>(() => {
-    if (!sceneManifest) return { default: PERM_READ_WRITE, users: {} };
-    const tabletopAuth = sceneManifest.states.find(
-      (s) => s.binding === BINDING_SCENE_TABLETOP,
-    )?.auth;
-    if (isLobby) {
-      return tabletopAuth ?? { default: PERM_READ_WRITE, users: {} };
+  const serverAuthMap = $derived.by<AuthMap>(() =>
+    extractEffectiveSceneAuth(sceneManifest, isLobby),
+  );
+
+  // Snapshot server auth into local draft whenever the modal opens or target scene changes
+  $effect(() => {
+    if (!open) {
+      loadedForKey = null;
+      roleMenuOpen = false;
+      addUserDialogOpen = false;
+      return;
     }
-    return sceneManifest.metaAuth ?? tabletopAuth ?? { default: PERM_READ_WRITE, users: {} };
+    const key = `${normSceneId}:${sceneManifest?.manifestId ?? ''}`;
+    if (loadedForKey !== key) {
+      loadedForKey = key;
+      const snap = cloneAuthMap(serverAuthMap);
+      draftAuth = snap;
+      initialAuthSignature = serializeAuthForCompare(snap);
+      errorMessage = null;
+      void store.refreshRoomMembers?.();
+    }
   });
 
-  const defaultPreset = $derived(bitsToPreset(authMap.default));
+  const defaultPreset = $derived(bitsToPreset(draftAuth.default));
+  const isDirty = $derived(serializeAuthForCompare(draftAuth) !== initialAuthSignature);
 
   const userEntries = $derived.by(() => {
     const uids = new Set<string>([
-      ...Object.keys(authMap.users),
+      ...Object.keys(draftAuth.users),
       ...(store.roomMembers ?? []).map((m) => m.user_id.toLowerCase()),
     ]);
     return [...uids].sort().map((uid) => {
-      const hasOverride = uid in authMap.users;
-      const bits = authMap.users[uid] ?? authMap.default;
+      const hasOverride = uid in draftAuth.users;
+      const bits = draftAuth.users[uid] ?? draftAuth.default;
       const preset: ScenePermDisplay = hasOverride ? bitsToPreset(bits) : 'scene_default';
       const isOwner = hasOverride && (bits & PERM_OWNERSHIP) !== 0;
       const profile = store.userProfiles[uid];
@@ -119,12 +200,6 @@
 
   $effect(() => {
     if (!open) return;
-    errorMessage = null;
-    void store.refreshRoomMembers?.();
-  });
-
-  $effect(() => {
-    if (!open) return;
     void store.resolveUserProfiles(userEntries.map((u) => u.userId));
   });
 
@@ -134,32 +209,21 @@
     roleMenuOpen = true;
   }
 
-  async function saveAuth(next: AuthMap): Promise<void> {
-    busy = true;
-    errorMessage = null;
-    try {
-      await store.updateSceneAuth(normSceneId, next);
-    } catch (err) {
-      errorMessage = err instanceof Error ? err.message : 'シーン権限の更新に失敗しました';
-    } finally {
-      busy = false;
-    }
-  }
-
-  async function handleSelectPreset(preset: ScenePermPreset): Promise<void> {
+  function handleSelectPreset(preset: ScenePermPreset): void {
     roleMenuOpen = false;
     if (!activeTarget) return;
+    errorMessage = null;
 
     const bits = PRESET_BITS[preset];
     if (activeTarget === DEFAULT_TARGET) {
-      const nextUsers = { ...authMap.users };
+      const nextUsers = { ...draftAuth.users };
       if (!isLobby) {
         const hasAnyOwner = Object.values(nextUsers).some((v) => (v & PERM_OWNERSHIP) !== 0);
         if (!hasAnyOwner && store.currentUserId) {
           nextUsers[store.currentUserId.toLowerCase()] = PERM_ALL;
         }
       }
-      await saveAuth({ default: bits, users: nextUsers });
+      draftAuth = { default: bits, users: nextUsers };
       return;
     }
 
@@ -169,22 +233,23 @@
       errorMessage = 'シーンの管理者を0人にすることはできません';
       return;
     }
-    await saveAuth({
-      default: authMap.default,
-      users: { ...authMap.users, [uid]: bits },
-    });
+    draftAuth = {
+      default: draftAuth.default,
+      users: { ...draftAuth.users, [uid]: bits },
+    };
   }
 
-  async function handleResetUserToDefault(userId: string): Promise<void> {
+  function handleResetUserToDefault(userId: string): void {
     roleMenuOpen = false;
+    errorMessage = null;
     const target = userEntries.find((u) => u.userId === userId);
     if (!isLobby && target?.isOwner && explicitOwnerCount <= 1) {
       errorMessage = '最後のシーン管理者の個別設定は解除できません';
       return;
     }
-    const nextUsers = { ...authMap.users };
+    const nextUsers = { ...draftAuth.users };
     delete nextUsers[userId];
-    await saveAuth({ default: authMap.default, users: nextUsers });
+    draftAuth = { default: draftAuth.default, users: nextUsers };
   }
 
   const activePreset = $derived.by<ScenePermDisplay | null>(() => {
@@ -197,18 +262,56 @@
     addUserDialogOpen = true;
   }
 
-  async function confirmAddUser(profile: UserProfile): Promise<void> {
+  function confirmAddUser(profile: UserProfile): void {
     store.rememberUserProfile(profile);
     const uid = profile.user_id.toLowerCase();
-    await saveAuth({
-      default: authMap.default,
-      users: { ...authMap.users, [uid]: PERM_READ_WRITE },
-    });
+    errorMessage = null;
+    draftAuth = {
+      default: draftAuth.default,
+      users: { ...draftAuth.users, [uid]: PERM_READ_WRITE },
+    };
   }
 
-  function closeModal(): void {
+  function handleCancel(): void {
+    if (busy) return;
     open = false;
     onClose?.();
+  }
+
+  async function handleConfirm(): Promise<void> {
+    if (busy) return;
+    if (!isDirty) {
+      open = false;
+      onClose?.();
+      return;
+    }
+
+    const payload = cloneAuthMap(draftAuth);
+    if (!isLobby) {
+      const hasAnyOwner =
+        (payload.default & PERM_OWNERSHIP) !== 0 ||
+        Object.values(payload.users).some((v) => (v & PERM_OWNERSHIP) !== 0);
+      if (!hasAnyOwner) {
+        if (store.currentUserId) {
+          payload.users[store.currentUserId.toLowerCase()] = PERM_ALL;
+        } else {
+          errorMessage = 'シーンの管理者を0人にすることはできません';
+          return;
+        }
+      }
+    }
+
+    busy = true;
+    errorMessage = null;
+    try {
+      await store.updateSceneAuth(normSceneId, payload);
+      open = false;
+      onClose?.();
+    } catch (err) {
+      errorMessage = err instanceof Error ? err.message : 'シーン権限の更新に失敗しました';
+    } finally {
+      busy = false;
+    }
   }
 </script>
 
@@ -325,7 +428,12 @@
   </div>
 
   {#snippet actions()}
-    <Button type="button" variant="filled" onclick={closeModal}>閉じる</Button>
+    <Button type="button" variant="outlined" disabled={busy} onclick={handleCancel}>
+      キャンセル
+    </Button>
+    <Button type="button" variant="filled" disabled={busy || !isDirty} onclick={handleConfirm}>
+      確定
+    </Button>
   {/snippet}
 
   <!-- Shared permission selector menu inside Dialog so showModal() does not mark it inert -->

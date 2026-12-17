@@ -2215,6 +2215,7 @@ export function createRoomStore(roomId: string, api: AlhalteApi) {
     get effectiveRole() {
       return effectiveRole;
     },
+    canOwnManifest,
     canEditCharacter,
     canDeleteCharacter,
     initialize,

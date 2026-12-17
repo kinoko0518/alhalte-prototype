@@ -301,4 +301,225 @@ describe('Argenterie App routing & UI smoke tests', () => {
     unmount(instance);
     target.remove();
   });
+
+  // Regression test: switching to a non-lobby scene must not throw (canOwnManifest exported),
+  // must show the active scene's permissions (not Lobby), and must batch-flush on 確定.
+  it('opens ScenePermissionsModal for the active non-lobby scene and batch-flushes on confirm', async () => {
+    const gmUid = '11111111111111111111111111111111';
+    const plUid = '22222222222222222222222222222222';
+    const manifestSetCalls: Array<{ manifestId: string; body: string }> = [];
+
+    const manifestsMap = new Map<string, { manifest_id: string; timestamp: number; body: string }>([
+      [
+        '00000000',
+        {
+          manifest_id: '00000000',
+          timestamp: 100,
+          body: [
+            '[room.auth]',
+            'default = 0b0110',
+            `"${gmUid}" = 0b0111`,
+            '[room.postmask]',
+            'default = 0b00001111',
+            `"${gmUid}" = 0b11111111`,
+            '[[state]]',
+            'binding = "argenterie.lobby.roomdata"',
+            'ptr = 1',
+            '[state.auth]',
+            'default = 0b0110',
+            '[[state]]',
+            'binding = "argenterie.scene.tabletop"',
+            'ptr = 2',
+            '[state.auth]',
+            'default = 0b0110',
+            '[[channel]]',
+            'binding = "argenterie.scene.log.シーン"',
+            'ptr = 1',
+            '[channel.auth]',
+            'default = 0b0110',
+          ].join('\n'),
+        },
+      ],
+      [
+        '00000001',
+        {
+          manifest_id: '00000001',
+          timestamp: 110,
+          body: [
+            '[meta]',
+            'scheme = "argenterie.scene"',
+            'parents = ["00000000"]',
+            '[meta.auth]',
+            'default = 0b0000',
+            `"${gmUid}" = 0b0111`,
+            `"${plUid}" = 0b0100`,
+            '[[state]]',
+            'binding = "argenterie.scene.tabletop"',
+            'ptr = 1',
+            '[state.auth]',
+            'default = 0b0000',
+            `"${gmUid}" = 0b0111`,
+            `"${plUid}" = 0b0110`,
+            '[[channel]]',
+            'binding = "argenterie.scene.log.シーン"',
+            'ptr = 1',
+            '[channel.auth]',
+            'default = 0b0000',
+            `"${gmUid}" = 0b0111`,
+            `"${plUid}" = 0b0110`,
+          ].join('\n'),
+        },
+      ],
+    ]);
+
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url.endsWith('/maitre-d/current')) {
+        return new Response(
+          `user_id = "${gmUid}"\nusername = "gm"\ndispname = "GM"\nexpired_at = 2000000000\n`,
+          { status: 200, headers: { 'Content-Type': 'application/toml' } },
+        );
+      }
+      if (url.endsWith('/maitre-d/users')) {
+        return new Response(
+          `[[users]]\nuser_id = "${gmUid}"\nusername = "gm"\ndispname = "GM"\n[[users]]\nuser_id = "${plUid}"\nusername = "pl"\ndispname = "PL太郎"\n`,
+          { status: 200, headers: { 'Content-Type': 'application/toml' } },
+        );
+      }
+      if (url.includes('/members')) {
+        return new Response(
+          `[[members]]\nuser_id = "${gmUid}"\nactive = true\n[[members]]\nuser_id = "${plUid}"\nactive = true\n`,
+          { status: 200, headers: { 'Content-Type': 'application/toml' } },
+        );
+      }
+      if (url.includes('/manifest/list')) {
+        const blocks = [...manifestsMap.values()].map(
+          (m) =>
+            `[[manifests]]\nmanifest_id = "${m.manifest_id}"\ntimestamp = ${m.timestamp}\nbody = """\n${m.body}\n"""`,
+        );
+        return new Response(blocks.join('\n\n'), {
+          status: 200,
+          headers: { 'Content-Type': 'application/toml' },
+        });
+      }
+      const setMatch = /\/manifest\/([0-9a-f]{8})\/set$/.exec(url);
+      if (setMatch) {
+        const body = String(init?.body ?? '');
+        manifestSetCalls.push({ manifestId: setMatch[1], body });
+        manifestsMap.set(setMatch[1], { manifest_id: setMatch[1], timestamp: 200, body });
+        return new Response('', { status: 200 });
+      }
+      if (url.includes('/state/0000000000000002/read')) {
+        return new Response('incrn = "0000000000000001"\nseq = 1\n[entries]\nname = "ロビー"\n', {
+          status: 200,
+          headers: { 'Content-Type': 'application/toml' },
+        });
+      }
+      if (url.includes('/state/0000000100000001/read')) {
+        return new Response('incrn = "0000000000000002"\nseq = 1\n[entries]\nname = "密談シーン"\n', {
+          status: 200,
+          headers: { 'Content-Type': 'application/toml' },
+        });
+      }
+      if (url.includes('/state/') && url.endsWith('/read')) {
+        return new Response('incrn = "0000000000000001"\nseq = 1\n[entries]\n', {
+          status: 200,
+          headers: { 'Content-Type': 'application/toml' },
+        });
+      }
+      return new Response('', { status: 200, headers: { 'Content-Type': 'application/toml' } });
+    });
+
+    const target = document.createElement('div');
+    document.body.appendChild(target);
+    const api = new AlhalteApi({
+      baseUrl: 'https://vtt.example',
+      fetchImpl: fetchMock as unknown as typeof fetch,
+    });
+    api.subscribeNotify = () => () => {};
+    const instance = mount(App, {
+      target,
+      props: {
+        initialPath: '/banquette/AbCdEf12_',
+        api,
+      },
+    });
+    flushSync();
+    await new Promise((r) => setTimeout(r, 80));
+    flushSync();
+
+    // Switch to non-lobby scene "密談シーン" via SceneMetroPopover
+    const metroBtn = target.querySelector<HTMLButtonElement>('button[aria-label="シーンメトロ"]');
+    expect(metroBtn).not.toBeNull();
+    metroBtn!.click();
+    await new Promise((r) => setTimeout(r, 40));
+    flushSync();
+
+    const secretSceneRow = target.querySelector<HTMLButtonElement>(
+      'button[aria-label="密談シーン"]',
+    );
+    expect(secretSceneRow).not.toBeNull();
+    secretSceneRow!.click();
+    await new Promise((r) => setTimeout(r, 40));
+    flushSync();
+
+    // Open LogPanel 3-dot menu and click "権限設定"
+    const menuBtn = target.querySelector<HTMLButtonElement>('button[aria-label="ログ出力メニュー"]');
+    expect(menuBtn).not.toBeNull();
+    menuBtn!.click();
+    await new Promise((r) => setTimeout(r, 20));
+    flushSync();
+
+    const permItem = [...target.querySelectorAll<HTMLElement>('[role="menuitem"]')].find((el) =>
+      el.textContent?.includes('権限設定'),
+    );
+    expect(permItem).not.toBeNull();
+    permItem!.click();
+    await new Promise((r) => setTimeout(r, 40));
+    flushSync();
+
+    const dialog = target.querySelector<HTMLDialogElement>('dialog.scene-permissions-dialog');
+    expect(dialog).not.toBeNull();
+    // Must display active non-lobby scene's title, NOT Lobby!
+    expect(dialog!.textContent).toContain('密談シーン の権限設定');
+    expect(dialog!.textContent).not.toContain('ロビーの盤面・シーンタブの権限を設定します');
+    // Invited secret-scene PL with tabletop=rw & meta=r must display as "参加"
+    expect(dialog!.textContent).toContain('PL太郎');
+    expect(dialog!.textContent).toContain('参加');
+
+    // Change default permission from "非公開" -> "閲覧のみ" in draft
+    const defaultBtn = [...dialog!.querySelectorAll<HTMLButtonElement>('button')].find((b) =>
+      b.textContent?.includes('非公開'),
+    );
+    expect(defaultBtn).not.toBeNull();
+    defaultBtn!.click();
+    flushSync();
+
+    const readOnlyItem = [...dialog!.querySelectorAll<HTMLElement>('[role="menuitemradio"]')].find(
+      (el) => el.textContent?.includes('閲覧のみ'),
+    );
+    expect(readOnlyItem).not.toBeNull();
+    readOnlyItem!.click();
+    flushSync();
+
+    // Must NOT have flushed to server yet (batch mode)
+    expect(manifestSetCalls).toHaveLength(0);
+
+    // Click "確定" -> flushes ONCE for manifest 00000001
+    const confirmBtn = [...dialog!.querySelectorAll<HTMLButtonElement>('button')].find(
+      (b) => b.textContent?.trim() === '確定',
+    );
+    expect(confirmBtn).not.toBeNull();
+    expect(confirmBtn!.disabled).toBe(false);
+    confirmBtn!.click();
+    await new Promise((r) => setTimeout(r, 40));
+    flushSync();
+
+    expect(manifestSetCalls).toHaveLength(1);
+    expect(manifestSetCalls[0].manifestId).toBe('00000001');
+    expect(manifestSetCalls[0].body).toContain('default = 4');
+
+    unmount(instance);
+    target.remove();
+  });
 });
