@@ -3,7 +3,7 @@ import logContentCss from '../styles/log-content.css?raw';
 import type { AlhalteApi } from './api';
 import { collectActiveMaterialYouTokens } from './materialYou';
 import { buildMetroGraph, renderGenerastHtml, type MetroGraph } from './orfevre';
-import { resolveCharacterIconUrl, resolveInitial } from './resolvers';
+import { resolveAssetUrl, resolveCharacterIconUrl } from './resolvers';
 import { ROOT_MANIFEST_ID, formatManifestId } from './roomAuth';
 import { getScenePieceCharacterIds } from './roomParsers';
 import type { CharacterView, ChatMessage, LogTabRef, SceneView } from './types';
@@ -122,11 +122,14 @@ function formatExportTimestamp(ts: number): string {
   return exportTimeFormatter.format(new Date(ms));
 }
 
-function renderAvatarHtml(speaker: string, iconUrl: string): string {
+const ALHALTE_MARK_SVG =
+  '<svg class="alht-avatar-mark" viewBox="0 0 100 100" fill="currentColor" aria-hidden="true"><path d="M50 7L14 91c-1 3 1 5 4 5h22c2 0 3-1 3-3V72c0-7 5-12 11-12s11 5 11 12v21c0 2 1 3 3 3h22c3 0 5-2 4-5L50 7z"/></svg>';
+
+function renderAvatarHtml(_speaker: string, iconUrl: string): string {
   if (iconUrl && isSafeImageUrl(iconUrl)) {
     return `<div class="message-avatar" aria-hidden="true"><img src="${escapeHtml(iconUrl.trim())}" alt=""></div>`;
   }
-  return `<div class="message-avatar" aria-hidden="true"><span>${escapeHtml(resolveInitial(speaker))}</span></div>`;
+  return `<div class="message-avatar" aria-hidden="true">${ALHALTE_MARK_SVG}</div>`;
 }
 
 function buildThemeRootCss(): string {
@@ -274,6 +277,7 @@ function toResolvedMessageTomlEntry(m: ChatMessage): Record<string, unknown> {
     speaker: m.speaker,
     content: m.content,
   };
+  if (m.icon !== undefined) entry.icon = m.icon;
   if (m.emotion) entry.emotion = m.emotion;
   if (m.replyTo) entry.reply_to = m.replyTo;
   if (m.attachments.length > 0) entry.attachments = m.attachments;
@@ -329,7 +333,14 @@ export async function exportRoomOrSceneLog(
             (m.characterId ? ctx.characters.find((c) => c.manifestId === m.characterId) : undefined) ??
             ctx.characters.find((c) => sceneCharSet.has(c.manifestId) && c.name === m.speaker) ??
             ctx.characters.find((c) => c.name === m.speaker);
-          const iconUrl = matchedChar ? resolveCharacterIconUrl(matchedChar, ctx.api) : '';
+          const iconUrl =
+            m.icon !== undefined
+              ? m.icon
+                ? resolveAssetUrl(m.icon, ctx.api)
+                : ''
+              : matchedChar
+                ? resolveCharacterIconUrl(matchedChar, ctx.api)
+                : '';
           const bodyHtml =
             m.renderedHtml ||
             (m.ast.length > 0 ? await renderGenerastHtml(m.ast) : escapeHtml(m.content));

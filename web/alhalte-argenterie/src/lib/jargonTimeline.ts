@@ -361,7 +361,7 @@ export async function resolveChannelTimeline(
         ctx.isRoomOwner;
       if (!canMod) continue;
       orig.entropy = item.raw.entropy;
-      orig.msgTbl = item.msgTbl;
+      orig.msgTbl = { ...orig.msgTbl, ...item.msgTbl };
       orig.locks = collectLocks(item.snapRefs);
       orig.edited = true;
     } else if (item.op === 'delete' && item.target) {
@@ -476,6 +476,9 @@ export async function resolveChannelTimeline(
           ? jargonAttrs['staging.diceroll']
           : undefined;
 
+    const lockedIcon =
+      typeof e.msgTbl.icon === 'string' ? e.msgTbl.icon : undefined;
+
     resolved.push({
       head: e.head,
       seq: e.seq,
@@ -484,6 +487,7 @@ export async function resolveChannelTimeline(
       userId: e.userId,
       ...(charId ? { characterId: charId } : {}),
       speaker,
+      ...(lockedIcon !== undefined ? { icon: lockedIcon } : {}),
       emotion: typeof e.msgTbl.emotion === 'string' ? e.msgTbl.emotion : undefined,
       content,
       ast,

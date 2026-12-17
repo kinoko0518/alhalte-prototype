@@ -340,6 +340,23 @@
     }
   }
 
+  function handleDownload(tin: OwnedTin): void {
+    contextMenuOpen = false;
+    contextTin = null;
+    const parsed = parseTinMeta(tin.meta);
+    const filename =
+      parsed.filename?.trim() ||
+      tinMetaMap[tin.tin_id]?.fileName?.trim() ||
+      tin.tin_id.slice(0, 16);
+    const url = api.downloadUrl(tin.tin_id, { filename, download: true });
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+  }
+
   async function handleAbandon(tinId: string): Promise<void> {
     contextMenuOpen = false;
     contextTin = null;
@@ -493,6 +510,18 @@
 
 {#snippet contextActions()}
   {#if contextTin}
+    <MenuItem
+      onclick={() => {
+        if (contextTin) {
+          handleDownload(contextTin);
+        }
+      }}
+    >
+      {#snippet start()}
+        <Icon>download</Icon>
+      {/snippet}
+      ダウンロード
+    </MenuItem>
     <MenuItem
       onclick={() => {
         if (contextTin) {

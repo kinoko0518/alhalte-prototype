@@ -7,7 +7,6 @@
     resolveAssetUrl,
     resolveCharacterIconUrl,
     resolveCharacterPictureUrl,
-    resolveInitial,
   } from '../../lib/resolvers';
   import {
     DEFAULT_BGI_LONG_EDGE,
@@ -22,6 +21,7 @@
   import { usePortrait, useVisualViewport } from '../../utils/viewport.svelte';
   import AccountSettingsDialog from '../Home/AccountSettingsDialog.svelte';
   import AdaptiveMenu from '../ui/AdaptiveMenu.svelte';
+  import EntityAvatar from '../ui/EntityAvatar.svelte';
   import AssetPickerModal from './AssetPickerModal.svelte';
   import CharacterEditModal from './CharacterEditModal.svelte';
   import CharacterIsland from './CharacterIsland.svelte';
@@ -231,7 +231,14 @@
           },
         ]);
       } else if (target === 'attachment') {
-        pendingAttachments = [...pendingAttachments, tinId];
+        const cleanName = fileName?.trim() || attachmentNames[tinId] || '';
+        const cleanMime = mimeType?.trim() || '';
+        const encoded = cleanName
+          ? cleanMime
+            ? `${tinId}|${cleanName}|${cleanMime}`
+            : `${tinId}|${cleanName}`
+          : tinId;
+        pendingAttachments = [...pendingAttachments, encoded];
       }
     } catch (err) {
       showToast(err instanceof Error ? err.message : String(err));
@@ -395,6 +402,7 @@
       bind:scale
       bind:panX
       bind:panY
+      onFeedback={showToast}
     />
 
     <NovelLayer
@@ -682,11 +690,9 @@
               supportingText={isPlaced ? '現在の盤面に駒を配置済み' : '現在の盤面には未配置'}
             >
               {#snippet avatar()}
-                {#if iconUrl}
-                  <img class="roster-avatar-img" src={iconUrl} alt={char.name} />
-                {:else}
-                  {resolveInitial(char.name)}
-                {/if}
+                <span class="roster-avatar-slot">
+                  <EntityAvatar src={iconUrl} alt={char.name} />
+                </span>
               {/snippet}
               {char.name}
               {#snippet end()}
@@ -891,11 +897,11 @@
     gap: 0.25rem;
   }
 
-  .roster-avatar-img {
+  .roster-avatar-slot {
     width: 100%;
     height: 100%;
-    object-fit: cover;
-    display: block;
+    border-radius: var(--np-shape-corner-full);
+    display: inline-flex;
   }
 
   .empty-hint {

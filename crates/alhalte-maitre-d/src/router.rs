@@ -19,7 +19,7 @@ use axum::routing::{delete, get, post, put};
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
 use jiff::Timestamp;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 use crate::MaitreD;
 use crate::auth::{
@@ -688,24 +688,155 @@ async fn handle_cellar_abandon(
     Ok(StatusCode::NO_CONTENT.into_response())
 }
 
+#[derive(Debug, Default, Deserialize)]
+struct CellarDownloadQuery {
+    filename: Option<String>,
+    download: Option<String>,
+}
+
+fn sanitize_download_filename(raw: &str) -> Option<String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    let cleaned: String = trimmed
+        .chars()
+        .filter(|c| !c.is_control() && *c != '/' && *c != '\\')
+        .collect();
+    let cleaned = cleaned.trim().trim_matches('.');
+    if cleaned.is_empty() {
+        None
+    } else {
+        Some(cleaned.chars().take(180).collect())
+    }
+}
+
+fn ext_from_mimetype(mime: &str) -> &'static str {
+    match mime.trim().to_ascii_lowercase().as_str() {
+        "image/png" => ".png",
+        "image/jpeg" | "image/jpg" => ".jpg",
+        "image/webp" => ".webp",
+        "image/gif" => ".gif",
+        "image/avif" => ".avif",
+        "image/svg+xml" => ".svg",
+        "audio/mpeg" | "audio/mp3" => ".mp3",
+        "audio/ogg" => ".ogg",
+        "audio/opus" => ".opus",
+        "audio/wav" | "audio/x-wav" => ".wav",
+        "audio/flac" => ".flac",
+        "audio/mp4" | "audio/m4a" | "audio/aac" => ".m4a",
+        "video/mp4" => ".mp4",
+        "video/webm" => ".webm",
+        "application/pdf" => ".pdf",
+        "application/zip" => ".zip",
+        "text/plain" => ".txt",
+        _ => "",
+    }
+}
+
+fn extract_meta_filename_and_mime(meta_toml: &str) -> (Option<String>, Option<String>) {
+    let Ok(val) = toml::from_str::<toml::Value>(meta_toml) else {
+        return (None, None);
+    };
+    let filename = val
+        .get("filename")
+        .and_then(|v| v.as_str())
+        .and_then(sanitize_download_filename);
+    let mimetype = val
+        .get("mimetype")
+        .and_then(|v| v.as_str())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_owned);
+    (filename, mimetype)
+}
+
+fn format_content_disposition(attachment: bool, filename: &str) -> HeaderValue {
+    let disp = if attachment { "attachment" } else { "inline" };
+    let ascii_fallback: String = filename
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_' | ' ') {
+                c
+            } else {
+                '_'
+            }
+        })
+        .collect();
+    let ascii_fallback = if ascii_fallback.trim().is_empty() {
+        "file".to_owned()
+    } else {
+        ascii_fallback
+    };
+    let mut encoded = String::with_capacity(filename.len() * 3);
+    for byte in filename.as_bytes() {
+        let is_attr_char = byte.is_ascii_alphanumeric()
+            || matches!(
+                byte,
+                b'!' | b'#' | b'$' | b'&' | b'+' | b'-' | b'.' | b'^' | b'_' | b'`' | b'|' | b'~'
+            );
+        if is_attr_char {
+            encoded.push(*byte as char);
+        } else {
+            encoded.push_str(&format!("%{byte:02X}"));
+        }
+    }
+    let header_str = format!("{disp}; filename=\"{ascii_fallback}\"; filename*=UTF-8''{encoded}");
+    HeaderValue::from_str(&header_str)
+        .unwrap_or_else(|_| HeaderValue::from_static("inline; filename=\"file\""))
+}
+
 async fn handle_cellar_download(
     State(state): State<MaitreD>,
     headers: HeaderMap,
     Path(hex): Path<String>,
+    Query(query): Query<CellarDownloadQuery>,
 ) -> Result<Response, MaitreDError> {
     let policy = state.cellar().config().asset_policy;
-    if policy == AccessPolicy::Private {
-        let _ = require_session(&state, &headers)?;
+    let session = optional_session(&state, &headers)?;
+    if policy == AccessPolicy::Private && session.is_none() {
+        return Err(MaitreDError::Unauthorized);
     }
 
     let tin_id: TinId = parse_hex_id(&hex, "tin_id")?;
     let bytes = state.cellar().download(tin_id)?;
-    let cache_control = match policy {
-        AccessPolicy::Public => "public, max-age=31536000, immutable",
-        AccessPolicy::Private => "private, max-age=31536000, immutable",
+
+    let meta_opt = state
+        .cellar()
+        .lookup_meta(tin_id, session.as_ref().map(|s| s.user_id))
+        .ok()
+        .flatten();
+    let (meta_filename, meta_mime) = meta_opt
+        .as_deref()
+        .map(extract_meta_filename_and_mime)
+        .unwrap_or((None, None));
+
+    let resolved_name = query
+        .filename
+        .as_deref()
+        .and_then(sanitize_download_filename)
+        .or(meta_filename)
+        .unwrap_or_else(|| {
+            let ext = meta_mime.as_deref().map(ext_from_mimetype).unwrap_or("");
+            let short_hex = &tin_id.to_hex()[..16];
+            format!("{short_hex}{ext}")
+        });
+
+    let force_attachment = matches!(
+        query.download.as_deref().map(str::trim),
+        Some("1" | "true" | "yes")
+    );
+    let content_disposition = format_content_disposition(force_attachment, &resolved_name);
+    let cache_control = if force_attachment {
+        "no-store"
+    } else {
+        match policy {
+            AccessPolicy::Public => "public, max-age=31536000, immutable",
+            AccessPolicy::Private => "private, max-age=31536000, immutable",
+        }
     };
 
-    Ok((
+    let mut resp = (
         StatusCode::OK,
         [
             (CONTENT_TYPE, "application/octet-stream"),
@@ -713,7 +844,10 @@ async fn handle_cellar_download(
         ],
         bytes,
     )
-        .into_response())
+        .into_response();
+    resp.headers_mut()
+        .insert(CONTENT_DISPOSITION, content_disposition);
+    Ok(resp)
 }
 
 async fn handle_cellar_list(

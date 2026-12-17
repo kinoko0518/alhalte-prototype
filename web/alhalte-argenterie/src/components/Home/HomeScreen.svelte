@@ -31,6 +31,7 @@
   import { createPopoverToggle } from "../../utils/menuPosition";
   import { usePortrait } from "../../utils/viewport.svelte";
   import AdaptiveMenu from "../ui/AdaptiveMenu.svelte";
+  import EntityAvatar from "../ui/EntityAvatar.svelte";
   import AccountSettingsDialog from "./AccountSettingsDialog.svelte";
   import AuthScreen from "./AuthScreen.svelte";
   import HomeZipImportDialog from "./HomeZipImportDialog.svelte";
@@ -297,19 +298,12 @@
         onpointerdown={accountMenuToggle.onpointerdown}
         onclick={accountMenuToggle.toggle}
       >
-        {#if currentUser.icon}
-          <img
-            class="topbar-avatar-img"
-            src={api.downloadUrl(currentUser.icon)}
+        <span class="topbar-avatar-slot">
+          <EntityAvatar
+            src={currentUser.icon ? api.downloadUrl(currentUser.icon) : ""}
             alt={currentUser.dispname}
           />
-        {:else}
-          <span class="topbar-avatar-fallback" aria-hidden="true">
-            {(currentUser.dispname || currentUser.username)
-              .slice(0, 1)
-              .toUpperCase()}
-          </span>
-        {/if}
+        </span>
       </IconButton>
     </header>
 
@@ -618,19 +612,11 @@
     padding: 12px 20px 0;
   }
 
-  .topbar-avatar-img,
-  .topbar-avatar-fallback {
+  .topbar-avatar-slot {
     width: 32px;
     height: 32px;
     border-radius: var(--np-shape-corner-full);
-    object-fit: cover;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    background: var(--np-color-primary-container);
-    color: var(--np-color-on-primary-container);
-    font-size: 0.9rem;
-    font-weight: 700;
+    display: inline-flex;
   }
 
   .account-menu-header {

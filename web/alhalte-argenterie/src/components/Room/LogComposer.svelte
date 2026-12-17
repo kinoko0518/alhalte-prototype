@@ -3,9 +3,10 @@
   import { Button, IconButton, InputChip, List, ListItem, MenuItem, TextField } from 'noph-ui';
   import { Icon } from 'noph-ui/icons';
   import AdaptiveMenu from '../ui/AdaptiveMenu.svelte';
+  import EntityAvatar from '../ui/EntityAvatar.svelte';
   import {
+    resolveAssetUrl,
     resolveCharacterIconUrl,
-    resolveInitial,
     resolveUserDisplayName,
   } from '../../lib/resolvers';
   import { parseAttachment } from './LogMessageItem.svelte';
@@ -90,9 +91,14 @@
 
   const effectiveSpeakerName = $derived(speakerOverride || baseSpeakerName);
 
-  const selectedCharacterAvatarUrl = $derived(
-    resolveCharacterIconUrl(selectedCharacter, undefined, downloadUrl),
-  );
+  const selectedSpeakerAvatarUrl = $derived.by(() => {
+    if (selectedCharacter) {
+      return resolveCharacterIconUrl(selectedCharacter, undefined, downloadUrl);
+    }
+    return currentUserProfile?.icon
+      ? resolveAssetUrl(currentUserProfile.icon, undefined, downloadUrl)
+      : '';
+  });
 
   const isComposerExpanded = $derived(
     composerFocused ||
@@ -665,17 +671,12 @@
           onclick={() => (charMenuOpen = !charMenuOpen)}
           class="char-pill-avatar-btn"
         >
-          {#if selectedCharacterAvatarUrl}
-            <img
-              src={selectedCharacterAvatarUrl}
+          <span class="char-pill-avatar-slot">
+            <EntityAvatar
+              src={selectedSpeakerAvatarUrl}
               alt={selectedCharacter?.name ?? effectiveSpeakerName}
-              class="char-pill-avatar-img"
             />
-          {:else}
-            <span class="char-pill-avatar-fallback">
-              {resolveInitial(effectiveSpeakerName)}
-            </span>
-          {/if}
+          </span>
         </IconButton>
 
         {#if isComposerExpanded}
@@ -769,11 +770,9 @@
         onclick={() => selectCharacter(ch.manifestId)}
       >
         {#snippet avatar()}
-          {#if chAvatarUrl}
-            <img src={chAvatarUrl} alt="" />
-          {:else}
-            {resolveInitial(ch.name)}
-          {/if}
+          <span class="char-menu-avatar-slot">
+            <EntityAvatar src={chAvatarUrl} alt="" />
+          </span>
         {/snippet}
         {ch.name}
       </MenuItem>
@@ -932,22 +931,18 @@
     flex: none;
   }
 
-  .char-pill-avatar-img,
-  .char-pill-avatar-fallback {
+  .char-pill-avatar-slot {
     width: 1.5rem;
     height: 1.5rem;
     border-radius: var(--np-shape-corner-full);
-    object-fit: cover;
     display: inline-flex;
-    align-items: center;
-    justify-content: center;
   }
 
-  .char-pill-avatar-fallback {
-    background-color: var(--np-color-primary-container);
-    color: var(--np-color-on-primary-container);
-    font-size: 0.75rem;
-    font-weight: 600;
+  .char-menu-avatar-slot {
+    width: 100%;
+    height: 100%;
+    border-radius: var(--np-shape-corner-full);
+    display: inline-flex;
   }
 
   :global(.char-pill-name-btn) {

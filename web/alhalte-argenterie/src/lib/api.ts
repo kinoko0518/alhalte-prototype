@@ -397,8 +397,23 @@ export class AlhalteApi {
   }
 
   /** Synchronous URL builder for `GET {base}/cellar/{hex}/download`. */
-  downloadUrl(tinId: string): string {
-    return this.url(`/cellar/${encodeURIComponent(tinId)}/download`);
+  downloadUrl(
+    tinId: string,
+    options?: { filename?: string; download?: boolean },
+  ): string {
+    const base = this.url(`/cellar/${encodeURIComponent(tinId)}/download`);
+    if (!options?.filename && !options?.download) {
+      return base;
+    }
+    const params = new URLSearchParams();
+    if (options.filename?.trim()) {
+      params.set('filename', options.filename.trim());
+    }
+    if (options.download) {
+      params.set('download', '1');
+    }
+    const qs = params.toString();
+    return qs ? `${base}?${qs}` : base;
   }
 
   /** `GET {base}/cellar/{hex}/download` */

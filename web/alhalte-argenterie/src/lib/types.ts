@@ -265,6 +265,8 @@ export interface ChatMessage {
   userId: string;
   characterId?: string;
   speaker: string;
+  /** Icon tin/URL locked at send time (`''` means explicitly no icon at send time). */
+  icon?: string;
   emotion?: string;
   content: string;
   /** Jargon-evaluated `Generast` AST nodes (shared by live view & HTML export). */

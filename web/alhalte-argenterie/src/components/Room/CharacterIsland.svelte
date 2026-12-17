@@ -3,12 +3,13 @@
   import { Button, IconButton } from 'noph-ui';
   import { Icon } from 'noph-ui/icons';
   import type { AlhalteApi } from '../../lib/api';
-  import { resolveCharacterIconUrl, resolveInitial } from '../../lib/resolvers';
+  import { resolveCharacterIconUrl } from '../../lib/resolvers';
   import { getScenePieceCharacterIds, sortCharactersByInitiative } from '../../lib/roomParsers';
   import type { RoomStore } from '../../lib/roomStore.svelte';
   import type { CharacterStatusEntry, CharacterView } from '../../lib/types';
   import { usePortrait } from '../../utils/viewport.svelte';
   import AdaptiveMenu from '../ui/AdaptiveMenu.svelte';
+  import EntityAvatar from '../ui/EntityAvatar.svelte';
 
   interface Props {
     store: RoomStore;
@@ -136,11 +137,7 @@
               onclick={(e) => handleCharClick(char, e.currentTarget as HTMLElement)}
             >
               <span class="character-avatar-wrap">
-                {#if imgUrl}
-                  <img class="character-avatar" src={imgUrl} alt={char.name} />
-                {:else}
-                  <span class="character-avatar-fallback">{resolveInitial(char.name)}</span>
-                {/if}
+                <EntityAvatar src={imgUrl} alt={char.name} />
               </span>
             </IconButton>
 
@@ -197,11 +194,9 @@
   <div class="char-quick-card" onkeydown={(e) => e.stopPropagation()}>
     <div class="char-quick-top">
       <div class="char-quick-icon-wrap">
-        {#if cardImgUrl}
-          <img class="char-quick-icon" src={cardImgUrl} alt={char.name} />
-        {:else}
-          <span class="char-quick-icon-fallback">{resolveInitial(char.name)}</span>
-        {/if}
+        <span class="char-quick-icon">
+          <EntityAvatar src={cardImgUrl} alt={char.name} />
+        </span>
         <span class="char-quick-init-badge" aria-label={`イニシアチブ ${initiativeBadgeText(char)}`}>
           {initiativeBadgeText(char)}
         </span>
@@ -371,17 +366,6 @@
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    background-color: var(--np-color-secondary-container);
-    color: var(--np-color-on-secondary-container);
-    font-size: 0.75rem;
-    font-weight: 600;
-  }
-
-  .character-avatar {
-    width: 100%;
-    height: 100%;
-    object-fit: cover;
-    display: block;
   }
 
   :global(.character-btn-unreadable) {
@@ -436,19 +420,11 @@
     flex-shrink: 0;
   }
 
-  .char-quick-icon,
-  .char-quick-icon-fallback {
+  .char-quick-icon {
     width: 100%;
     height: 100%;
     border-radius: var(--np-shape-corner-medium);
-    object-fit: cover;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    background-color: var(--np-color-secondary-container);
-    color: var(--np-color-on-secondary-container);
-    font-weight: 700;
-    font-size: 1rem;
+    display: inline-flex;
   }
 
   .char-quick-init-badge {

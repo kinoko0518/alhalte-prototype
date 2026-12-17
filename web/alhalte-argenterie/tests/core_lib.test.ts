@@ -2414,4 +2414,168 @@ default = 0b0000
 
     store.dispose();
   });
+
+  it('locks character profile default to PERM_READ, transfers ownership, and freezes message icons at send time', async () => {
+    const gmUid = '00000000000000000000000000000001';
+    const plUid = '00000000000000000000000000000002';
+    const appendedPayloads: string[] = [];
+
+    const manifestStore = new Map<string, { manifest_id: string; timestamp: number; body: string }>([
+      [
+        '00000000',
+        {
+          manifest_id: '00000000',
+          timestamp: 1,
+          body: `
+[room.auth]
+default = 0b0110
+"${gmUid}" = 0b0111
+[room.postmask]
+default = 0b00001111
+"${gmUid}" = 0b11111111
+[[state]]
+binding = "argenterie.lobby.roomdata"
+ptr = 1
+[state.auth]
+default = 0b0100
+"${gmUid}" = 0b0111
+[[state]]
+binding = "argenterie.scene.tabletop"
+ptr = 2
+[state.auth]
+default = 0b0110
+[[channel]]
+binding = "argenterie.scene.log.シーン"
+ptr = 1
+[channel.auth]
+default = 0b0110
+`,
+        },
+      ],
+    ]);
+    const stateStore = new Map<string, { seq: number; entries: Record<string, string> }>([
+      ['0000000000000001', { seq: 1, entries: { name: '卓', extensions: '[]' } }],
+    ]);
+    const channelItems: Array<{
+      head: string;
+      seq: number;
+      timestamp: number;
+      entropy: string;
+      account_id?: string;
+      payload: string;
+    }> = [];
+    let nextManifestNum = 1;
+
+    const fakeApi = {
+      downloadUrl: (tin: string, opts?: { filename?: string; download?: boolean }) => {
+        const api = new AlhalteApi({ baseUrl: 'https://vtt.example' });
+        return api.downloadUrl(tin, opts);
+      },
+      current: async () => ({
+        user_id: gmUid,
+        username: 'gm',
+        dispname: 'GM',
+        expired_at: 2000000000,
+      }),
+      listManifests: async () => [...manifestStore.values()],
+      listRoomMembers: async () => [],
+      resolveUsers: async () => [],
+      newManifest: async (_roomId: string, body: string) => {
+        const id = (nextManifestNum++).toString(16).padStart(8, '0');
+        manifestStore.set(id, { manifest_id: id, timestamp: 10, body });
+        return { manifest_id: id };
+      },
+      setManifest: async (_roomId: string, manifestId: string, body: string) => {
+        manifestStore.set(manifestId, { manifest_id: manifestId, timestamp: 20, body });
+      },
+      readState: async (_roomId: string, addrHex: string) => {
+        const st = stateStore.get(addrHex) ?? { seq: 0, entries: {} };
+        return { incrn: '0000000000000001', seq: st.seq, entries: { ...st.entries } };
+      },
+      mutateState: async (
+        _roomId: string,
+        addrHex: string,
+        setMap: Record<string, unknown>,
+        deleteKeys: string[] = [],
+      ) => {
+        const cur = stateStore.get(addrHex) ?? { seq: 0, entries: {} };
+        const nextEntries = { ...cur.entries };
+        for (const [k, v] of Object.entries(setMap)) {
+          nextEntries[k] = typeof v === 'string' ? v : JSON.stringify(v);
+        }
+        for (const k of deleteKeys) {
+          delete nextEntries[k];
+        }
+        const nextSeq = cur.seq + 1;
+        stateStore.set(addrHex, { seq: nextSeq, entries: nextEntries });
+        return { incrn: '0000000000000001', seq: nextSeq };
+      },
+      appendChannel: async (_roomId: string, addrHex: string, payload: string) => {
+        appendedPayloads.push(payload);
+        const seq = channelItems.length + 1;
+        const head = `${addrHex}${seq.toString(16).padStart(8, '0')}`;
+        channelItems.push({
+          head,
+          seq,
+          timestamp: 1700000000 + seq,
+          entropy: '1'.repeat(32),
+          account_id: gmUid,
+          payload,
+        });
+        return { head, seq, timestamp: 1700000000 + seq, entropy: '1'.repeat(32) };
+      },
+      catchupChannel: async () => [...channelItems],
+      subscribeNotify: () => () => {},
+    } as unknown as AlhalteApi;
+
+    // downloadUrl builds query params cleanly
+    const realApi = new AlhalteApi({ baseUrl: 'https://vtt.example' });
+    expect(realApi.downloadUrl('abcd', { filename: '地図.png', download: true })).toBe(
+      'https://vtt.example/cellar/abcd/download?filename=%E5%9C%B0%E5%9B%B3.png&download=1',
+    );
+
+    const store = createRoomStore('AbCdEf12_', fakeApi);
+    await store.initialize();
+
+    const charId = await store.createCharacter({
+      name: '探索者',
+      icon: 'icon_v1',
+      hideStatus: true,
+    });
+
+    // Newly created character profile has default = PERM_READ (0b100), not PERM_READ_WRITE
+    const createdManifest = parseManifestRecord(manifestStore.get(charId)!);
+    expect(
+      createdManifest.states.find((s) => s.binding === 'argenterie.character.profile')?.auth,
+    ).toEqual({ default: PERM_READ, users: { [gmUid]: PERM_ALL } });
+
+    // Send a message -> icon is locked into message TOML
+    await store.sendMessage('0000000000000001', 'こんにちは', { characterId: charId });
+    expect(appendedPayloads[0]).toContain('icon = "icon_v1"');
+
+    // Update character icon to icon_v2 -> existing message keeps locked icon_v1
+    const ch = store.characters.find((c) => c.manifestId === charId)!;
+    await store.updateCharacter(ch, { name: '探索者', icon: 'icon_v2', hideStatus: true });
+    expect(store.activeTabMessages[0]?.icon).toBe('icon_v1');
+
+    // Transfer ownership to plUid
+    await store.transferCharacterOwnership(charId, plUid);
+    const transferredManifest = parseManifestRecord(manifestStore.get(charId)!);
+    expect(transferredManifest.metaAuth).toEqual({
+      default: PERM_READ,
+      users: { [plUid]: PERM_ALL },
+    });
+    expect(
+      transferredManifest.states.find((s) => s.binding === 'argenterie.character.profile')?.auth,
+    ).toEqual({ default: PERM_READ, users: { [plUid]: PERM_ALL } });
+    expect(
+      transferredManifest.states.find((s) => s.binding === 'argenterie.character.status')?.auth,
+    ).toEqual({ default: 0, users: { [plUid]: PERM_ALL } });
+    expect(
+      transferredManifest.states.find((s) => s.binding === 'argenterie.character.secret')?.auth,
+    ).toEqual({ default: 0, users: { [plUid]: PERM_ALL } });
+    expect(store.characters.find((c) => c.manifestId === charId)?.ownerUserIds).toEqual([plUid]);
+
+    store.dispose();
+  });
 });

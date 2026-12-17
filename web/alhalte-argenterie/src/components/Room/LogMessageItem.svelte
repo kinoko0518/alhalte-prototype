@@ -81,14 +81,32 @@
 
     return { raw, tin, name, url, kind };
   }
+
+  function withDownloadQuery(url: string, filename: string, forceAttachment: boolean): string {
+    if (!url.includes('/cellar/') || !url.includes('/download')) {
+      return url;
+    }
+    const cleanName = filename.trim();
+    const params = new URLSearchParams();
+    if (cleanName && !cleanName.endsWith('…')) {
+      params.set('filename', cleanName);
+    }
+    if (forceAttachment) {
+      params.set('download', '1');
+    }
+    const qs = params.toString();
+    if (!qs) return url;
+    return url.includes('?') ? `${url}&${qs}` : `${url}?${qs}`;
+  }
 </script>
 
 <script lang="ts">
   import { AssistChip, Button, IconButton, TextField } from 'noph-ui';
   import { Icon } from 'noph-ui/icons';
-  import { resolveCharacterIconUrl, resolveInitial } from '../../lib/resolvers';
+  import { resolveCharacterIconUrl } from '../../lib/resolvers';
   import type { CharacterView, ChatMessage, UserProfile } from '../../lib/types';
   import { createLongPress } from '../../utils/longPress';
+  import EntityAvatar from '../ui/EntityAvatar.svelte';
 
   interface Props {
     msg: ChatMessage;
@@ -135,8 +153,12 @@
     wasEditing = isEditing;
   });
 
-  const avatar = $derived.by(() => {
-    const initial = resolveInitial(msg.speaker);
+  const avatarUrl = $derived.by(() => {
+    // 1. Prefer icon locked into the message at send time
+    if (msg.icon !== undefined) {
+      return msg.icon ? resolveAssetUrl(msg.icon, undefined, downloadUrl) : '';
+    }
+    // 2. Legacy fallback for historical messages sent before icon locking
     const matchedChar =
       (msg.characterId ? characters.find((c) => c.manifestId === msg.characterId) : undefined) ??
       characters.find((c) => c.name === msg.speaker);
@@ -145,20 +167,17 @@
         const emo = matchedChar.emotions.find((e) => e.label === msg.emotion);
         if (emo?.icon) {
           const emoUrl = resolveAssetUrl(emo.icon, undefined, downloadUrl);
-          if (emoUrl) return { url: emoUrl, initial };
+          if (emoUrl) return emoUrl;
         }
       }
       const charIconUrl = resolveCharacterIconUrl(matchedChar, undefined, downloadUrl);
-      if (charIconUrl) {
-        return { url: charIconUrl, initial };
-      }
+      if (charIconUrl) return charIconUrl;
     }
     const profile = msg.userId ? userProfiles[msg.userId.toLowerCase()] : undefined;
     if (profile?.icon) {
-      const profileUrl = resolveAssetUrl(profile.icon, undefined, downloadUrl);
-      if (profileUrl) return { url: profileUrl, initial };
+      return resolveAssetUrl(profile.icon, undefined, downloadUrl);
     }
-    return { initial };
+    return '';
   });
 
   function markAttachmentNotImage(raw: string): void {
@@ -236,11 +255,7 @@
 
   <div class="message-row">
     <div class="message-avatar" aria-hidden="true">
-      {#if avatar.url}
-        <img src={avatar.url} alt="" />
-      {:else}
-        <span>{avatar.initial}</span>
-      {/if}
+      <EntityAvatar src={avatarUrl} alt="" />
     </div>
 
     <div class="message-content-col">
@@ -295,7 +310,7 @@
             {@const att = parseAttachment(rawAtt, attachmentNames, downloadUrl)}
             {#if att.kind === 'image' || (att.kind === 'unknown' && !failedImageAttachments[att.raw])}
               <a
-                href={att.url}
+                href={withDownloadQuery(att.url, att.name, false)}
                 target="_blank"
                 rel="noopener noreferrer"
                 class="attachment-media-link"
@@ -315,7 +330,7 @@
             {:else}
               <AssistChip
                 label={att.name}
-                href={att.url}
+                href={withDownloadQuery(att.url, att.name, true)}
                 download={att.name}
                 variant="outlined"
               >

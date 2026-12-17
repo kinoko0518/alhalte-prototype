@@ -13,6 +13,8 @@
   import { createLongPress } from '../../utils/longPress';
   import { usePortrait } from '../../utils/viewport.svelte';
   import AdaptiveMenu from '../ui/AdaptiveMenu.svelte';
+  import EntityAvatar from '../ui/EntityAvatar.svelte';
+  import CharacterTransferMenu from './CharacterTransferMenu.svelte';
   import FieldItemEditDialog, { type FieldItemEditSavePatch } from './FieldItemEditDialog.svelte';
 
   type RenderableItem =
@@ -57,6 +59,7 @@
       immediate?: boolean,
     ) => void;
     onDeleteItem?: (kind: 'panel' | 'piece', id: string) => void | Promise<void>;
+    onFeedback?: (message: string) => void;
   }
 
   let {
@@ -71,6 +74,7 @@
     isPortrait,
     onUpdateItem,
     onDeleteItem,
+    onFeedback,
   }: Props = $props();
 
   const LONG_PRESS_MS = 500;
@@ -188,6 +192,11 @@
   let contextMenuOpen = $state(false);
   let editingItem = $state<RenderableItem | null>(null);
   let editDialogOpen = $state(false);
+
+  // Character ownership transfer menu opened from piece context menu
+  let transferCharacter = $state<CharacterView | null>(null);
+  let transferMenuOpen = $state(false);
+  let transferAnchorEl = $state<HTMLElement | undefined>(undefined);
 
   const canWriteField = $derived(store.canWriteTabletop ?? store.canWriteRoom);
   const canUseAssets = $derived(store.canUseAssets ?? Boolean(store.currentUser));
@@ -394,6 +403,14 @@
     }
   }
 
+  function handleOpenTransferMenu(): void {
+    if (!contextItem || contextItem.kind !== 'piece' || !contextItem.character) return;
+    transferCharacter = contextItem.character;
+    transferAnchorEl = contextAnchorEl;
+    contextMenuOpen = false;
+    transferMenuOpen = true;
+  }
+
   async function handleToggleLock(): Promise<void> {
     if (!contextItem || !activeScene || !canWriteField) return;
     const item = contextItem;
@@ -492,13 +509,17 @@
             alt={item.label}
             draggable="false"
           />
+        {:else if item.kind === 'piece'}
+          <div class="field-item-fallback field-piece-fallback">
+            <EntityAvatar src="" alt={item.label} />
+          </div>
         {:else}
           {@const fallbackIconSize = Math.max(
             24,
             Math.round(Math.min(item.size.x, item.size.y) * 0.62),
           )}
           <div class="field-item-fallback" style="--np-icon-size: {fallbackIconSize}px;">
-            <Icon>{item.kind === 'piece' ? 'person' : 'image'}</Icon>
+            <Icon>image</Icon>
           </div>
         {/if}
 
@@ -532,6 +553,14 @@
       {/snippet}
       {contextItem.locked ? '固定解除' : '固定'}
     </MenuItem>
+    {#if contextItem.kind === 'piece' && contextItem.character && store.canDeleteCharacter(contextItem.character)}
+      <MenuItem onclick={handleOpenTransferMenu}>
+        {#snippet start()}
+          <Icon>swap_horiz</Icon>
+        {/snippet}
+        移管
+      </MenuItem>
+    {/if}
     <Divider />
     <MenuItem
       class="alht-destructive-item"
@@ -552,11 +581,29 @@
   {portrait}
   headline={contextItem?.label ?? '盤面アイテム'}
   placement="auto"
-  options={{ offset: 6, estimatedWidth: 168, estimatedHeight: 160 }}
+  options={{ offset: 6, estimatedWidth: 168, estimatedHeight: 200 }}
   manual={true}
 >
   {@render contextActions()}
 </AdaptiveMenu>
+
+<CharacterTransferMenu
+  bind:open={transferMenuOpen}
+  anchor={transferAnchorEl}
+  {portrait}
+  placement="auto"
+  manual={true}
+  {store}
+  {api}
+  character={transferCharacter}
+  onTransferred={(targetName) => {
+    const charName = transferCharacter?.name ?? 'キャラクター';
+    onFeedback?.(`「${charName}」の所有権を ${targetName} に移管しました`);
+  }}
+  onError={(msg) => {
+    onFeedback?.(msg);
+  }}
+/>
 
 <FieldItemEditDialog
   bind:open={editDialogOpen}

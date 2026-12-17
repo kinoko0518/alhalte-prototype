@@ -250,6 +250,43 @@ impl Cellar {
         Ok(std::fs::read(path)?)
     }
 
+    /// Looks up a non-empty TOML metadata string for `tin_id`.
+    ///
+    /// Prefers `preferred_owner`'s ownership metadata when present, falling back
+    /// to the most recently updated non-empty metadata bound to `tin_id`.
+    pub fn lookup_meta(
+        &self,
+        tin_id: TinId,
+        preferred_owner: Option<UserId>,
+    ) -> Result<Option<String>, CellarError> {
+        let conn = self.lock_db()?;
+        if let Some(owner) = preferred_owner {
+            let own_meta: Option<String> = conn
+                .query_row(
+                    "SELECT meta FROM ownerships
+                     WHERE owner = ?1 AND tin_id = ?2 AND meta != ''
+                     LIMIT 1",
+                    params![owner.as_bytes().as_slice(), tin_id.as_bytes().as_slice()],
+                    |row| row.get(0),
+                )
+                .optional()?;
+            if own_meta.is_some() {
+                return Ok(own_meta);
+            }
+        }
+        let any_meta: Option<String> = conn
+            .query_row(
+                "SELECT meta FROM ownerships
+                 WHERE tin_id = ?1 AND meta != ''
+                 ORDER BY timestamp DESC
+                 LIMIT 1",
+                [tin_id.as_bytes().as_slice()],
+                |row| row.get(0),
+            )
+            .optional()?;
+        Ok(any_meta)
+    }
+
     /// Lists all tins currently owned by `owner`.
     pub fn list(&self, owner: UserId) -> Result<Vec<OwnedTin>, CellarError> {
         let conn = self.lock_db()?;

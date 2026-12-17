@@ -4,6 +4,7 @@
   import { AlhalteApiError, type AlhalteApi } from '../../lib/api';
   import type { SessionInfo } from '../../lib/types';
   import { encodeIconToWebpBase64 } from '../../utils/image';
+  import EntityAvatar from '../ui/EntityAvatar.svelte';
 
   interface Props {
     open?: boolean;
@@ -128,17 +129,7 @@
     <div class="icon-picker-section">
       <div class="icon-upload-row">
         <div class="icon-preview-box">
-          {#if displayedIconUrl}
-            <img
-              class="avatar-preview"
-              src={displayedIconUrl}
-              alt={dispname || user.dispname}
-            />
-          {:else}
-            <div class="avatar-placeholder">
-              <Icon>account_circle</Icon>
-            </div>
-          {/if}
+          <EntityAvatar src={displayedIconUrl} alt={dispname || user.dispname} />
         </div>
         <div class="icon-upload-actions">
           <input
@@ -251,20 +242,10 @@
 
   .icon-preview-box {
     flex: none;
-  }
-
-  .avatar-preview,
-  .avatar-placeholder {
     width: 3.5rem;
     height: 3.5rem;
     border-radius: var(--np-shape-corner-full);
-    object-fit: cover;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    background: var(--np-color-primary-container);
-    color: var(--np-color-on-primary-container);
-    font-size: 1.5rem;
+    display: inline-flex;
   }
 
   .icon-upload-actions {

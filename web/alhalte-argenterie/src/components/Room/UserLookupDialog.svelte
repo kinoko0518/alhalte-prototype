@@ -2,8 +2,8 @@
   import { Button, Dialog, IconButton, LinearProgress, TextField } from 'noph-ui';
   import { Icon } from 'noph-ui/icons';
   import { AlhalteApiError, type AlhalteApi } from '../../lib/api';
-  import { resolveInitial } from '../../lib/resolvers';
   import type { UserProfile } from '../../lib/types';
+  import EntityAvatar from '../ui/EntityAvatar.svelte';
 
   interface Props {
     open?: boolean;
@@ -132,17 +132,12 @@
       <LinearProgress indeterminate />
     {:else if lookupResult}
       <div class="matched-user-card">
-        {#if lookupResult.icon}
-          <img
-            class="user-avatar-img"
-            src={api.downloadUrl(lookupResult.icon)}
+        <span class="matched-user-avatar">
+          <EntityAvatar
+            src={lookupResult.icon ? api.downloadUrl(lookupResult.icon) : ''}
             alt={lookupResult.dispname}
           />
-        {:else}
-          <div class="user-avatar-fallback">
-            {resolveInitial(lookupResult.dispname || lookupResult.username)}
-          </div>
-        {/if}
+        </span>
         <div class="matched-user-meta">
           <span class="matched-dispname">{lookupResult.dispname}</span>
           <span class="matched-handle">@{lookupResult.username}</span>
@@ -185,18 +180,11 @@
     background: var(--np-color-surface-container);
   }
 
-  .user-avatar-img,
-  .user-avatar-fallback {
+  .matched-user-avatar {
     width: 2.5rem;
     height: 2.5rem;
     border-radius: var(--np-shape-corner-full);
-    object-fit: cover;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    background: var(--np-color-primary-container);
-    color: var(--np-color-on-primary-container);
-    font-weight: 600;
+    display: inline-flex;
     flex-shrink: 0;
   }
 

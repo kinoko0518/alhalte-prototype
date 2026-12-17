@@ -2355,3 +2355,100 @@ async fn banquette_members_endpoint_lists_visitors_and_active_flag() {
 
     maitre.shutdown_all().await;
 }
+
+#[tokio::test]
+async fn cellar_download_sets_content_disposition_from_meta_and_query() {
+    // spec: cellar download filename resolution (meta.filename & ?filename=...&download=1)
+    let dir = TempDir::new().unwrap();
+    let maitre = MaitreD::open(test_config(&dir), TEST_PEPPER.to_vec()).unwrap();
+    let app = maitre.router();
+
+    let (st, _, _) = send(
+        &app,
+        Method::POST,
+        "/maitre-d/register",
+        vec![("Content-Type", "application/toml")],
+        "username = \"alice\"\npassword = \"pw\"\ndispname = \"Alice\"",
+    )
+    .await;
+    assert_eq!(st, StatusCode::CREATED);
+
+    let (st, _, b) = send(
+        &app,
+        Method::POST,
+        "/maitre-d/auth",
+        vec![("Content-Type", "application/toml")],
+        "username = \"alice\"\npassword = \"pw\"",
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    let alice: AuthResponse = parse_toml(&b);
+    let bearer = format!("Bearer {}", alice.session_id.to_hex());
+
+    let meta_toml = "filename = \"戦闘BGM.opus\"\nmimetype = \"audio/opus\"\n";
+    let meta_b64 = base64::engine::general_purpose::STANDARD.encode(meta_toml.as_bytes());
+    let (st, _, b) = send(
+        &app,
+        Method::POST,
+        "/cellar/store",
+        vec![
+            ("Authorization", &bearer),
+            ("X-Alhalte-CSRF", "1"),
+            ("X-Alhalte-Meta", &meta_b64),
+        ],
+        b"fake-opus-bytes".to_vec(),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    let stored: toml::Value = parse_toml(&b);
+    let tin_id = stored.get("tin_id").and_then(toml::Value::as_str).unwrap();
+
+    // Default download uses meta.filename with inline Content-Disposition (RFC 5987 UTF-8)
+    let (st, hdrs, body) = send(
+        &app,
+        Method::GET,
+        &format!("/cellar/{tin_id}/download"),
+        vec![("Authorization", &bearer)],
+        Body::empty(),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(body.as_slice(), b"fake-opus-bytes");
+    let cd = hdrs
+        .get(header::CONTENT_DISPOSITION)
+        .unwrap()
+        .to_str()
+        .unwrap();
+    assert!(cd.starts_with("inline;"), "expected inline, got {cd}");
+    assert!(
+        cd.contains("filename*=UTF-8''%E6%88%A6%E9%97%98BGM.opus"),
+        "expected UTF-8 encoded filename, got {cd}"
+    );
+
+    // Explicit ?filename=...&download=1 switches to attachment and no-store
+    let (st, hdrs, _) = send(
+        &app,
+        Method::GET,
+        &format!("/cellar/{tin_id}/download?filename=boss.opus&download=1"),
+        vec![],
+        Body::empty(),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    let cd2 = hdrs
+        .get(header::CONTENT_DISPOSITION)
+        .unwrap()
+        .to_str()
+        .unwrap();
+    assert!(
+        cd2.starts_with("attachment;"),
+        "expected attachment, got {cd2}"
+    );
+    assert!(cd2.contains("filename=\"boss.opus\""), "got {cd2}");
+    assert_eq!(
+        hdrs.get(header::CACHE_CONTROL).unwrap().to_str().unwrap(),
+        "no-store"
+    );
+
+    maitre.shutdown_all().await;
+}

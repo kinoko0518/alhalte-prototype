@@ -251,9 +251,7 @@ export function createRoomStore(roomId: string, api: AlhalteApi) {
   function canEditCharacter(char: CharacterView): boolean {
     return (
       canWriteRoom &&
-      (char.canWriteStatus ||
-        canWriteState(char.profileStateAddr) ||
-        canOwnManifest(char.manifestId))
+      (canWriteState(char.profileStateAddr) || canOwnManifest(char.manifestId))
     );
   }
 
@@ -1053,10 +1051,28 @@ export function createRoomStore(roomId: string, api: AlhalteApi) {
       }
     }
 
+    // Lock speaker icon at send time so historical logs keep their original icon
+    let lockedIcon = '';
+    if (speakerChar) {
+      const matchedEmo = options.emotion
+        ? speakerChar.emotions.find((e) => e.label === options.emotion)
+        : undefined;
+      if (matchedEmo?.icon?.trim()) {
+        lockedIcon = matchedEmo.icon.trim();
+      } else if (speakerChar.icon?.trim()) {
+        lockedIcon = speakerChar.icon.trim();
+      } else if (speakerChar.picture?.trim()) {
+        lockedIcon = speakerChar.picture.trim();
+      }
+    } else if (currentUser?.icon?.trim()) {
+      lockedIcon = currentUser.icon.trim();
+    }
+
     const msgTable: Record<string, unknown> = {
       content,
       ...(options.speaker ? { speaker: options.speaker } : {}),
       ...(speakerChar ? { character_id: speakerChar.manifestId } : {}),
+      icon: lockedIcon,
       ...(options.emotion ? { emotion: options.emotion } : {}),
       ...(options.replyTo ? { reply_to: options.replyTo } : {}),
       ...(options.attachments && options.attachments.length > 0
@@ -1342,7 +1358,7 @@ export function createRoomStore(roomId: string, api: AlhalteApi) {
         {
           binding: BINDING_CHARACTER_PROFILE,
           ptr: 1,
-          auth: { default: PERM_READ_WRITE, users: { ...ownerMap } },
+          auth: { default: PERM_READ, users: { ...ownerMap } },
         },
         {
           binding: BINDING_CHARACTER_STATUS,
@@ -1604,6 +1620,44 @@ export function createRoomStore(roomId: string, api: AlhalteApi) {
     }
 
     await reloadManifests();
+  }
+
+  async function transferCharacterOwnership(
+    characterManifestId: string,
+    targetUserId: string,
+  ): Promise<void> {
+    const charId = formatManifestId(characterManifestId);
+    const normUid = targetUserId.trim().toLowerCase();
+    if (!normUid) throw new Error('移管先ユーザが指定されていません');
+    const manifest = manifests.find((m) => m.manifestId === charId);
+    if (!manifest || manifest.scheme !== SCHEME_CHARACTER) {
+      throw new Error(`Character manifest ${charId} not found`);
+    }
+
+    const nextOwnerUsers: Record<string, number> = { [normUid]: PERM_ALL };
+    const nextStates = manifest.states.map((s) => {
+      let defaultBits = s.auth.default;
+      if (s.binding === BINDING_CHARACTER_PROFILE) {
+        defaultBits = PERM_READ;
+      } else if (s.binding === BINDING_CHARACTER_SECRET) {
+        defaultBits = PERM_NONE;
+      }
+      return {
+        binding: s.binding,
+        ptr: s.ptr,
+        auth: { default: defaultBits, users: { ...nextOwnerUsers } },
+      };
+    });
+
+    await persistManifestFrom(manifest, {
+      meta: {
+        scheme: SCHEME_CHARACTER,
+        parents: manifest.parents,
+        extra: manifest.extraMeta,
+        auth: { default: PERM_READ, users: { ...nextOwnerUsers } },
+      },
+      states: nextStates,
+    });
   }
 
   async function updateRoomAuth(updates: UpdateRoomAuthInput): Promise<void> {
@@ -2238,6 +2292,7 @@ export function createRoomStore(roomId: string, api: AlhalteApi) {
     importCcfoliaCharacter,
     updateCharacterStatus,
     deleteCharacter,
+    transferCharacterOwnership,
     updateRoomAuth,
     updateSceneAuth,
     setUserRole,

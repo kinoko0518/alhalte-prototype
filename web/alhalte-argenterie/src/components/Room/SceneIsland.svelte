@@ -19,6 +19,7 @@
   import type { BackgroundImage, TabletopTemplateView } from '../../lib/types';
   import { usePortrait } from '../../utils/viewport.svelte';
   import AdaptiveMenu from '../ui/AdaptiveMenu.svelte';
+  import EntityAvatar from '../ui/EntityAvatar.svelte';
   import SceneMetroPopover from './SceneMetroPopover.svelte';
 
   type PanelKind = 'bgm' | 'bgi' | 'templates' | 'account';
@@ -467,15 +468,12 @@
       onpointerdown={() => handleAnchorPointerDown('account')}
       onclick={() => togglePanel('account')}
     >
-      {#if store.currentUser?.icon}
-        <img
-          class="account-avatar"
-          src={resolveUrl(store.currentUser.icon)}
-          alt={store.currentUser.dispname}
+      <span class="account-avatar">
+        <EntityAvatar
+          src={store.currentUser?.icon ? resolveUrl(store.currentUser.icon) : ''}
+          alt={store.currentUser?.dispname ?? 'アカウント'}
         />
-      {:else}
-        <Icon>account_circle</Icon>
-      {/if}
+      </span>
     </IconButton>
   </div>
 </aside>
@@ -895,8 +893,7 @@
     width: 1.5rem;
     height: 1.5rem;
     border-radius: var(--np-shape-corner-full);
-    object-fit: cover;
-    display: block;
+    display: inline-flex;
   }
 
   :global(.scene-popover) {

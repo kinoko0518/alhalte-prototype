@@ -26,7 +26,8 @@
     Switch,
   } from 'noph-ui';
   import { Icon } from 'noph-ui/icons';
-  import { resolveAssetUrl, resolveInitial } from '../../lib/resolvers';
+  import { resolveAssetUrl } from '../../lib/resolvers';
+  import EntityAvatar from '../ui/EntityAvatar.svelte';
   import { formatManifestId } from '../../lib/roomAuth';
   import { getHeadScenes } from '../../lib/roomParsers';
   import type { RoomStore } from '../../lib/roomStore.svelte';
@@ -156,10 +157,6 @@
     if (disp) return disp;
     if (uname) return `@${uname}`;
     return user.user_id.slice(0, 8);
-  }
-
-  function userInitial(user: UserProfile): string {
-    return resolveInitial(user.dispname || user.username || user.user_id);
   }
 
   function resetDraft(): void {
@@ -446,17 +443,9 @@
           onclick={(e) => toggleUserSelection(user.user_id, e)}
         >
           {#snippet avatar()}
-            {#if iconUrl}
-              <img
-                src={iconUrl}
-                alt={user.dispname || user.username}
-                class="chip-avatar-img"
-              />
-            {:else}
-              <span class="chip-avatar-initial" aria-hidden="true">
-                {userInitial(user)}
-              </span>
-            {/if}
+            <span class="chip-avatar-slot">
+              <EntityAvatar src={iconUrl} alt={user.dispname || user.username} />
+            </span>
           {/snippet}
         </InputChip>
       </div>
@@ -821,24 +810,11 @@
     cursor: grabbing;
   }
 
-  .chip-avatar-img {
+  .chip-avatar-slot {
     width: 100%;
     height: 100%;
     border-radius: var(--np-shape-corner-full);
-    object-fit: cover;
-  }
-
-  .chip-avatar-initial {
-    width: 100%;
-    height: 100%;
-    border-radius: var(--np-shape-corner-full);
-    background: var(--np-color-secondary-container);
-    color: var(--np-color-on-secondary-container);
     display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    font-size: 0.75rem;
-    font-weight: 600;
   }
 
   :global(.add-scene-pill-card) {

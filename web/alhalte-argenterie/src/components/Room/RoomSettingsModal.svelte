@@ -30,6 +30,7 @@
   import type { RoomStore } from '../../lib/roomStore.svelte';
   import type { AuthMap, RoomRolePreset, UserProfile } from '../../lib/types';
   import AdaptiveMenu from '../ui/AdaptiveMenu.svelte';
+  import EntityAvatar from '../ui/EntityAvatar.svelte';
   import UserLookupDialog from './UserLookupDialog.svelte';
 
   interface Props {
@@ -466,19 +467,12 @@
         {#each userPermissionEntries as entry (entry.userId)}
           <ListItem>
             {#snippet avatar()}
-              {#if entry.profile?.icon}
-                <img
-                  class="user-avatar-img"
-                  src={api.downloadUrl(entry.profile.icon)}
-                  alt={entry.profile.dispname}
+              <span class="user-avatar-slot">
+                <EntityAvatar
+                  src={entry.profile?.icon ? api.downloadUrl(entry.profile.icon) : ''}
+                  alt={entry.profile?.dispname || entry.profile?.username || entry.userId}
                 />
-              {:else}
-                <span class="user-avatar-fallback">
-                  {(entry.profile?.dispname || entry.profile?.username || entry.userId)
-                    .slice(0, 1)
-                    .toUpperCase()}
-                </span>
-              {/if}
+              </span>
             {/snippet}
             {entry.profile?.dispname || entry.profile?.username || entry.userId}
             {#snippet supportingText()}
@@ -760,18 +754,11 @@
     color: var(--np-color-on-secondary-container);
   }
 
-  .user-avatar-img,
-  .user-avatar-fallback {
+  .user-avatar-slot {
     width: 2.5rem;
     height: 2.5rem;
     border-radius: var(--np-shape-corner-full);
-    object-fit: cover;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    background: var(--np-color-primary-container);
-    color: var(--np-color-on-primary-container);
-    font-weight: 600;
+    display: inline-flex;
   }
 
   .user-row-actions,

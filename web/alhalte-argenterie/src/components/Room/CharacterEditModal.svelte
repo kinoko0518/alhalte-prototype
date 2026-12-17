@@ -32,6 +32,7 @@
     CharacterView,
   } from "../../lib/types";
   import AssetPickerModal from "./AssetPickerModal.svelte";
+  import CharacterTransferMenu from "./CharacterTransferMenu.svelte";
 
   interface Props {
     open?: boolean;
@@ -78,6 +79,8 @@
   let busy = $state(false);
   let errorMessage = $state<string | null>(null);
   let deleteConfirmOpen = $state(false);
+  let transferMenuOpen = $state(false);
+  let transferAnchorEl = $state<HTMLElement | undefined>(undefined);
 
   // Profile & secret fields
   let name = $state("");
@@ -108,6 +111,9 @@
 
   const isEditMode = $derived(Boolean(character));
   const canUseAssets = $derived(store ? store.canUseAssets : true);
+  const canManageOwnership = $derived(
+    Boolean(isEditMode && character && (!store || store.canDeleteCharacter(character))),
+  );
   const pictureUrl = $derived(resolveAssetUrl(picture, api));
 
   function populateFromCharacter(ch: CharacterView | null): void {
@@ -552,7 +558,7 @@
             bind:selected={hideStatus}
             icons="both"
             aria-label="ステータスを秘匿"
-            disabled={busy}
+            disabled={busy || (isEditMode && !canManageOwnership)}
           />
         </div>
 
@@ -802,17 +808,33 @@
   </div>
 
   {#snippet actions()}
-    {#if isEditMode && character && (!store || store.canDeleteCharacter(character))}
-      <IconButton
-        type="button"
-        variant="text"
-        class="char-delete-icon-btn alht-destructive-icon-btn"
-        aria-label="キャラクターを削除"
-        disabled={busy}
-        onclick={() => (deleteConfirmOpen = true)}
-      >
-        <Icon>delete</Icon>
-      </IconButton>
+    {#if canManageOwnership && character}
+      <div class="char-owner-actions">
+        <Button
+          type="button"
+          variant="outlined"
+          shape="round"
+          class="char-delete-pill-btn"
+          disabled={busy}
+          onclick={() => (deleteConfirmOpen = true)}
+        >
+          {#snippet start()}<Icon>delete</Icon>{/snippet}
+          削除
+        </Button>
+        {#if store}
+          <Button
+            type="button"
+            variant="tonal"
+            shape="round"
+            bind:element={transferAnchorEl}
+            disabled={busy}
+            onclick={() => (transferMenuOpen = !transferMenuOpen)}
+          >
+            {#snippet start()}<Icon>swap_horiz</Icon>{/snippet}
+            移管
+          </Button>
+        {/if}
+      </div>
     {/if}
     <Button
       type="button"
@@ -831,6 +853,31 @@
       保存
     </Button>
   {/snippet}
+
+  {#if store && canManageOwnership && character}
+    <CharacterTransferMenu
+      bind:open={transferMenuOpen}
+      anchor={transferAnchorEl}
+      portrait={false}
+      placement="top-start"
+      {store}
+      {api}
+      {character}
+      onTransferred={(_targetName, targetUid) => {
+        if (
+          !store.isRoomOwner &&
+          store.currentUserId &&
+          store.currentUserId.toLowerCase() !== targetUid.toLowerCase()
+        ) {
+          open = false;
+          onCancel?.();
+        }
+      }}
+      onError={(msg) => {
+        errorMessage = msg;
+      }}
+    />
+  {/if}
 </Dialog>
 
 <Dialog
@@ -879,8 +926,18 @@
     overflow-x: hidden;
   }
 
-  :global(.char-delete-icon-btn) {
+  .char-owner-actions {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
     margin-inline-end: auto;
+  }
+
+  :global(.char-delete-pill-btn) {
+    --np-outlined-button-label-text-color: var(--np-color-error);
+    --np-outlined-button-outline-color: var(--np-color-error);
+    --np-button-label-text-color: var(--np-color-error);
+    color: var(--np-color-error);
   }
 
   :global(.char-delete-dialog-icon) {
@@ -994,6 +1051,7 @@
     width: 3.5rem;
     height: 3.5rem;
     object-fit: cover;
+    object-position: center top;
     transition: transform var(--np-motion-expressive-fast-spatial, 200ms ease);
   }
 
