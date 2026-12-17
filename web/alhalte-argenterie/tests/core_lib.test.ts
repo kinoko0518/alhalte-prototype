@@ -2578,4 +2578,213 @@ default = 0b0110
 
     store.dispose();
   });
+
+  it('keeps Lobby connected in metroRender, colors merge edges with branch lane, and bakes icons into standalone HTML without roster', async () => {
+    const { buildSceneMetroGraph, computeMetroGeometry, metroLaneColor } = await import(
+      '../src/lib/metroRender'
+    );
+    const { exportRoomOrSceneLog } = await import('../src/lib/roomExport');
+
+    const scenes: import('../src/lib/types').SceneView[] = [
+      {
+        manifestId: '00000000',
+        name: '導入',
+        isLobby: true,
+        tabletopStateAddr: '0000000000000002',
+        parents: [],
+        userIds: [],
+        localTabs: [
+          {
+            name: 'シーン',
+            addrHex: '0000000000000002',
+            binding: 'argenterie.scene.log.シーン',
+            isGlobal: false,
+            manifestId: '00000000',
+            channelPtr: 2,
+            canRead: true,
+            canWrite: true,
+            isOwner: true,
+          },
+        ],
+        panels: [],
+        pieces: [],
+        bgms: [],
+      },
+      {
+        manifestId: '00000001',
+        name: '本流',
+        isLobby: false,
+        tabletopStateAddr: '0000000100000001',
+        parents: ['00000000'],
+        userIds: [],
+        localTabs: [
+          {
+            name: 'シーン',
+            addrHex: '0000000100000001',
+            binding: 'argenterie.scene.log.シーン',
+            isGlobal: false,
+            manifestId: '00000001',
+            channelPtr: 1,
+            canRead: true,
+            canWrite: true,
+            isOwner: true,
+          },
+        ],
+        panels: [],
+        pieces: [],
+        bgms: [],
+      },
+      {
+        manifestId: '00000002',
+        name: '別行動',
+        isLobby: false,
+        tabletopStateAddr: '0000000200000001',
+        parents: ['00000000'],
+        userIds: [],
+        localTabs: [
+          {
+            name: 'シーン',
+            addrHex: '0000000200000001',
+            binding: 'argenterie.scene.log.シーン',
+            isGlobal: false,
+            manifestId: '00000002',
+            channelPtr: 1,
+            canRead: true,
+            canWrite: true,
+            isOwner: true,
+          },
+        ],
+        panels: [],
+        pieces: [],
+        bgms: [],
+      },
+      {
+        manifestId: '00000003',
+        name: '合流',
+        isLobby: false,
+        tabletopStateAddr: '0000000300000001',
+        parents: ['00000001', '00000002'],
+        userIds: [],
+        localTabs: [
+          {
+            name: 'シーン',
+            addrHex: '0000000300000001',
+            binding: 'argenterie.scene.log.シーン',
+            isGlobal: false,
+            manifestId: '00000003',
+            channelPtr: 1,
+            canRead: true,
+            canWrite: true,
+            isOwner: true,
+          },
+        ],
+        panels: [],
+        pieces: [],
+        bgms: [],
+      },
+    ];
+
+    // 1. Metro graph keeps Lobby at row 0 and connects children + colors branch & merge edges with lane 1
+    const graph = await buildSceneMetroGraph(scenes);
+    const geom = computeMetroGeometry(graph);
+    expect(geom.nodes.map((n) => [n.node.manifest_id, n.node.row, n.node.lane])).toEqual([
+      ['00000000', 0, 0],
+      ['00000001', 1, 0],
+      ['00000002', 2, 1],
+      ['00000003', 3, 0],
+    ]);
+    const branchEdge = geom.edges.find((e) => e.from === '00000000' && e.to === '00000002');
+    const mergeEdge = geom.edges.find((e) => e.from === '00000002' && e.to === '00000003');
+    expect(branchEdge?.color).toBe(metroLaneColor(1));
+    expect(mergeEdge?.color).toBe(metroLaneColor(1));
+
+    // 2. Standalone HTML export: no roster, header + metro popover button + tab strip + Base64-baked icon
+    const iconTin = 'a'.repeat(64);
+    const pngBytes = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x01, 0x02]);
+    const downloadSpy = vi.fn(async () => pngBytes);
+    const fakeApi = {
+      downloadUrl: (tin: string) => `/cellar/${tin}/download`,
+      download: downloadSpy,
+    } as unknown as AlhalteApi;
+
+    const globalTab: import('../src/lib/types').LogTabRef = {
+      name: '雑談',
+      addrHex: '0000000000000001',
+      binding: 'argenterie.lobby.log.雑談',
+      isGlobal: true,
+      manifestId: '00000000',
+      channelPtr: 1,
+      canRead: true,
+      canWrite: true,
+      isOwner: true,
+    };
+
+    const htmlOut = await exportRoomOrSceneLog(
+      {
+        roomId: 'AbCdEf12_',
+        roomName: 'テスト卓',
+        api: fakeApi,
+        scenes,
+        activeScene: scenes[0],
+        globalTabs: [globalTab],
+        characters: [],
+        catchupChannel: async (addrHex) => {
+          if (addrHex === '0000000000000002') {
+            return [
+              {
+                head: '000000000000000200000001',
+                seq: 1,
+                timestamp: 1700000100,
+                entropy: '1'.repeat(32),
+                userId: '1'.repeat(32),
+                speaker: '探索者',
+                icon: iconTin,
+                content: 'ロビー発言',
+                ast: [{ type: 'Text', text: 'ロビー発言' }],
+                renderedHtml: 'ロビー発言',
+                attachments: [],
+                deleted: false,
+                edited: false,
+              },
+              {
+                head: '000000000000000200000002',
+                seq: 2,
+                timestamp: 1700000105,
+                entropy: '2'.repeat(32),
+                userId: '1'.repeat(32),
+                speaker: '探索者',
+                icon: iconTin,
+                content: '2件目',
+                ast: [{ type: 'Text', text: '2件目' }],
+                renderedHtml: '2件目',
+                attachments: [],
+                deleted: false,
+                edited: false,
+              },
+            ];
+          }
+          return [];
+        },
+      },
+      { scope: 'room', format: 'html' },
+    );
+
+    // No character roster at top
+    expect(htmlOut.content).not.toContain('alht-export-roster');
+    // Header with scene title + metro toggle button + metro popover
+    expect(htmlOut.content).toContain('id="alht-scene-title"');
+    expect(htmlOut.content).toContain('>導入</h1>');
+    expect(htmlOut.content).toContain('id="alht-metro-toggle"');
+    expect(htmlOut.content).toContain('id="alht-metro-popover"');
+    expect(htmlOut.content).toContain('data-scene-target="scene-00000000"');
+    expect(htmlOut.content).toContain('data-scene-target="scene-00000003"');
+    // Tab strip with local | global tabs
+    expect(htmlOut.content).toContain('class="alht-export-tab-bar"');
+    expect(htmlOut.content).toContain('class="alht-export-tab-divider"');
+    expect(htmlOut.content).toContain('雑談');
+    // Icon statically baked as Base64 data URI and fetched only once
+    expect(downloadSpy).toHaveBeenCalledTimes(1);
+    expect(htmlOut.content).toContain('data:image/png;base64,iVBORw0KGgoBAg==');
+    expect(htmlOut.content).not.toContain(`/cellar/${iconTin}/download`);
+  });
 });

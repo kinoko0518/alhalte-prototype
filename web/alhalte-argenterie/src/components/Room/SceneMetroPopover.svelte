@@ -1,15 +1,16 @@
 <script lang="ts">
   import { IconButton, Ripple } from 'noph-ui';
   import { Icon } from 'noph-ui/icons';
-  import { buildMetroGraph, type MetroGraph } from '../../lib/orfevre';
+  import {
+    METRO_ROW_HEIGHT,
+    buildSceneMetroGraph,
+    computeMetroGeometry,
+  } from '../../lib/metroRender';
+  import type { MetroGraph } from '../../lib/orfevre';
   import type { RoomStore } from '../../lib/roomStore.svelte';
   import type { MenuPlacement } from '../../utils/menuPosition';
   import { usePortrait } from '../../utils/viewport.svelte';
   import AdaptiveMenu from '../ui/AdaptiveMenu.svelte';
-
-  const ROW_HEIGHT = 40;
-  const LANE_STEP = 28;
-  const GRAPH_PAD_X = 18;
 
   interface Props {
     open?: boolean;
@@ -37,14 +38,9 @@
   let metroGraph = $state<MetroGraph | null>(null);
 
   $effect(() => {
-    const inputs = store.scenes.map((scene, idx) => ({
-      manifest_id: scene.manifestId,
-      name: scene.name,
-      parents: scene.parents,
-      first_message_timestamp: idx,
-    }));
+    const scenes = store.scenes;
     let cancelled = false;
-    void buildMetroGraph(inputs).then((graph) => {
+    void buildSceneMetroGraph(scenes).then((graph) => {
       if (!cancelled) {
         metroGraph = graph;
       }
@@ -68,20 +64,16 @@
     onOpenSceneSplit?.();
   }
 
-  const nodes = $derived(metroGraph?.nodes ?? []);
-  const edges = $derived(metroGraph?.edges ?? []);
-  const nodeById = $derived(new Map(nodes.map((n) => [n.manifest_id, n])));
-  const maxLane = $derived(Math.max(0, ...nodes.map((n) => n.lane)));
-  const svgWidth = $derived(GRAPH_PAD_X * 2 + maxLane * LANE_STEP);
-  const svgHeight = $derived(Math.max(ROW_HEIGHT, nodes.length * ROW_HEIGHT));
+  const geometry = $derived(computeMetroGeometry(metroGraph));
 </script>
 
 {#snippet metroBody()}
   <div class="metro-popover-body">
-    {#if nodes.length > 0}
-      <div class="metro-canvas" style="min-height: {svgHeight}px;">
+    {#if geometry.nodes.length > 0}
+      <div class="metro-canvas" style="min-height: {geometry.svgHeight}px;">
         <div class="metro-rows" role="listbox" aria-label="シーン一覧">
-          {#each nodes as node (node.manifest_id)}
+          {#each geometry.nodes as item (item.node.manifest_id)}
+            {@const node = item.node}
             {@const isActive = node.manifest_id === store.activeSceneId}
             {@const trimmedName = node.name.trim()}
             <button
@@ -90,7 +82,7 @@
               aria-selected={isActive}
               aria-label={trimmedName || `シーン ${node.manifest_id}`}
               class={['metro-row', isActive && 'metro-row-active']}
-              style="height: {ROW_HEIGHT}px; padding-left: {svgWidth + 8}px;"
+              style="height: {geometry.rowHeight}px; padding-left: {geometry.svgWidth + 8}px;"
               onclick={() => handleSelectScene(node.manifest_id)}
             >
               {#if trimmedName}
@@ -103,42 +95,32 @@
 
         <svg
           class="metro-svg"
-          width={svgWidth}
-          height={svgHeight}
-          viewBox="0 0 {svgWidth} {svgHeight}"
+          width={geometry.svgWidth}
+          height={geometry.svgHeight}
+          viewBox="0 0 {geometry.svgWidth} {geometry.svgHeight}"
           aria-hidden="true"
         >
-          {#each edges as edge (`${edge.from}-${edge.to}`)}
-            {@const fromNode = nodeById.get(edge.from)}
-            {@const toNode = nodeById.get(edge.to)}
-            {#if fromNode && toNode}
-              {@const x1 = GRAPH_PAD_X + edge.from_lane * LANE_STEP}
-              {@const y1 = fromNode.row * ROW_HEIGHT + ROW_HEIGHT / 2}
-              {@const x2 = GRAPH_PAD_X + edge.to_lane * LANE_STEP}
-              {@const y2 = toNode.row * ROW_HEIGHT + ROW_HEIGHT / 2}
-              {@const midY = (y1 + y2) / 2}
-              <path
-                d="M {x1} {y1} C {x1} {midY}, {x2} {midY}, {x2} {y2}"
-                fill="none"
-                stroke="var(--np-color-outline)"
-                stroke-width="2"
-                stroke-linecap="round"
-                pointer-events="none"
-              />
-            {/if}
+          {#each geometry.edges as edge (edge.key)}
+            <path
+              d={edge.pathD}
+              fill="none"
+              stroke={edge.color}
+              stroke-width="2.25"
+              stroke-linecap="round"
+              pointer-events="none"
+            />
           {/each}
 
-          {#each nodes as node (node.manifest_id)}
+          {#each geometry.nodes as item (item.node.manifest_id)}
+            {@const node = item.node}
             {@const isActive = node.manifest_id === store.activeSceneId}
-            {@const cx = GRAPH_PAD_X + node.lane * LANE_STEP}
-            {@const cy = node.row * ROW_HEIGHT + ROW_HEIGHT / 2}
             {#if isActive}
               <circle
-                {cx}
-                {cy}
+                cx={item.cx}
+                cy={item.cy}
                 r={10}
                 fill="none"
-                stroke="var(--np-color-primary)"
+                stroke={item.color}
                 stroke-width="2"
                 opacity="0.35"
                 pointer-events="none"
@@ -147,8 +129,8 @@
             <!-- svelte-ignore a11y_click_events_have_key_events -->
             <!-- svelte-ignore a11y_no_static_element_interactions -->
             <circle
-              {cx}
-              {cy}
+              cx={item.cx}
+              cy={item.cy}
               r={14}
               fill="transparent"
               class="metro-node-hit"
@@ -157,13 +139,11 @@
             <!-- svelte-ignore a11y_click_events_have_key_events -->
             <!-- svelte-ignore a11y_no_static_element_interactions -->
             <circle
-              {cx}
-              {cy}
+              cx={item.cx}
+              cy={item.cy}
               r={isActive ? 7 : 5}
-              fill={isActive
-                ? 'var(--np-color-primary)'
-                : 'var(--np-color-surface-container-highest)'}
-              stroke={isActive ? 'var(--np-color-primary)' : 'var(--np-color-outline)'}
+              fill={isActive ? item.color : 'var(--np-color-surface-container-highest)'}
+              stroke={item.color}
               stroke-width="2"
               class="metro-node-circle"
               onclick={() => handleSelectScene(node.manifest_id)}
@@ -201,7 +181,7 @@
     estimatedWidth: 260,
     estimatedHeight: Math.min(
       440,
-      Math.max(120, (metroGraph?.nodes.length ?? store.scenes.length) * ROW_HEIGHT + 64),
+      Math.max(120, (metroGraph?.nodes.length ?? store.scenes.length) * METRO_ROW_HEIGHT + 64),
     ),
   }}
   role="dialog"
