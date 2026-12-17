@@ -32,7 +32,6 @@
     bgmMuted?: boolean;
     onOpenSceneSplit?: () => void;
     onOpenAssetPicker?: (kind: 'audio' | 'foreground' | 'background') => void;
-    onSelectBackground?: (bgi: BackgroundImage | null) => void | Promise<void>;
     onStopBgm?: () => void | Promise<void>;
     onOpenAccountSettings?: () => void;
     onSignIn?: () => void;
@@ -49,7 +48,6 @@
     bgmMuted = $bindable(false),
     onOpenSceneSplit,
     onOpenAssetPicker,
-    onSelectBackground,
     onStopBgm,
     onOpenAccountSettings,
     onSignIn,
@@ -232,9 +230,7 @@
       tin: current.tin,
       size: { x: nextW, y: nextH },
     };
-    if (onSelectBackground) {
-      await onSelectBackground(nextBgi);
-    } else if (store.activeScene) {
+    if (store.activeScene) {
       await store.setBgi(store.activeScene.manifestId, nextBgi);
     }
   }
@@ -274,9 +270,7 @@
       clearTimeout(bgiSaveTimer);
       bgiSaveTimer = null;
     }
-    if (onSelectBackground) {
-      await onSelectBackground(null);
-    } else if (store.activeScene) {
+    if (store.activeScene) {
       await store.setBgi(store.activeScene.manifestId, null);
     }
   }

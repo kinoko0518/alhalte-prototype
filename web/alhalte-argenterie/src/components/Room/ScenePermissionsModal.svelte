@@ -8,10 +8,9 @@
     List,
     ListItem,
     MenuItem,
-    TextField,
   } from 'noph-ui';
   import { Icon } from 'noph-ui/icons';
-  import { AlhalteApiError, type AlhalteApi } from '../../lib/api';
+  import type { AlhalteApi } from '../../lib/api';
   import {
     BINDING_SCENE_TABLETOP,
     PERM_ALL,
@@ -26,6 +25,7 @@
   import type { RoomStore } from '../../lib/roomStore.svelte';
   import type { AuthMap, UserProfile } from '../../lib/types';
   import AdaptiveMenu from '../ui/AdaptiveMenu.svelte';
+  import UserLookupDialog from './UserLookupDialog.svelte';
 
   interface Props {
     open?: boolean;
@@ -47,7 +47,7 @@
 
   const PRESET_LABELS: Record<ScenePermDisplay, string> = {
     owner: '管理者',
-    read_write: '参加（読み書き）',
+    read_write: '参加',
     read_only: '閲覧のみ',
     none: '非公開',
     scene_default: 'デフォルト',
@@ -70,14 +70,7 @@
   let activeTarget = $state<string | null>(null);
   let roleMenuAnchor = $state<HTMLElement | undefined>(undefined);
   let roleMenuOpen = $state(false);
-  let resolvedUsers = $state<Record<string, UserProfile>>({});
-
   let addUserDialogOpen = $state(false);
-  let lookupUsername = $state('');
-  let lookupLoading = $state(false);
-  let lookupResult = $state<UserProfile | null>(null);
-  let lookupError = $state<string | null>(null);
-  let lookupDebounceTimer: ReturnType<typeof setTimeout> | null = null;
 
   const normSceneId = $derived(formatManifestId(sceneManifestId));
   const isLobby = $derived(normSceneId === ROOT_MANIFEST_ID);
@@ -107,7 +100,7 @@
       const bits = authMap.users[uid] ?? authMap.default;
       const preset: ScenePermDisplay = hasOverride ? bitsToPreset(bits) : 'scene_default';
       const isOwner = hasOverride && (bits & PERM_OWNERSHIP) !== 0;
-      const profile = store.userProfiles[uid] ?? resolvedUsers[uid];
+      const profile = store.userProfiles[uid];
       return {
         userId: uid,
         bits,
@@ -132,24 +125,7 @@
 
   $effect(() => {
     if (!open) return;
-    const missingIds = userEntries
-      .map((u) => u.userId)
-      .filter((uid) => !(uid in store.userProfiles) && !(uid in resolvedUsers));
-    if (missingIds.length === 0) return;
-
-    void api
-      .resolveUsers(missingIds)
-      .then((profiles) => {
-        if (profiles.length === 0) return;
-        const next = { ...resolvedUsers };
-        for (const p of profiles) {
-          next[p.user_id.toLowerCase()] = p;
-        }
-        resolvedUsers = next;
-      })
-      .catch(() => {
-        // Non-fatal
-      });
+    void store.resolveUserProfiles(userEntries.map((u) => u.userId));
   });
 
   function openRoleMenu(target: string, anchorEl: HTMLElement): void {
@@ -218,58 +194,12 @@
   });
 
   function openAddUserDialog(): void {
-    lookupUsername = '';
-    lookupResult = null;
-    lookupError = null;
     addUserDialogOpen = true;
   }
 
-  async function runUserLookup(rawName: string): Promise<void> {
-    const clean = rawName.trim().replace(/^@+/, '').toLowerCase();
-    if (!clean) {
-      lookupResult = null;
-      lookupError = null;
-      return;
-    }
-    lookupLoading = true;
-    lookupError = null;
-    try {
-      const profile = await api.lookupUser(clean);
-      lookupResult = profile;
-      resolvedUsers = {
-        ...resolvedUsers,
-        [profile.user_id.toLowerCase()]: profile,
-      };
-    } catch (err) {
-      lookupResult = null;
-      if (err instanceof AlhalteApiError && err.status === 404) {
-        lookupError = '該当するユーザが見つかりません';
-      } else if (err instanceof AlhalteApiError && err.status === 400) {
-        lookupError = 'ユーザ名は小文字英数字と _（3〜32文字）で入力してください';
-      } else {
-        lookupError = err instanceof Error ? err.message : 'ユーザ検索に失敗しました';
-      }
-    } finally {
-      lookupLoading = false;
-    }
-  }
-
-  function handleLookupInput(): void {
-    lookupResult = null;
-    lookupError = null;
-    if (lookupDebounceTimer) clearTimeout(lookupDebounceTimer);
-    const clean = lookupUsername.trim().replace(/^@+/, '').toLowerCase();
-    if (/^[a-z0-9_]{3,32}$/.test(clean)) {
-      lookupDebounceTimer = setTimeout(() => {
-        void runUserLookup(clean);
-      }, 250);
-    }
-  }
-
-  async function confirmAddUser(): Promise<void> {
-    if (!lookupResult) return;
-    const uid = lookupResult.user_id.toLowerCase();
-    addUserDialogOpen = false;
+  async function confirmAddUser(profile: UserProfile): Promise<void> {
+    store.rememberUserProfile(profile);
+    const uid = profile.user_id.toLowerCase();
     await saveAuth({
       default: authMap.default,
       users: { ...authMap.users, [uid]: PERM_READ_WRITE },
@@ -412,7 +342,7 @@
           selected={activePreset === 'scene_default'}
           onclick={() => activeTarget && handleResetUserToDefault(activeTarget)}
         >
-          デフォルト（既定に従う）
+          デフォルト
         </MenuItem>
         <Divider />
       {/if}
@@ -428,7 +358,7 @@
         selected={activePreset === 'read_write'}
         onclick={() => handleSelectPreset('read_write')}
       >
-        参加（読み書き）
+        参加
       </MenuItem>
       <MenuItem
         role="menuitemradio"
@@ -450,78 +380,12 @@
 </Dialog>
 
 <!-- Nested Dialog: ユーザの追加 -->
-<Dialog bind:open={addUserDialogOpen} headline="ユーザの追加">
-  <div class="add-user-body">
-    <form
-      onsubmit={(e) => {
-        e.preventDefault();
-        void runUserLookup(lookupUsername);
-      }}
-    >
-      <TextField
-        label="ユーザ名"
-        prefixText="@"
-        variant="outlined"
-        bind:value={lookupUsername}
-        oninput={handleLookupInput}
-        placeholder="username"
-      >
-        {#snippet end()}
-          <IconButton
-            type="submit"
-            variant="text"
-            aria-label="ユーザを検索"
-            disabled={lookupLoading || !lookupUsername.trim()}
-          >
-            <Icon>search</Icon>
-          </IconButton>
-        {/snippet}
-      </TextField>
-    </form>
-
-    {#if lookupLoading}
-      <LinearProgress indeterminate />
-    {:else if lookupResult}
-      <div class="matched-user-card">
-        {#if lookupResult.icon}
-          <img
-            class="user-avatar-img"
-            src={api.downloadUrl(lookupResult.icon)}
-            alt={lookupResult.dispname}
-          />
-        {:else}
-          <div class="user-avatar-fallback">
-            {(lookupResult.dispname || lookupResult.username).slice(0, 1).toUpperCase()}
-          </div>
-        {/if}
-        <div class="matched-user-meta">
-          <span class="matched-dispname">{lookupResult.dispname}</span>
-          <span class="matched-handle">@{lookupResult.username}</span>
-        </div>
-      </div>
-    {:else if lookupError}
-      <p class="lookup-error">{lookupError}</p>
-    {/if}
-  </div>
-
-  {#snippet actions()}
-    <Button
-      type="button"
-      variant="outlined"
-      onclick={() => (addUserDialogOpen = false)}
-    >
-      キャンセル
-    </Button>
-    <Button
-      type="button"
-      variant="filled"
-      disabled={busy || !lookupResult}
-      onclick={confirmAddUser}
-    >
-      確定
-    </Button>
-  {/snippet}
-</Dialog>
+<UserLookupDialog
+  bind:open={addUserDialogOpen}
+  {api}
+  {busy}
+  onConfirm={confirmAddUser}
+/>
 
 <style>
   :global(.scene-permissions-dialog) {
@@ -586,42 +450,5 @@
     display: flex;
     align-items: center;
     gap: 0.25rem;
-  }
-
-  .add-user-body {
-    display: flex;
-    flex-direction: column;
-    gap: 1rem;
-    padding-top: 0.5rem;
-  }
-
-  .matched-user-card {
-    display: flex;
-    align-items: center;
-    gap: 0.75rem;
-    padding: 0.75rem;
-    border-radius: var(--np-shape-corner-medium);
-    background: var(--np-color-surface-container);
-  }
-
-  .matched-user-meta {
-    display: flex;
-    flex-direction: column;
-  }
-
-  .matched-dispname {
-    font-weight: 600;
-    color: var(--np-color-on-surface);
-  }
-
-  .matched-handle {
-    font-size: 0.8125rem;
-    color: var(--np-color-on-surface-variant);
-  }
-
-  .lookup-error {
-    margin: 0;
-    font-size: 0.875rem;
-    color: var(--np-color-error);
   }
 </style>

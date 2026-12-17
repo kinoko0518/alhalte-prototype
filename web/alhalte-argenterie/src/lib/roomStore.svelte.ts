@@ -767,6 +767,35 @@ export function createRoomStore(roomId: string, api: AlhalteApi) {
     panelThrottleMap.clear();
   }
 
+  async function resolveUserProfiles(userIds: string[]): Promise<void> {
+    if (typeof api.resolveUsers !== 'function') return;
+    const missingIds = [
+      ...new Set(
+        userIds
+          .map((uid) => uid.trim().toLowerCase())
+          .filter((uid) => uid && !(uid in userProfiles)),
+      ),
+    ];
+    if (missingIds.length === 0) return;
+    try {
+      const profiles = await api.resolveUsers(missingIds);
+      if (profiles.length > 0) {
+        const next = { ...userProfiles };
+        for (const p of profiles) {
+          next[p.user_id.toLowerCase()] = p;
+        }
+        userProfiles = next;
+      }
+    } catch {
+      // Non-fatal if profile batch resolution fails
+    }
+  }
+
+  function rememberUserProfile(profile: UserProfile): void {
+    const uid = profile.user_id.toLowerCase();
+    userProfiles = { ...userProfiles, [uid]: profile };
+  }
+
   async function refreshRoomMembers(): Promise<RoomMember[]> {
     if (typeof api.listRoomMembers !== 'function') {
       return roomMembers;
@@ -775,23 +804,7 @@ export function createRoomStore(roomId: string, api: AlhalteApi) {
       const list = await api.listRoomMembers(roomId);
       roomMembers = list;
       roomMembersLoaded = true;
-      const missingIds = list
-        .map((m) => m.user_id)
-        .filter((uid) => uid && !(uid in userProfiles));
-      if (missingIds.length > 0 && typeof api.resolveUsers === 'function') {
-        try {
-          const profiles = await api.resolveUsers(missingIds);
-          if (profiles.length > 0) {
-            const next = { ...userProfiles };
-            for (const p of profiles) {
-              next[p.user_id.toLowerCase()] = p;
-            }
-            userProfiles = next;
-          }
-        } catch {
-          // Non-fatal if profile batch resolution fails
-        }
-      }
+      await resolveUserProfiles(list.map((m) => m.user_id));
       return list;
     } catch {
       return roomMembers;
@@ -2210,6 +2223,8 @@ export function createRoomStore(roomId: string, api: AlhalteApi) {
     setActiveTab,
     catchupChannel,
     refreshRoomMembers,
+    resolveUserProfiles,
+    rememberUserProfile,
     sendMessage,
     editMessage,
     deleteMessage,

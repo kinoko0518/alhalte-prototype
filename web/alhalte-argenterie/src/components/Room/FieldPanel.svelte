@@ -598,7 +598,6 @@
     object-position: center;
     filter: blur(18px);
     transform: scale(1.08);
-    opacity: 0.85;
     pointer-events: none;
     user-select: none;
     z-index: 0;
