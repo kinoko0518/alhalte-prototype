@@ -319,6 +319,7 @@
   bind:open
   headline={modalHeadline}
   divider
+  closedby={busy ? 'none' : 'any'}
   class="scene-permissions-dialog"
   onclose={() => onClose?.()}
 >
