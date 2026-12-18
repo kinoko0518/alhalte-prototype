@@ -1,6 +1,6 @@
 <script lang="ts">
   import { tick } from 'svelte';
-  import { Button, IconButton, InputChip, List, ListItem, MenuItem, TextField } from 'noph-ui';
+  import { Button, Divider, IconButton, InputChip, List, ListItem, MenuItem, TextField } from 'noph-ui';
   import { Icon } from 'noph-ui/icons';
   import AdaptiveMenu from '../ui/AdaptiveMenu.svelte';
   import EntityAvatar from '../ui/EntityAvatar.svelte';
@@ -19,6 +19,7 @@
     canUseAssets?: boolean;
     canSplitScene?: boolean;
     characters?: CharacterView[];
+    placedCharacterIds?: string[];
     selectedCharacterId?: string | null;
     currentUserProfile?: UserProfile;
     downloadUrl?: (tin: string) => string;
@@ -38,6 +39,7 @@
     canUseAssets = true,
     canSplitScene = true,
     characters = [],
+    placedCharacterIds = [],
     selectedCharacterId = $bindable<string | null>(null),
     currentUserProfile,
     downloadUrl = (tin: string) => `/cellar/${encodeURIComponent(tin)}/download`,
@@ -73,6 +75,9 @@
   let speakerDraft = $state('');
   let speakerInputEl = $state<HTMLInputElement | HTMLTextAreaElement | undefined>(undefined);
 
+  const SPEAKER_MENU_MAX_VISIBLE_ROWS = 12;
+  const SPEAKER_MENU_ROW_HEIGHT_PX = 48;
+
   let charPillEl = $state<HTMLDivElement | undefined>(undefined);
   let charMenuOpen = $state(false);
 
@@ -83,6 +88,14 @@
     selectedCharacterId
       ? characters.find((c) => c.manifestId === selectedCharacterId)
       : undefined,
+  );
+
+  const placedCharacterIdSet = $derived(new Set(placedCharacterIds));
+  const prioritizedCharacters = $derived(
+    characters.filter((c) => placedCharacterIdSet.has(c.manifestId)),
+  );
+  const otherCharacters = $derived(
+    characters.filter((c) => !placedCharacterIdSet.has(c.manifestId)),
   );
 
   const baseSpeakerName = $derived(
@@ -750,7 +763,23 @@
   </AdaptiveMenu>
 {/if}
 
-<!-- Composer Character Selector Menu (characters ONLY; baseSpeakerName falls back to account name) -->
+{#snippet speakerMenuItem(ch: CharacterView)}
+  {@const chAvatarUrl = resolveCharacterIconUrl(ch, undefined, downloadUrl)}
+  <MenuItem
+    role="menuitemradio"
+    selected={selectedCharacterId === ch.manifestId}
+    onclick={() => selectCharacter(ch.manifestId)}
+  >
+    {#snippet avatar()}
+      <span class="char-menu-avatar-slot">
+        <EntityAvatar src={chAvatarUrl} alt="" />
+      </span>
+    {/snippet}
+    {ch.name}
+  </MenuItem>
+{/snippet}
+
+<!-- Composer Character Selector Menu (explicitly owned characters ONLY; baseSpeakerName falls back to account name) -->
 <AdaptiveMenu
   bind:open={charMenuOpen}
   anchor={charPillEl ?? null}
@@ -758,24 +787,28 @@
   headline="キャラクターを選択"
   ariaLabel="キャラクターを選択"
   placement="top-start"
+  class="composer-char-menu"
+  sheetClass="composer-char-sheet"
+  options={{
+    offset: 6,
+    estimatedWidth: 220,
+    estimatedHeight:
+      Math.min(SPEAKER_MENU_MAX_VISIBLE_ROWS, Math.max(1, characters.length)) *
+        SPEAKER_MENU_ROW_HEIGHT_PX +
+      16,
+  }}
 >
   {#if characters.length === 0}
-    <MenuItem disabled>キャラクターがいません</MenuItem>
+    <MenuItem disabled>所有しているキャラクターがいません</MenuItem>
   {:else}
-    {#each characters as ch (ch.manifestId)}
-      {@const chAvatarUrl = resolveCharacterIconUrl(ch, undefined, downloadUrl)}
-      <MenuItem
-        role="menuitemradio"
-        selected={selectedCharacterId === ch.manifestId}
-        onclick={() => selectCharacter(ch.manifestId)}
-      >
-        {#snippet avatar()}
-          <span class="char-menu-avatar-slot">
-            <EntityAvatar src={chAvatarUrl} alt="" />
-          </span>
-        {/snippet}
-        {ch.name}
-      </MenuItem>
+    {#each prioritizedCharacters as ch (ch.manifestId)}
+      {@render speakerMenuItem(ch)}
+    {/each}
+    {#if prioritizedCharacters.length > 0 && otherCharacters.length > 0}
+      <Divider />
+    {/if}
+    {#each otherCharacters as ch (ch.manifestId)}
+      {@render speakerMenuItem(ch)}
     {/each}
   {/if}
 </AdaptiveMenu>
@@ -1014,6 +1047,16 @@
     to {
       transform: scale(1);
     }
+  }
+
+  :global(.composer-char-menu > .np-menu) {
+    max-height: calc(12 * var(--np-menu-item-container-height, 3rem) + 1rem);
+    overflow-y: auto;
+    overscroll-behavior: contain;
+  }
+
+  :global(.composer-char-sheet > .np-sheet-content) {
+    max-height: calc(12 * var(--np-menu-item-container-height, 3rem) + 2.5rem);
   }
 
   @media (prefers-reduced-motion: reduce) {

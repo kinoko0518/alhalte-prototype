@@ -7,6 +7,55 @@ export const DEFAULT_PIECE_LONG_EDGE = 128;
 /** Default long-edge dimension (in logical tabletop px) for newly selected background images. */
 export const DEFAULT_BGI_LONG_EDGE = 1920;
 
+/** Minimum tabletop zoom scale (10%). */
+export const MIN_FIELD_SCALE = 0.1;
+
+/** Maximum tabletop zoom scale (400%). */
+export const MAX_FIELD_SCALE = 4;
+
+/** Portion of viewport width/height occupied by the initial fitted board (leaves breathing room around edges). */
+export const INITIAL_FIT_FILL_RATIO = 0.88;
+
+/**
+ * Computes the initial tabletop zoom scale so that the entire board content's
+ * longest dimension fits cleanly inside the viewport with margin.
+ */
+export function computeInitialFitScale(
+  viewportWidth: number,
+  viewportHeight: number,
+  contentWidth: number,
+  contentHeight: number,
+  opts: {
+    minScale?: number;
+    maxScale?: number;
+    maxInitialScale?: number;
+    fillRatio?: number;
+  } = {},
+): number {
+  const minScale = opts.minScale ?? MIN_FIELD_SCALE;
+  const maxScale = opts.maxScale ?? MAX_FIELD_SCALE;
+  const maxInitialScale = Math.min(maxScale, opts.maxInitialScale ?? 1);
+  const fillRatio = opts.fillRatio ?? INITIAL_FIT_FILL_RATIO;
+  if (
+    !Number.isFinite(viewportWidth) ||
+    !Number.isFinite(viewportHeight) ||
+    !Number.isFinite(contentWidth) ||
+    !Number.isFinite(contentHeight) ||
+    viewportWidth <= 0 ||
+    viewportHeight <= 0 ||
+    contentWidth <= 0 ||
+    contentHeight <= 0
+  ) {
+    return 1;
+  }
+  const fitScale = Math.min(
+    (viewportWidth * fillRatio) / contentWidth,
+    (viewportHeight * fillRatio) / contentHeight,
+  );
+  const clamped = Math.min(maxInitialScale, Math.max(minScale, fitScale));
+  return Number(clamped.toFixed(4));
+}
+
 /**
  * Scales `(naturalWidth, naturalHeight)` so the longest edge equals `longEdge`
  * while preserving the original aspect ratio.

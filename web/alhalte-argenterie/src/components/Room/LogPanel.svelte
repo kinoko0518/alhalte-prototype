@@ -31,6 +31,8 @@
     activeTabAddr?: string;
     messages?: ChatMessage[];
     characters?: CharacterView[];
+    speakerCharacters?: CharacterView[];
+    placedCharacterIds?: string[];
     selectedCharacterId?: string | null;
     userProfiles?: Record<string, UserProfile>;
     currentUserId?: string | null;
@@ -89,6 +91,8 @@
     activeTabAddr = $bindable(''),
     messages = [],
     characters = [],
+    speakerCharacters,
+    placedCharacterIds = [],
     selectedCharacterId = $bindable<string | null>(null),
     userProfiles = {},
     currentUserId = null,
@@ -350,22 +354,68 @@
   let composerRef = $state<LogComposer | undefined>(undefined);
   let lastScrolledTab = '';
   let lastMessageCount = 0;
+  let hasScrolledInitialOpen = false;
+  let wasOpen = false;
+  let wasNearBottomBeforeUpdate = true;
+
+  function scrollMessageListToBottom(): void {
+    const apply = () => {
+      if (messageListEl) {
+        messageListEl.scrollTop = messageListEl.scrollHeight;
+      }
+    };
+    void tick().then(() => {
+      apply();
+      if (typeof requestAnimationFrame === 'function') {
+        requestAnimationFrame(apply);
+      }
+    });
+  }
+
+  $effect.pre(() => {
+    const _count = visibleMessages.length;
+    const _tab = activeTabAddr;
+    const _open = open;
+    const el = messageListEl;
+    if (el) {
+      wasNearBottomBeforeUpdate = el.scrollHeight - el.scrollTop - el.clientHeight < 120;
+    }
+  });
 
   $effect(() => {
     const el = messageListEl;
+    const isOpen = open;
+    const tab = activeTabAddr;
     const count = visibleMessages.length;
-    const tabChanged = activeTabAddr !== lastScrolledTab;
-    if (!el) return;
-
-    if (tabChanged || count > lastMessageCount) {
-      const nearBottom = el.scrollHeight - el.scrollTop - el.clientHeight < 120;
-      if (tabChanged || nearBottom) {
-        void tick().then(() => {
-          el.scrollTop = el.scrollHeight;
-        });
-      }
+    const tabChanged = tab !== lastScrolledTab;
+    const justOpened = isOpen && !wasOpen;
+    if (!el) {
+      wasOpen = isOpen;
+      return;
     }
-    lastScrolledTab = activeTabAddr;
+
+    if (tabChanged) {
+      hasScrolledInitialOpen = false;
+    }
+
+    const needsInitialBottomScroll = isOpen && count > 0 && !hasScrolledInitialOpen;
+    const hasNewMessages = count > lastMessageCount;
+
+    if (
+      isOpen &&
+      (needsInitialBottomScroll ||
+        tabChanged ||
+        (justOpened && !hasScrolledInitialOpen) ||
+        (hasNewMessages && wasNearBottomBeforeUpdate))
+    ) {
+      if (count > 0) {
+        hasScrolledInitialOpen = true;
+      }
+      scrollMessageListToBottom();
+    }
+
+    wasOpen = isOpen;
+    lastScrolledTab = tab;
     lastMessageCount = count;
   });
 
@@ -684,7 +734,8 @@
         {canWriteActiveTab}
         {canUseAssets}
         {canSplitScene}
-        {characters}
+        characters={speakerCharacters ?? characters}
+        {placedCharacterIds}
         bind:selectedCharacterId
         {currentUserProfile}
         {downloadUrl}

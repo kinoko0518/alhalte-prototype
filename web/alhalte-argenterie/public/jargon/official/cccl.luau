@@ -79,6 +79,94 @@ local function split_expr_and_comment(s)
 	return trim(s), nil
 end
 
+local function format_desugared(ast, resolver, depth)
+	depth = depth or 0
+	if type(ast) ~= "table" then
+		return tostring(ast)
+	end
+	local t = ast.type
+	if t == "Literal" then
+		return tostring(ast.value)
+	elseif t == "Ref" then
+		if depth >= 16 or type(resolver) ~= "function" then
+			return "{" .. tostring(ast.name) .. "}"
+		end
+		local val, status = resolver(ast.name)
+		if status ~= "ok" or val == nil then
+			return "{" .. tostring(ast.name) .. "}"
+		end
+		if type(val) == "number" then
+			return tostring(val)
+		elseif type(val) == "string" then
+			local num = tonumber(val)
+			if num ~= nil then
+				return tostring(num)
+			end
+			local ok_p, sub_ast = pcall(abcd.parse, val)
+			if ok_p then
+				return format_desugared(sub_ast, resolver, depth + 1)
+			end
+		end
+		return tostring(val)
+	elseif t == "SumDice" then
+		local c = if type(ast.count) == "table" then format_desugared(ast.count, resolver, depth) else tostring(ast.count)
+		local s = if type(ast.sides) == "table" then format_desugared(ast.sides, resolver, depth) else tostring(ast.sides)
+		return c .. "D" .. s
+	elseif t == "EachDice" then
+		local c = if type(ast.count) == "table" then format_desugared(ast.count, resolver, depth) else tostring(ast.count)
+		local s = if type(ast.sides) == "table" then format_desugared(ast.sides, resolver, depth) else tostring(ast.sides)
+		return c .. "B" .. s
+	elseif t == "TallyDice" then
+		local c = if type(ast.count) == "table" then format_desugared(ast.count, resolver, depth) else tostring(ast.count)
+		local s = if type(ast.sides) == "table" then format_desugared(ast.sides, resolver, depth) else tostring(ast.sides)
+		return c .. "TZ" .. s
+	elseif t == "Choice" then
+		local count = ast.count or 1
+		local count_str = if type(count) == "table"
+			then format_desugared(count, resolver, depth)
+			elseif count == 1 then ""
+			else tostring(count)
+		return "choice" .. count_str .. "(" .. table.concat(ast.items or {}, ", ") .. ")"
+	elseif t == "Neg" then
+		local inner = format_desugared(ast.expr, resolver, depth)
+		if ast.expr.type == "Add" then
+			return "-(" .. inner .. ")"
+		end
+		return "-" .. inner
+	elseif t == "Not" then
+		return "!(" .. format_desugared(ast.expr, resolver, depth) .. ")"
+	elseif t == "Add" then
+		local l = format_desugared(ast.left, resolver, depth)
+		local r = format_desugared(ast.right, resolver, depth)
+		if ast.right.type == "Neg" or string.sub(r, 1, 1) == "-" then
+			return l .. r
+		elseif string.sub(r, 1, 1) == "+" then
+			return l .. r
+		end
+		return l .. "+" .. r
+	elseif t == "Mul" or t == "Div" then
+		local sym = if t == "Mul" then "*" else "/"
+		local l = format_desugared(ast.left, resolver, depth)
+		local r = format_desugared(ast.right, resolver, depth)
+		if ast.left.type == "Add" then
+			l = "(" .. l .. ")"
+		end
+		if ast.right.type == "Add" or (t == "Div" and (ast.right.type == "Mul" or ast.right.type == "Div")) then
+			r = "(" .. r .. ")"
+		end
+		return l .. sym .. r
+	elseif t == "Eq" or t == "Greater" or t == "GreaterEq" or t == "Less" or t == "LessEq" then
+		local sym = if t == "Eq"
+			then "="
+			elseif t == "Greater" then ">"
+			elseif t == "GreaterEq" then ">="
+			elseif t == "Less" then "<"
+			else "<="
+		return format_desugared(ast.left, resolver, depth) .. sym .. format_desugared(ast.right, resolver, depth)
+	end
+	return ""
+end
+
 local function parse_status_line(line)
 	local s = trim(line)
 	if string.sub(s, 1, 1) ~= ":" then
@@ -243,10 +331,15 @@ function cccl.run(ast, ctx)
 						local old_label = if cur_status == "missing" and status_cmd.op == "="
 							then "(未設定)"
 							else tostring(old_num)
-						local comment_part = if status_cmd.comment ~= nil then " " .. status_cmd.comment else ""
+						local orig_expr = trim(line)
+						local desugared = format_desugared(status_cmd.ast, resolver)
+						local has_refs = #abcd.refs(status_cmd.ast) > 0
+						local desugared_part = if (#res.rolls > 0 or has_refs) and desugared ~= ""
+							then " (" .. desugared .. ")"
+							else ""
 						local dice_part = if #res.rolls > 0 then " ＞ " .. res.text else ""
-						local rendered = status_cmd.raw_cmd
-							.. comment_part
+						local rendered = orig_expr
+							.. desugared_part
 							.. dice_part
 							.. " ＞ "
 							.. status_cmd.key
@@ -279,8 +372,10 @@ function cccl.run(ast, ctx)
 						if type(fn_attribute) == "function" then
 							fn_attribute("staging.diceroll", "diceroll")
 						end
-						local comment_part = if dice_cmd.comment ~= nil then " " .. dice_cmd.comment else ""
-						local rendered = dice_cmd.expr .. comment_part .. " ＞ " .. res.text
+						local orig_expr = trim(line)
+						local desugared = format_desugared(dice_cmd.ast, resolver)
+						local desugared_part = if desugared ~= "" then " (" .. desugared .. ")" else ""
+						local rendered = orig_expr .. desugared_part .. " ＞ " .. res.text
 						table.insert(out_nodes, generast.Freeze({ generast.Text(rendered) }))
 					end
 				else

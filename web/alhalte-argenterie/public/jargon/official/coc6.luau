@@ -239,15 +239,15 @@ function coc6.run(ast, ctx)
 						local target = math.floor(target_val)
 						local r = if salt ~= nil then fn_random(1, 100, salt) else fn_random(1, 100)
 						local judgement, color = judge_coc6(r, target, parsed.is_ccb)
-						local skill_part = if parsed.skill ~= nil then " 【" .. parsed.skill .. "】" else ""
-						local cmd_str = parsed.cmd .. "<=" .. tostring(target) .. skill_part
+						local orig_expr = trim(line)
+						local desugared = "(1D100<=" .. tostring(target) .. ")"
 
 						local inner = {}
 						if parsed.secret then
 							table.insert(inner, generast.Pill(0x787878ff, { generast.Text("シークレット") }))
 							table.insert(inner, generast.Text(" "))
 						end
-						table.insert(inner, generast.Text(cmd_str .. " ＞ " .. tostring(r) .. " ＞ "))
+						table.insert(inner, generast.Text(orig_expr .. " " .. desugared .. " ＞ " .. tostring(r) .. " ＞ "))
 						table.insert(inner, generast.TextColor(color, { generast.Text(judgement) }))
 						table.insert(out_nodes, generast.Freeze(inner))
 					end

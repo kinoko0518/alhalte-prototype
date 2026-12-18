@@ -9,7 +9,70 @@ import {
 /** Default Argenterie slate-blue seed color (`#4f6d8c`) used when no BGI is set. */
 export const DEFAULT_SEED_ARGB = 0xff4f6d8c;
 
+/** LocalStorage key for persisting the last room's Material You seed ARGB across reloads. */
+export const LAST_THEME_SEED_STORAGE_KEY = 'alhalte:last-theme-seed:v1';
+
 const MAX_SAMPLE_DIMENSION = 128;
+
+/** Reads the persisted Material You seed ARGB color from `localStorage`, if available. */
+export function loadCachedThemeSeedArgb(
+  storage?: Pick<Storage, 'getItem'> | null,
+): number | null {
+  let store: Pick<Storage, 'getItem'> | null = null;
+  if (storage !== undefined) {
+    store = storage;
+  } else if (typeof window !== 'undefined') {
+    try {
+      store = window.localStorage;
+    } catch {
+      store = null;
+    }
+  }
+  if (!store) return null;
+  try {
+    const raw = store.getItem(LAST_THEME_SEED_STORAGE_KEY);
+    if (!raw) return null;
+    const parsed = Number.parseInt(raw, 10);
+    if (!Number.isFinite(parsed)) return null;
+    return parsed >>> 0;
+  } catch {
+    return null;
+  }
+}
+
+/** Persists a Material You seed ARGB color to `localStorage`. */
+export function saveCachedThemeSeedArgb(
+  sourceArgb: number,
+  storage?: Pick<Storage, 'setItem'> | null,
+): void {
+  if (!Number.isFinite(sourceArgb)) return;
+  let store: Pick<Storage, 'setItem'> | null = null;
+  if (storage !== undefined) {
+    store = storage;
+  } else if (typeof window !== 'undefined') {
+    try {
+      store = window.localStorage;
+    } catch {
+      store = null;
+    }
+  }
+  if (!store) return;
+  try {
+    store.setItem(LAST_THEME_SEED_STORAGE_KEY, String(sourceArgb >>> 0));
+  } catch {
+    // Ignore storage quota or private-mode errors
+  }
+}
+
+/** Restores the last cached Material You theme (falling back to `DEFAULT_SEED_ARGB`). */
+export function restoreCachedMaterialYouTheme(
+  target: HTMLElement | null = typeof document !== 'undefined' ? document.documentElement : null,
+  storage?: Pick<Storage, 'getItem'> | null,
+): number {
+  const seed = loadCachedThemeSeedArgb(storage) ?? DEFAULT_SEED_ARGB;
+  applyMaterialYouFromArgb(seed, target);
+  return seed;
+}
 
 /**
  * Extracts a Material You seed ARGB color from an RGBA pixel buffer
@@ -173,8 +236,15 @@ export async function applyMaterialYouFromImageUrl(
   url: string | null | undefined,
   target: HTMLElement | null = typeof document !== 'undefined' ? document.documentElement : null,
 ): Promise<number> {
+  const persistIfRoot = (seed: number) => {
+    if (typeof document !== 'undefined' && target === document.documentElement) {
+      saveCachedThemeSeedArgb(seed);
+    }
+  };
+
   if (!url || typeof Image === 'undefined') {
     applyMaterialYouFromArgb(DEFAULT_SEED_ARGB, target);
+    persistIfRoot(DEFAULT_SEED_ARGB);
     return DEFAULT_SEED_ARGB;
   }
 
@@ -184,10 +254,12 @@ export async function applyMaterialYouFromImageUrl(
     img.onload = () => {
       const seed = extractSeedArgbFromImage(img);
       applyMaterialYouFromArgb(seed, target);
+      persistIfRoot(seed);
       resolve(seed);
     };
     img.onerror = () => {
       applyMaterialYouFromArgb(DEFAULT_SEED_ARGB, target);
+      persistIfRoot(DEFAULT_SEED_ARGB);
       resolve(DEFAULT_SEED_ARGB);
     };
     img.src = url;

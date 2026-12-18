@@ -14,10 +14,10 @@ local frozen_roll = {
 }
 
 local COLORS = {
-	critical = 0x1565c0ff,
-	fumble = 0xb71c1cff,
-	success = 0x2e7d32ff,
-	failure = 0xc62828ff,
+	critical = 0x2979ffff,
+	fumble = 0xe53935ff,
+	success = 0x2196f3ff,
+	failure = 0xf44336ff,
 }
 
 local function unescape_field(s)

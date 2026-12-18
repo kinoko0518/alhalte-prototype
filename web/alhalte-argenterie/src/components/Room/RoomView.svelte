@@ -1,5 +1,16 @@
 <script lang="ts">
-  import { Button, Dialog, Divider, IconButton, LinearProgress, List, ListItem, MenuItem, Snackbar } from 'noph-ui';
+  import {
+    Button,
+    Dialog,
+    Divider,
+    IconButton,
+    LinearProgress,
+    List,
+    ListItem,
+    MenuItem,
+    SegmentedButton,
+    Snackbar,
+  } from 'noph-ui';
   import { Icon } from 'noph-ui/icons';
   import { AlhalteApi } from '../../lib/api';
   import {
@@ -12,6 +23,8 @@
     DEFAULT_BGI_LONG_EDGE,
     DEFAULT_FIELD_ITEM_LONG_EDGE,
     DEFAULT_PIECE_LONG_EDGE,
+    MAX_FIELD_SCALE,
+    MIN_FIELD_SCALE,
     measureImageFitSize,
   } from '../../utils/image';
   import { getScenePieceCharacterIds, randomHex8 } from '../../lib/roomParsers';
@@ -76,6 +89,7 @@
   let logMetroAnchorEl = $state<HTMLElement | undefined>(undefined);
   let characterModalOpen = $state(false);
   let rosterDialogOpen = $state(false);
+  let rosterFilter = $state<'mine' | 'all'>('mine');
   let editingCharacter = $state<CharacterView | null>(null);
   let deletingCharacter = $state<CharacterView | null>(null);
   let deleteCharDialogOpen = $state(false);
@@ -120,7 +134,11 @@
     return first ? resolveAssetUrl(first.tin, api) : '';
   });
 
-  const placedCharIdSet = $derived(new Set(getScenePieceCharacterIds(store.activeScene)));
+  const placedCharIds = $derived(getScenePieceCharacterIds(store.activeScene));
+  const placedCharIdSet = $derived(new Set(placedCharIds));
+  const rosterCharacters = $derived(
+    rosterFilter === 'mine' ? store.ownedCharacters : store.characters,
+  );
   const roomPillLabel = $derived(store.roomName.trim() || 'Alhalte Room');
 
   let prevPortrait: boolean | null = null;
@@ -146,15 +164,17 @@
   });
 
   $effect(() => {
-    if (store.characters.length === 0) {
+    const speakable = store.ownedCharacters;
+    if (speakable.length === 0) {
       if (selectedCharacterId !== null) selectedCharacterId = null;
       return;
     }
     if (
       !selectedCharacterId ||
-      !store.characters.some((c) => c.manifestId === selectedCharacterId)
+      !speakable.some((c) => c.manifestId === selectedCharacterId)
     ) {
-      selectedCharacterId = store.characters[0].manifestId;
+      const preferred = speakable.find((c) => placedCharIdSet.has(c.manifestId)) ?? speakable[0];
+      selectedCharacterId = preferred.manifestId;
     }
   });
 
@@ -446,6 +466,7 @@
           }}
           onPasteCharacter={handlePasteCharacter}
           onOpenRoster={() => {
+            rosterFilter = store.ownedCharacters.length > 0 ? 'mine' : 'all';
             rosterDialogOpen = true;
           }}
         />
@@ -488,10 +509,10 @@
           canWrite={store.canUseAssets && store.canWriteTabletop}
           {isPortrait}
           onZoomIn={() => {
-            scale = Math.min(4, +(scale * 1.2).toFixed(3));
+            scale = Math.min(MAX_FIELD_SCALE, +(scale * 1.2).toFixed(3));
           }}
           onZoomOut={() => {
-            scale = Math.max(0.25, +(scale / 1.2).toFixed(3));
+            scale = Math.max(MIN_FIELD_SCALE, +(scale / 1.2).toFixed(3));
           }}
           onToggleLog={() => {
             logOpen = !logOpen;
@@ -513,6 +534,8 @@
     activeTabAddr={store.activeTabAddr}
     messages={store.activeTabMessages}
     characters={store.characters}
+    speakerCharacters={store.ownedCharacters}
+    placedCharacterIds={placedCharIds}
     bind:selectedCharacterId
     userProfiles={store.userProfiles}
     currentUserId={store.currentUserId}
@@ -677,73 +700,88 @@
     }}
   />
 
-  <Dialog bind:open={rosterDialogOpen} headline="全キャラクター一覧">
-    <div class="piece-picker-body">
-      {#if store.characters.length === 0}
-        <p class="empty-hint">まだキャラクターが登録されていません。</p>
-      {:else}
-        <List>
-          {#each store.characters as char (char.manifestId)}
-            {@const isPlaced = placedCharIdSet.has(char.manifestId)}
-            {@const iconUrl = resolveCharacterIconUrl(char, api)}
-            <ListItem
-              supportingText={isPlaced ? '現在の盤面に駒を配置済み' : '現在の盤面には未配置'}
-            >
-              {#snippet avatar()}
-                <span class="roster-avatar-slot">
-                  <EntityAvatar src={iconUrl} alt={char.name} />
-                </span>
-              {/snippet}
-              {char.name}
-              {#snippet end()}
-                <div class="roster-item-actions">
-                  {#if store.canWriteTabletop}
-                    <IconButton
-                      variant="text"
-                      size="s"
-                      aria-label="盤面に駒を配置"
-                      onclick={() => {
-                        void handlePlacePiece(char.manifestId);
-                        rosterDialogOpen = false;
-                      }}
-                    >
-                      <Icon>add_location_alt</Icon>
-                    </IconButton>
-                  {/if}
-                  {#if store.canEditCharacter(char)}
-                    <IconButton
-                      variant="text"
-                      size="s"
-                      aria-label="キャラクターを編集"
-                      onclick={() => {
-                        rosterDialogOpen = false;
-                        editingCharacter = char;
-                        characterModalOpen = true;
-                      }}
-                    >
-                      <Icon>edit</Icon>
-                    </IconButton>
-                  {/if}
-                  {#if store.canDeleteCharacter(char)}
-                    <IconButton
-                      variant="text"
-                      size="s"
-                      class="alht-destructive-icon-btn"
-                      aria-label="キャラクターを削除"
-                      onclick={() => {
-                        deletingCharacter = char;
-                        deleteCharDialogOpen = true;
-                      }}
-                    >
-                      <Icon>delete</Icon>
-                    </IconButton>
-                  {/if}
-                </div>
-              {/snippet}
-            </ListItem>
-          {/each}
-        </List>
-      {/if}
+  <Dialog bind:open={rosterDialogOpen} headline="キャラクター一覧">
+    <div class="roster-dialog-content">
+      <div class="roster-filter-bar">
+        <SegmentedButton
+          name="character-roster-filter"
+          class="roster-filter-segmented"
+          bind:group={rosterFilter}
+          options={[
+            { value: 'mine', label: '自分のキャラ' },
+            { value: 'all', label: 'すべてのキャラ' },
+          ]}
+        />
+      </div>
+      <div class="piece-picker-body">
+        {#if store.characters.length === 0}
+          <p class="empty-hint">まだキャラクターが登録されていません。</p>
+        {:else if rosterCharacters.length === 0}
+          <p class="empty-hint">自分が所有しているキャラクターはまだありません。</p>
+        {:else}
+          <List>
+            {#each rosterCharacters as char (char.manifestId)}
+              {@const isPlaced = placedCharIdSet.has(char.manifestId)}
+              {@const iconUrl = resolveCharacterIconUrl(char, api)}
+              <ListItem
+                supportingText={isPlaced ? '現在の盤面に駒を配置済み' : '現在の盤面には未配置'}
+              >
+                {#snippet avatar()}
+                  <span class="roster-avatar-slot">
+                    <EntityAvatar src={iconUrl} alt={char.name} />
+                  </span>
+                {/snippet}
+                {char.name}
+                {#snippet end()}
+                  <div class="roster-item-actions">
+                    {#if store.canWriteTabletop}
+                      <IconButton
+                        variant="text"
+                        size="s"
+                        aria-label="盤面に駒を配置"
+                        onclick={() => {
+                          void handlePlacePiece(char.manifestId);
+                          rosterDialogOpen = false;
+                        }}
+                      >
+                        <Icon>add_location_alt</Icon>
+                      </IconButton>
+                    {/if}
+                    {#if store.canEditCharacter(char)}
+                      <IconButton
+                        variant="text"
+                        size="s"
+                        aria-label="キャラクターを編集"
+                        onclick={() => {
+                          rosterDialogOpen = false;
+                          editingCharacter = char;
+                          characterModalOpen = true;
+                        }}
+                      >
+                        <Icon>edit</Icon>
+                      </IconButton>
+                    {/if}
+                    {#if store.canDeleteCharacter(char)}
+                      <IconButton
+                        variant="text"
+                        size="s"
+                        class="alht-destructive-icon-btn"
+                        aria-label="キャラクターを削除"
+                        onclick={() => {
+                          deletingCharacter = char;
+                          deleteCharDialogOpen = true;
+                        }}
+                      >
+                        <Icon>delete</Icon>
+                      </IconButton>
+                    {/if}
+                  </div>
+                {/snippet}
+              </ListItem>
+            {/each}
+          </List>
+        {/if}
+      </div>
     </div>
     {#snippet actions()}
       {#if store.canWriteRoom}
@@ -880,6 +918,23 @@
     right: 16px;
     pointer-events: auto;
     transition: bottom var(--np-motion-expressive-fast-spatial, 200ms cubic-bezier(0.2, 0, 0, 1));
+  }
+
+  .roster-dialog-content {
+    display: flex;
+    flex-direction: column;
+    gap: 0.75rem;
+    min-width: 280px;
+  }
+
+  .roster-filter-bar {
+    display: flex;
+    width: 100%;
+  }
+
+  :global(.roster-filter-segmented) {
+    display: grid;
+    width: 100%;
   }
 
   .piece-picker-body {

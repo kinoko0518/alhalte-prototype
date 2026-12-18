@@ -17,6 +17,12 @@
   import logoBlack from "../../../assets/logo-black.png";
   import logoWhite from "../../../assets/logo-white.png";
   import { AlhalteApi, AlhalteApiError } from "../../lib/api";
+  import {
+    computeMaxRecentRoomsForTwoRows,
+    loadRecentRooms,
+    removeRecentRoom,
+    type RecentRoomEntry,
+  } from "../../lib/localCache";
   import { buildDefaultRoomZip } from "../../lib/orfevre";
   import {
     parseRoomMeta,
@@ -53,6 +59,9 @@
 
   // Logged-in room management fields
   let ownedRooms = $state<RoomSummary[]>([]);
+  let recentRooms = $state<RecentRoomEntry[]>(loadRecentRooms());
+  let recentGridEl = $state<HTMLElement | undefined>(undefined);
+  let recentGridWidth = $state(0);
   let roomsLoading = $state(false);
   let roomError = $state<string | null>(null);
 
@@ -87,6 +96,45 @@
   // Toast snackbar state
   let toastOpen = $state(false);
   let toastMessage = $state("");
+
+  const ownedRoomMap = $derived(
+    new Map(ownedRooms.map((room) => [room.room_id, room])),
+  );
+
+  const maxRecentRooms = $derived(
+    computeMaxRecentRoomsForTwoRows(recentGridWidth),
+  );
+
+  const visibleRecentRooms = $derived.by(() =>
+    recentRooms.slice(0, maxRecentRooms).map((entry) => {
+      const owned = ownedRoomMap.get(entry.roomId);
+      if (!owned) return entry;
+      const meta = parseRoomMeta(owned.room_meta);
+      return {
+        ...entry,
+        name: meta.name || entry.name,
+        thumbnail: meta.thumbnail || entry.thumbnail,
+      };
+    }),
+  );
+
+  $effect(() => {
+    const el = recentGridEl;
+    if (!el) return;
+    const syncWidth = () => {
+      recentGridWidth = el.clientWidth;
+    };
+    syncWidth();
+    if (typeof ResizeObserver !== "undefined") {
+      const ro = new ResizeObserver(syncWidth);
+      ro.observe(el);
+      return () => ro.disconnect();
+    }
+    if (typeof window !== "undefined") {
+      window.addEventListener("resize", syncWidth);
+      return () => window.removeEventListener("resize", syncWidth);
+    }
+  });
 
   const deleteRoomLabel = $derived(
     deleteTargetRoom
@@ -167,6 +215,7 @@
   }
 
   onMount(() => {
+    recentRooms = loadRecentRooms();
     void loadInitialSession();
   });
 
@@ -254,6 +303,7 @@
     try {
       await api.deleteRoom(target.room_id);
       ownedRooms = ownedRooms.filter((r) => r.room_id !== target.room_id);
+      recentRooms = removeRecentRoom(target.room_id);
       deleteDialogOpen = false;
       deleteTargetRoom = null;
       deleteConfirmInput = "";
@@ -316,6 +366,48 @@
           <div class="hero-underline" aria-hidden="true"></div>
         </div>
       </section>
+
+      {#if visibleRecentRooms.length > 0}
+        <div class="section-header-row">
+          <h2 class="section-heading">最近訪れた部屋</h2>
+        </div>
+
+        <section
+          class="rooms-grid"
+          bind:this={recentGridEl}
+          data-testid="recent-rooms-list"
+          aria-label="最近訪れた部屋"
+        >
+          {#each visibleRecentRooms as room (room.roomId)}
+            {@const thumbUrl = room.thumbnail
+              ? resolveAssetUrl(room.thumbnail, api)
+              : ""}
+            <Card
+              variant="outlined"
+              class="room-card alht-media-card"
+              data-testid="recent-room-card-{room.roomId}"
+              aria-label={room.name}
+              onclick={() => navigateToRoom(room.roomId)}
+            >
+              {#if thumbUrl}
+                <img
+                  class="room-card-thumb"
+                  src={thumbUrl}
+                  alt=""
+                  loading="lazy"
+                  draggable="false"
+                />
+              {:else}
+                <div class="room-card-placeholder" aria-hidden="true"></div>
+              {/if}
+
+              <div class="room-card-overlay">
+                <h3 class="room-card-name" title={room.name}>{room.name}</h3>
+              </div>
+            </Card>
+          {/each}
+        </section>
+      {/if}
 
       <div class="section-header-row">
         <h2 class="section-heading">所有している部屋</h2>

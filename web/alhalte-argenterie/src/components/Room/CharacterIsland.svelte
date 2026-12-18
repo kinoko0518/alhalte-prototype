@@ -180,7 +180,7 @@
     <IconButton
       variant="text"
       size="s"
-      aria-label="全キャラクター一覧"
+      aria-label="キャラクター一覧"
       onclick={() => onOpenRoster?.()}
     >
       <Icon>groups</Icon>

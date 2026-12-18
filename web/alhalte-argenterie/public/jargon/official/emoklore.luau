@@ -246,8 +246,8 @@ function emoklore.run(ast, ctx)
 						end
 
 						local degree, color = judge_emoklore(total_score)
-						local skill_part = if parsed.skill ~= nil then " 〈" .. parsed.skill .. "〉" else ""
-						local cmd_str = tostring(parsed.count) .. "DM<=" .. tostring(target) .. skill_part
+						local orig_expr = trim(line)
+						local desugared = "(" .. tostring(parsed.count) .. "DM<=" .. tostring(target) .. ")"
 
 						local inner = {}
 						if parsed.secret then
@@ -257,7 +257,9 @@ function emoklore.run(ast, ctx)
 						table.insert(
 							inner,
 							generast.Text(
-								cmd_str
+								orig_expr
+									.. " "
+									.. desugared
 									.. " ＞ ["
 									.. table.concat(roll_strs, ", ")
 									.. "] ＞ 成功値"

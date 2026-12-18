@@ -341,15 +341,21 @@ test("coc7: bonus and penalty dice (CCB/CCB1/CCB2/CCP/CC+1/CC-1) and secret SCC*
 	local ctx_b = make_mock_ctx({ rolls = { 5, 8, 2 } })
 	local out_b = coc7.run({ generast.Text("CCB1<=50 【回避】") }, ctx_b)
 	local txt_b = generast.to_plain_text(out_b)
-	assert_true(string.find(txt_b, "15", 1, true) ~= nil, txt_b)
-	assert_true(string.find(txt_b, "ハード成功", 1, true) ~= nil, txt_b)
+	assert_true(
+		string.find(txt_b, "CCB1<=50 【回避】 (1D100<=50) ボーナス・ペナルティダイス[1] ＞ 75, 15 ＞ 15 ＞ ハード成功", 1, true)
+			~= nil,
+		txt_b
+	)
 
 	-- Penalty: ones = 5%10 = 5; tens = (2-1)=1 -> 15, (9-1)=8 -> 85; max = 85 -> 失敗
 	local ctx_p = make_mock_ctx({ rolls = { 5, 2, 9 } })
 	local out_p = coc7.run({ generast.Text("CC-1<=50") }, ctx_p)
 	local txt_p = generast.to_plain_text(out_p)
-	assert_true(string.find(txt_p, "85", 1, true) ~= nil, txt_p)
-	assert_true(string.find(txt_p, "失敗", 1, true) ~= nil, txt_p)
+	assert_true(
+		string.find(txt_p, "CC-1<=50 (1D100<=50) ボーナス・ペナルティダイス[-1] ＞ 15, 85 ＞ 85 ＞ 失敗", 1, true)
+			~= nil,
+		txt_p
+	)
 
 	-- Secret denied
 	local ctx_d = make_mock_ctx({ denied = { ["me.secret.pepper"] = true } })
@@ -426,12 +432,12 @@ test("cccl: generic dice rolls 1D6, 2D6+3, 3B6, choice(A,B,C)", function()
 	assert_eq(out[1].type, "Freeze")
 	assert_eq(ctx.attributes["staging.diceroll"], "diceroll")
 	local txt = generast.to_plain_text(out)
-	assert_true(string.find(txt, "10", 1, true) ~= nil, txt)
+	assert_true(string.find(txt, "2D6+3 攻撃 (2D6+3) ＞ 7[2,5]+3 ＞ 10", 1, true) ~= nil, txt)
 
 	local ctx_c = make_mock_ctx({ rolls = { 3 } })
 	local out_c = cccl.run({ generast.Text("choice(A, B, C)") }, ctx_c)
 	local txt_c = generast.to_plain_text(out_c)
-	assert_true(string.find(txt_c, "C", 1, true) ~= nil, txt_c)
+	assert_true(string.find(txt_c, "choice(A, B, C) (choice(A, B, C)) ＞ C", 1, true) ~= nil, txt_c)
 
 	-- Non-dice prose should remain untouched
 	local out_plain = cccl.run({ generast.Text("普通の会話 100円") }, ctx)
@@ -553,8 +559,7 @@ test("abcd & official jargons: {STAT} reference syntax in eval, evald, cccl, coc
 	})
 	local out6 = coc6.run({ generast.Text("CCB<={SAN} 【SANチェック】") }, ctx6)
 	local txt6 = generast.to_plain_text(out6)
-	assert_true(string.find(txt6, "CCB<=60", 1, true) ~= nil, txt6)
-	assert_true(string.find(txt6, "成功", 1, true) ~= nil, txt6)
+	assert_true(string.find(txt6, "CCB<={SAN} 【SANチェック】 (1D100<=60) ＞ 42 ＞ 成功", 1, true) ~= nil, txt6)
 
 	-- CoC7 with {DEX}*5
 	local ctx7 = make_mock_ctx({
@@ -563,8 +568,7 @@ test("abcd & official jargons: {STAT} reference syntax in eval, evald, cccl, coc
 	})
 	local out7 = coc7.run({ generast.Text("CC<={DEX}*5 【DEX】") }, ctx7)
 	local txt7 = generast.to_plain_text(out7)
-	assert_true(string.find(txt7, "CC<=70", 1, true) ~= nil, txt7)
-	assert_true(string.find(txt7, "ハード成功", 1, true) ~= nil, txt7)
+	assert_true(string.find(txt7, "CC<={DEX}*5 【DEX】 (1D100<=70) ＞ 30 ＞ ハード成功", 1, true) ~= nil, txt7)
 
 	-- Emoklore with {知覚}
 	local ctxe = make_mock_ctx({
@@ -573,8 +577,7 @@ test("abcd & official jargons: {STAT} reference syntax in eval, evald, cccl, coc
 	})
 	local oute = emoklore.run({ generast.Text("2DM<={知覚} 〈知覚〉") }, ctxe)
 	local txte = generast.to_plain_text(oute)
-	assert_true(string.find(txte, "2DM<=6", 1, true) ~= nil, txte)
-	assert_true(string.find(txte, "シングル", 1, true) ~= nil, txte)
+	assert_true(string.find(txte, "2DM<={知覚} 〈知覚〉 (2DM<=6) ＞ [4, 8] ＞ 成功値1 ＞ シングル", 1, true) ~= nil, txte)
 
 	-- cccl status mutation referencing another stat/parameter & generic dice with {DB}
 	local decl_c = cccl.declare(":HP-{DMG}\n1d6+{DB}")
@@ -600,9 +603,9 @@ test("abcd & official jargons: {STAT} reference syntax in eval, evald, cccl, coc
 	})
 	local out_c = cccl.run({ generast.Text(":HP-{DMG}\n1d6+{DB}") }, ctx_c)
 	local txt_c = generast.to_plain_text(out_c)
-	assert_true(string.find(txt_c, "HP: 12 → 9", 1, true) ~= nil, txt_c)
+	assert_true(string.find(txt_c, ":HP-{DMG} (3) ＞ HP: 12 → 9", 1, true) ~= nil, txt_c)
 	assert_eq(ctx_c.deltas["me.status.HP-current"], 9)
-	assert_true(string.find(txt_c, "＞ 7", 1, true) ~= nil, txt_c)
+	assert_true(string.find(txt_c, "1d6+{DB} (1D6+1D4) ＞ 5[5]+2[2] ＞ 7", 1, true) ~= nil, txt_c)
 
 	-- Denied status reference renders denied pill in coc6
 	local ctx_denied = make_mock_ctx({

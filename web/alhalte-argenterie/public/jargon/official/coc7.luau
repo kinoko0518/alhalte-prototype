@@ -296,8 +296,11 @@ function coc7.run(ast, ctx)
 						local target = math.floor(target_val)
 						local r, candidates = roll_coc7(parsed.bp, fn_random, salt)
 						local judgement, color = judge_coc7(r, target)
-						local skill_part = if parsed.skill ~= nil then " 【" .. parsed.skill .. "】" else ""
-						local cmd_str = parsed.cmd .. "<=" .. tostring(target) .. skill_part
+						local orig_expr = trim(line)
+						local desugared = "(1D100<=" .. tostring(target) .. ")"
+						if parsed.bp ~= 0 then
+							desugared = desugared .. " ボーナス・ペナルティダイス[" .. tostring(parsed.bp) .. "]"
+						end
 
 						local roll_detail = tostring(r)
 						if candidates ~= nil then
@@ -305,7 +308,7 @@ function coc7.run(ast, ctx)
 							for _, c in ipairs(candidates) do
 								table.insert(strs, tostring(c))
 							end
-							roll_detail = "[" .. table.concat(strs, ", ") .. "] → " .. tostring(r)
+							roll_detail = table.concat(strs, ", ") .. " ＞ " .. tostring(r)
 						end
 
 						local inner = {}
@@ -313,7 +316,7 @@ function coc7.run(ast, ctx)
 							table.insert(inner, generast.Pill(0x787878ff, { generast.Text("シークレット") }))
 							table.insert(inner, generast.Text(" "))
 						end
-						table.insert(inner, generast.Text(cmd_str .. " ＞ " .. roll_detail .. " ＞ "))
+						table.insert(inner, generast.Text(orig_expr .. " " .. desugared .. " ＞ " .. roll_detail .. " ＞ "))
 						table.insert(inner, generast.TextColor(color, { generast.Text(judgement) }))
 						table.insert(out_nodes, generast.Freeze(inner))
 					end

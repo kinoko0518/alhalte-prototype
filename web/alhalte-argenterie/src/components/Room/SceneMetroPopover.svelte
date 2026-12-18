@@ -64,92 +64,97 @@
     onOpenSceneSplit?.();
   }
 
+  const METRO_MAX_VISIBLE_ROWS = 12;
+  const METRO_MAX_SCROLL_HEIGHT = METRO_MAX_VISIBLE_ROWS * METRO_ROW_HEIGHT;
+
   const geometry = $derived(computeMetroGeometry(metroGraph));
 </script>
 
 {#snippet metroBody()}
   <div class="metro-popover-body">
     {#if geometry.nodes.length > 0}
-      <div class="metro-canvas" style="min-height: {geometry.svgHeight}px;">
-        <div class="metro-rows" role="listbox" aria-label="シーン一覧">
-          {#each geometry.nodes as item (item.node.manifest_id)}
-            {@const node = item.node}
-            {@const isActive = node.manifest_id === store.activeSceneId}
-            {@const trimmedName = node.name.trim()}
-            <button
-              type="button"
-              role="option"
-              aria-selected={isActive}
-              aria-label={trimmedName || `シーン ${node.manifest_id}`}
-              class={['metro-row', isActive && 'metro-row-active']}
-              style="height: {geometry.rowHeight}px; padding-left: {geometry.svgWidth + 8}px;"
-              onclick={() => handleSelectScene(node.manifest_id)}
-            >
-              {#if trimmedName}
-                <span class="metro-row-label">{trimmedName}</span>
+      <div class="metro-scroll" style="max-height: {METRO_MAX_SCROLL_HEIGHT}px;">
+        <div class="metro-canvas" style="min-height: {geometry.svgHeight}px;">
+          <div class="metro-rows" role="listbox" aria-label="シーン一覧">
+            {#each geometry.nodes as item (item.node.manifest_id)}
+              {@const node = item.node}
+              {@const isActive = node.manifest_id === store.activeSceneId}
+              {@const trimmedName = node.name.trim()}
+              <button
+                type="button"
+                role="option"
+                aria-selected={isActive}
+                aria-label={trimmedName || `シーン ${node.manifest_id}`}
+                class={['metro-row', isActive && 'metro-row-active']}
+                style="height: {geometry.rowHeight}px; padding-left: {geometry.svgWidth + 8}px;"
+                onclick={() => handleSelectScene(node.manifest_id)}
+              >
+                {#if trimmedName}
+                  <span class="metro-row-label">{trimmedName}</span>
+                {/if}
+                <Ripple />
+              </button>
+            {/each}
+          </div>
+
+          <svg
+            class="metro-svg"
+            width={geometry.svgWidth}
+            height={geometry.svgHeight}
+            viewBox="0 0 {geometry.svgWidth} {geometry.svgHeight}"
+            aria-hidden="true"
+          >
+            {#each geometry.edges as edge (edge.key)}
+              <path
+                d={edge.pathD}
+                fill="none"
+                stroke={edge.color}
+                stroke-width="2.25"
+                stroke-linecap="round"
+                pointer-events="none"
+              />
+            {/each}
+
+            {#each geometry.nodes as item (item.node.manifest_id)}
+              {@const node = item.node}
+              {@const isActive = node.manifest_id === store.activeSceneId}
+              {#if isActive}
+                <circle
+                  cx={item.cx}
+                  cy={item.cy}
+                  r={10}
+                  fill="none"
+                  stroke={item.color}
+                  stroke-width="2"
+                  opacity="0.35"
+                  pointer-events="none"
+                />
               {/if}
-              <Ripple />
-            </button>
-          {/each}
-        </div>
-
-        <svg
-          class="metro-svg"
-          width={geometry.svgWidth}
-          height={geometry.svgHeight}
-          viewBox="0 0 {geometry.svgWidth} {geometry.svgHeight}"
-          aria-hidden="true"
-        >
-          {#each geometry.edges as edge (edge.key)}
-            <path
-              d={edge.pathD}
-              fill="none"
-              stroke={edge.color}
-              stroke-width="2.25"
-              stroke-linecap="round"
-              pointer-events="none"
-            />
-          {/each}
-
-          {#each geometry.nodes as item (item.node.manifest_id)}
-            {@const node = item.node}
-            {@const isActive = node.manifest_id === store.activeSceneId}
-            {#if isActive}
+              <!-- svelte-ignore a11y_click_events_have_key_events -->
+              <!-- svelte-ignore a11y_no_static_element_interactions -->
               <circle
                 cx={item.cx}
                 cy={item.cy}
-                r={10}
-                fill="none"
+                r={14}
+                fill="transparent"
+                class="metro-node-hit"
+                onclick={() => handleSelectScene(node.manifest_id)}
+              />
+              <!-- svelte-ignore a11y_click_events_have_key_events -->
+              <!-- svelte-ignore a11y_no_static_element_interactions -->
+              <circle
+                cx={item.cx}
+                cy={item.cy}
+                r={isActive ? 7 : 5}
+                fill={isActive ? item.color : 'var(--np-color-surface-container-highest)'}
                 stroke={item.color}
                 stroke-width="2"
-                opacity="0.35"
-                pointer-events="none"
+                class="metro-node-circle"
+                onclick={() => handleSelectScene(node.manifest_id)}
               />
-            {/if}
-            <!-- svelte-ignore a11y_click_events_have_key_events -->
-            <!-- svelte-ignore a11y_no_static_element_interactions -->
-            <circle
-              cx={item.cx}
-              cy={item.cy}
-              r={14}
-              fill="transparent"
-              class="metro-node-hit"
-              onclick={() => handleSelectScene(node.manifest_id)}
-            />
-            <!-- svelte-ignore a11y_click_events_have_key_events -->
-            <!-- svelte-ignore a11y_no_static_element_interactions -->
-            <circle
-              cx={item.cx}
-              cy={item.cy}
-              r={isActive ? 7 : 5}
-              fill={isActive ? item.color : 'var(--np-color-surface-container-highest)'}
-              stroke={item.color}
-              stroke-width="2"
-              class="metro-node-circle"
-              onclick={() => handleSelectScene(node.manifest_id)}
-            />
-          {/each}
-        </svg>
+            {/each}
+          </svg>
+        </div>
       </div>
     {:else}
       <p class="metro-empty">シーンがありません</p>
@@ -180,8 +185,8 @@
     offset: 6,
     estimatedWidth: 260,
     estimatedHeight: Math.min(
-      440,
-      Math.max(120, (metroGraph?.nodes.length ?? store.scenes.length) * METRO_ROW_HEIGHT + 64),
+      METRO_MAX_SCROLL_HEIGHT + 72,
+      Math.max(120, (metroGraph?.nodes.length ?? store.scenes.length) * METRO_ROW_HEIGHT + 72),
     ),
   }}
   role="dialog"
@@ -203,6 +208,13 @@
     gap: 0.375rem;
     padding: 0.25rem 0.625rem 0.375rem;
     min-width: 13.5rem;
+  }
+
+  .metro-scroll {
+    overflow-y: auto;
+    overflow-x: hidden;
+    overscroll-behavior: contain;
+    scrollbar-width: thin;
   }
 
   .metro-canvas {

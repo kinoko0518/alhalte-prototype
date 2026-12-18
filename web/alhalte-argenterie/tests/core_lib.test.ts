@@ -6,8 +6,17 @@ import {
   applyMaterialYouFromArgb,
   applyMaterialYouFromImageUrl,
   extractSeedArgbFromPixels,
+  loadCachedThemeSeedArgb,
+  restoreCachedMaterialYouTheme,
+  saveCachedThemeSeedArgb,
   setColorThemeMode,
 } from '../src/lib/materialYou';
+import {
+  computeMaxRecentRoomsForTwoRows,
+  loadRecentRooms,
+  recordRecentRoom,
+  removeRecentRoom,
+} from '../src/lib/localCache';
 import {
   buildMetroGraph,
   convertCcfoliaCharacter,
@@ -19,6 +28,8 @@ import {
   DEFAULT_BGI_LONG_EDGE,
   DEFAULT_FIELD_ITEM_LONG_EDGE,
   DEFAULT_PIECE_LONG_EDGE,
+  MIN_FIELD_SCALE,
+  computeInitialFitScale,
   fitSizeToLongEdge,
 } from '../src/utils/image';
 import {
@@ -1677,7 +1688,43 @@ default = 0b0000
     });
     expect(outSan.ok).toBe(true);
     const sanHtml = await renderGenerastHtml(outSan.ast);
-    expect(sanHtml).toContain('CCB&lt;=65 【SAN】');
+    expect(sanHtml).toContain('CCB&lt;={SAN} 【SAN】 (1D100&lt;=65) ＞ ');
+
+    const coc7Code = fs.readFileSync(
+      path.resolve(process.cwd(), 'public/jargon/official/coc7.luau'),
+      'utf8',
+    );
+    const outCoc7 = await executeJargon([{ name: 'coc7', code: coc7Code }], {
+      input: 'CCB1<=50 【回避】',
+      entropy: 'test-entropy',
+    });
+    expect(outCoc7.ok).toBe(true);
+    const coc7Html = await renderGenerastHtml(outCoc7.ast);
+    expect(coc7Html).toContain('CCB1&lt;=50 【回避】 (1D100&lt;=50) ボーナス・ペナルティダイス[1] ＞ ');
+
+    const emokloreCode = fs.readFileSync(
+      path.resolve(process.cwd(), 'public/jargon/official/emoklore.luau'),
+      'utf8',
+    );
+    const outEmo = await executeJargon([{ name: 'emoklore', code: emokloreCode }], {
+      input: '2DM<=5 〈観察眼〉',
+      entropy: 'test-entropy',
+    });
+    expect(outEmo.ok).toBe(true);
+    const emoHtml = await renderGenerastHtml(outEmo.ast);
+    expect(emoHtml).toContain('2DM&lt;=5 〈観察眼〉 (2DM&lt;=5) ＞ ');
+
+    const outGeneric = await executeJargon([{ name: 'cccl', code: ccclCode }], {
+      input: '1d6+{DB} ダメージ',
+      entropy: 'test-entropy',
+      speaker_state_prefix: '00000002',
+      world: {
+        '00000002.parameter.DB': '1d4',
+      },
+    });
+    expect(outGeneric.ok).toBe(true);
+    const genericHtml = await renderGenerastHtml(outGeneric.ast);
+    expect(genericHtml).toContain('1d6+{DB} ダメージ (1D6+1D4) ＞ ');
   });
 
   it('bakes Jargon-evaluated AST into exported HTML and resolved locks/entropy into TOML', async () => {
@@ -2786,5 +2833,74 @@ default = 0b0110
     expect(downloadSpy).toHaveBeenCalledTimes(1);
     expect(htmlOut.content).toContain('data:image/png;base64,iVBORw0KGgoBAg==');
     expect(htmlOut.content).not.toContain(`/cellar/${iconTin}/download`);
+  });
+});
+
+describe('Local cache for recent rooms & Material You theme persistence', () => {
+  function createMemoryStorage(): Pick<Storage, 'getItem' | 'setItem'> {
+    const map = new Map<string, string>();
+    return {
+      getItem: (key: string) => map.get(key) ?? null,
+      setItem: (key: string, value: string) => {
+        map.set(key, value);
+      },
+    };
+  }
+
+  it('records, deduplicates, updates, removes recent rooms and calculates 2-row cap', () => {
+    const mem = createMemoryStorage();
+    expect(loadRecentRooms(mem)).toEqual([]);
+
+    recordRecentRoom({ roomId: 'Room00001', name: '第一卓', visitedAt: 100 }, mem);
+    recordRecentRoom({ roomId: 'Room00002', name: '第二卓', thumbnail: 'a'.repeat(64), visitedAt: 200 }, mem);
+    recordRecentRoom({ roomId: 'Room00001', name: '第一卓(改)', visitedAt: 300 }, mem);
+
+    const list = loadRecentRooms(mem);
+    expect(list.map((r) => [r.roomId, r.name])).toEqual([
+      ['Room00001', '第一卓(改)'],
+      ['Room00002', '第二卓'],
+    ]);
+    expect(list[1].thumbnail).toBe('a'.repeat(64));
+
+    removeRecentRoom('Room00001', mem);
+    expect(loadRecentRooms(mem).map((r) => r.roomId)).toEqual(['Room00002']);
+
+    // Responsive 2-row capacity calculation (min 220px + 16px gap)
+    expect(computeMaxRecentRoomsForTwoRows(1072)).toBe(8); // 4 cols * 2 rows
+    expect(computeMaxRecentRoomsForTwoRows(760)).toBe(6); // 3 cols * 2 rows
+    expect(computeMaxRecentRoomsForTwoRows(480)).toBe(4); // 2 cols * 2 rows
+    expect(computeMaxRecentRoomsForTwoRows(320)).toBe(2); // 1 col * 2 rows
+    expect(computeMaxRecentRoomsForTwoRows(0)).toBe(8); // fallback 4 cols * 2 rows
+  });
+
+  it('persists and restores the last Material You seed ARGB across reloads', () => {
+    const mem = createMemoryStorage();
+    expect(loadCachedThemeSeedArgb(mem)).toBeNull();
+
+    const crimson = 0xffc62828;
+    saveCachedThemeSeedArgb(crimson, mem);
+    expect(loadCachedThemeSeedArgb(mem)).toBe(crimson);
+
+    const dummy = document.createElement('div');
+    const restored = restoreCachedMaterialYouTheme(dummy, mem);
+    expect(restored).toBe(crimson);
+    const expectedTokens = applyMaterialYouFromArgb(crimson, null);
+    expect(dummy.style.getPropertyValue('--np-color-primary')).toBe(
+      expectedTokens['--np-color-primary'],
+    );
+  });
+
+  it('computes initial tabletop fit scale with margin and respects 10% minimum scale', () => {
+    expect(MIN_FIELD_SCALE).toBe(0.1);
+    // Desktop landscape viewport (1056x900) with 1920x1080 BGI -> fits width with 88% fill ratio
+    expect(computeInitialFitScale(1056, 900, 1920, 1080)).toBeCloseTo((1056 * 0.88) / 1920, 3);
+    // Portrait phone viewport (390x844) with 1920x1080 BGI -> fits below old 25% floor cleanly
+    const phoneScale = computeInitialFitScale(390, 844, 1920, 1080);
+    expect(phoneScale).toBeLessThan(0.25);
+    expect(phoneScale).toBeGreaterThanOrEqual(0.1);
+    // Very tiny viewport clamps at 10% minimum
+    expect(computeInitialFitScale(120, 200, 1920, 1080)).toBe(0.1);
+    // Large viewport does not zoom past 100% initially
+    expect(computeInitialFitScale(3840, 2160, 1920, 1080)).toBe(1);
   });
 });

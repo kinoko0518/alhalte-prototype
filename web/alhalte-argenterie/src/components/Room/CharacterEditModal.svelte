@@ -812,7 +812,7 @@
       <div class="char-owner-actions">
         <Button
           type="button"
-          variant="outlined"
+          variant="tonal"
           shape="round"
           class="char-delete-pill-btn"
           disabled={busy}
@@ -934,10 +934,10 @@
   }
 
   :global(.char-delete-pill-btn) {
-    --np-outlined-button-label-text-color: var(--np-color-error);
-    --np-outlined-button-outline-color: var(--np-color-error);
-    --np-button-label-text-color: var(--np-color-error);
-    color: var(--np-color-error);
+    --np-tonal-button-container-color: var(--np-color-error-container);
+    --np-tonal-button-label-text-color: var(--np-color-on-error-container);
+    --np-button-container-color: var(--np-color-error-container);
+    --np-button-label-text-color: var(--np-color-on-error-container);
   }
 
   :global(.char-delete-dialog-icon) {

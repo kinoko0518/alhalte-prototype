@@ -10,6 +10,12 @@
   import { createThrottle } from '../../lib/roomParsers';
   import type { RoomStore } from '../../lib/roomStore.svelte';
   import type { CharacterView, FieldPanelItem, FieldPieceItem } from '../../lib/types';
+  import {
+    DEFAULT_BGI_LONG_EDGE,
+    MAX_FIELD_SCALE,
+    MIN_FIELD_SCALE,
+    computeInitialFitScale,
+  } from '../../utils/image';
   import { createLongPress } from '../../utils/longPress';
   import { usePortrait } from '../../utils/viewport.svelte';
   import AdaptiveMenu from '../ui/AdaptiveMenu.svelte';
@@ -69,8 +75,8 @@
     scale = $bindable(1),
     panX = $bindable(0),
     panY = $bindable(0),
-    minScale = 0.25,
-    maxScale = 4,
+    minScale = MIN_FIELD_SCALE,
+    maxScale = MAX_FIELD_SCALE,
     isPortrait,
     onUpdateItem,
     onDeleteItem,
@@ -91,6 +97,77 @@
     return tin ? resolveTinOrUrl(tin, api, resolveAssetUrl) : '';
   });
   const characterMap = $derived(new Map(store.characters.map((c) => [c.manifestId, c])));
+
+  let lastFittedRoomId = '';
+  let lastFittedKey = '';
+  let lastAutoScale: number | null = null;
+  let userAdjustedView = false;
+
+  /**
+   * Resolves the reference board bounds (width/height centered on origin) used to
+   * fit the initial tabletop zoom inside the viewport with margin.
+   */
+  function computeBoardFitContentSize(): { width: number; height: number } {
+    if (bgi && bgi.size.x > 0 && bgi.size.y > 0) {
+      return { width: bgi.size.x, height: bgi.size.y };
+    }
+    if (sortedItems.length > 0) {
+      let maxHalfX = 0;
+      let maxHalfY = 0;
+      for (const item of sortedItems) {
+        maxHalfX = Math.max(maxHalfX, Math.abs(item.pos.x) + item.size.x / 2);
+        maxHalfY = Math.max(maxHalfY, Math.abs(item.pos.y) + item.size.y / 2);
+      }
+      if (maxHalfX > 0 && maxHalfY > 0) {
+        return { width: maxHalfX * 2, height: maxHalfY * 2 };
+      }
+    }
+    return { width: DEFAULT_BGI_LONG_EDGE, height: Math.round((DEFAULT_BGI_LONG_EDGE * 9) / 16) };
+  }
+
+  $effect(() => {
+    const roomId = store.roomId;
+    if (roomId !== lastFittedRoomId) {
+      lastFittedRoomId = roomId;
+      lastFittedKey = '';
+      lastAutoScale = null;
+      userAdjustedView = false;
+    }
+
+    if (lastFittedKey !== '' && lastAutoScale !== null && scale !== lastAutoScale) {
+      userAdjustedView = true;
+    }
+
+    const el = viewportEl;
+    if (!el || store.loading || !activeScene || userAdjustedView) return;
+
+    const content = computeBoardFitContentSize();
+    const fitKey = `${roomId}:${activeScene.manifestId}:${content.width}x${content.height}`;
+    if (fitKey === lastFittedKey) return;
+
+    const applyFit = () => {
+      if (userAdjustedView || !viewportEl) return;
+      const rect = viewportEl.getBoundingClientRect();
+      const vw = rect.width || viewportEl.clientWidth;
+      const vh = rect.height || viewportEl.clientHeight;
+      if (vw <= 0 || vh <= 0) return;
+      const nextScale = computeInitialFitScale(vw, vh, content.width, content.height, {
+        minScale,
+        maxScale,
+      });
+      lastAutoScale = nextScale;
+      scale = nextScale;
+      panX = 0;
+      panY = 0;
+      lastFittedKey = fitKey;
+    };
+
+    applyFit();
+    if (lastFittedKey !== fitKey && typeof requestAnimationFrame === 'function') {
+      const raf = requestAnimationFrame(applyFit);
+      return () => cancelAnimationFrame(raf);
+    }
+  });
 
   const sortedItems = $derived.by<RenderableItem[]>(() => {
     if (!activeScene) return [];
@@ -240,6 +317,7 @@
   }
 
   function zoomAtPoint(nextScaleRaw: number, clientX: number, clientY: number): void {
+    userAdjustedView = true;
     const nextScale = clampScale(nextScaleRaw);
     if (!viewportEl || nextScale === scale) {
       scale = nextScale;
@@ -377,6 +455,9 @@
     }
 
     // Pan board when dragging empty space or locked item
+    if (event.clientX !== prev.x || event.clientY !== prev.y) {
+      userAdjustedView = true;
+    }
     panX += event.clientX - prev.x;
     panY += event.clientY - prev.y;
     boardPointers.set(event.pointerId, { x: event.clientX, y: event.clientY });

@@ -13,6 +13,7 @@ import {
   type ChannelCacheEntry,
   type JargonTimelineContext,
 } from './jargonTimeline';
+import { recordRecentRoom } from './localCache';
 import { applyMaterialYouFromImageUrl } from './materialYou';
 import { serializeRoomMeta } from './resolvers';
 import { convertCcfoliaCharacter } from './orfevre';
@@ -199,7 +200,7 @@ export function createRoomStore(roomId: string, api: AlhalteApi) {
   const snapshotCache = new Map<string, Record<string, string>>();
   let activeSceneId = $state<string>(ROOT_MANIFEST_ID);
   let activeTabAddr = $state<string>('');
-  let lastAppliedBgiTin = '';
+  let lastAppliedBgiTin: string | null = null;
 
   let unsubscribeNotify: (() => void) | null = null;
   let removeLifecycleListeners: (() => void) | null = null;
@@ -246,6 +247,12 @@ export function createRoomStore(roomId: string, api: AlhalteApi) {
       }
     }
     return false;
+  }
+
+  function isExplicitCharacterOwner(char: CharacterView): boolean {
+    const uid = currentUserId?.trim().toLowerCase();
+    if (!uid) return false;
+    return char.ownerUserIds.some((ownerUid) => ownerUid.trim().toLowerCase() === uid);
   }
 
   function canEditCharacter(char: CharacterView): boolean {
@@ -417,6 +424,10 @@ export function createRoomStore(roomId: string, api: AlhalteApi) {
     return sortCharactersByInitiative(list);
   });
 
+  const ownedCharacters = $derived(
+    characters.filter((char) => isExplicitCharacterOwner(char)),
+  );
+
   const activeTabMessages = $derived(
     activeTabAddr ? (channelCache[activeTabAddr]?.messages ?? []) : [],
   );
@@ -469,7 +480,23 @@ export function createRoomStore(roomId: string, api: AlhalteApi) {
   // Internal Helpers
   // -------------------------------------------------------------------------
 
+  function recordCurrentRoomVisit(
+    overrideName?: string,
+    overrideThumbnail?: string | null,
+  ): void {
+    const thumbnail =
+      overrideThumbnail !== undefined
+        ? overrideThumbnail
+        : (lobbyScene?.bgi?.tin ?? lobbyScene?.bg?.tin ?? null);
+    recordRecentRoom({
+      roomId,
+      name: overrideName ?? roomName,
+      thumbnail,
+    });
+  }
+
   function syncRoomMeta(overrideName?: string, overrideThumbnail?: string | null): void {
+    recordCurrentRoomVisit(overrideName, overrideThumbnail);
     if (!isRoomOwner || !currentUser || typeof api.updateRoomMeta !== 'function') return;
     const thumbnail =
       overrideThumbnail !== undefined
@@ -565,6 +592,7 @@ export function createRoomStore(roomId: string, api: AlhalteApi) {
       await catchupChannel(activeTabAddr);
     }
     applySceneMaterialYouIfNeeded(activeScene);
+    recordCurrentRoomVisit();
   }
 
   function handleNotifyEvent(evt: BanquetteNotifyEvent): void {
@@ -2212,6 +2240,9 @@ export function createRoomStore(roomId: string, api: AlhalteApi) {
     get characters() {
       return characters;
     },
+    get ownedCharacters() {
+      return ownedCharacters;
+    },
     get globalTabs() {
       return globalTabs;
     },
@@ -2270,6 +2301,7 @@ export function createRoomStore(roomId: string, api: AlhalteApi) {
       return effectiveRole;
     },
     canOwnManifest,
+    isExplicitCharacterOwner,
     canEditCharacter,
     canDeleteCharacter,
     initialize,
