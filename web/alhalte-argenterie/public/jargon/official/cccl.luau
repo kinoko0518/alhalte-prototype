@@ -374,9 +374,19 @@ function cccl.run(ast, ctx)
 						end
 						local orig_expr = trim(line)
 						local desugared = format_desugared(dice_cmd.ast, resolver)
-						local desugared_part = if desugared ~= "" then " (" .. desugared .. ")" else ""
-						local rendered = orig_expr .. desugared_part .. " ＞ " .. res.text
-						table.insert(out_nodes, generast.Freeze({ generast.Text(rendered) }))
+						local result_tail = (if desugared ~= "" then "(" .. desugared .. ") ＞ " else "＞ ") .. res.text
+						if type(res.value) == "boolean" then
+							local color = if res.value then 0x2196f3ff else 0xf44336ff
+							table.insert(
+								out_nodes,
+								generast.Freeze({
+									generast.Text(orig_expr .. " "),
+									generast.TextColor(color, { generast.Text(result_tail) }),
+								})
+							)
+						else
+							table.insert(out_nodes, generast.Freeze({ generast.Text(orig_expr .. " " .. result_tail) }))
+						end
 					end
 				else
 					table.insert(out_nodes, generast.Text(line))

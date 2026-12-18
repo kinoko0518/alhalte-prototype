@@ -156,20 +156,20 @@ local function judge_coc6(r, target, is_ccb)
 	local special_max = math.floor(target / 5)
 
 	if r == 100 then
-		return "致命的失敗", 0xb71c1cff
+		return "致命的失敗", 0xe53935ff
 	elseif r <= target then
 		if r <= crit_max then
-			return "決定的成功", 0x1565c0ff
+			return "決定的成功", 0x2979ffff
 		elseif r <= special_max then
-			return "スペシャル", 0x00838fff
+			return "スペシャル", 0x00acc1ff
 		else
-			return "成功", 0x2e7d32ff
+			return "成功", 0x2196f3ff
 		end
 	else
 		if r >= fumble_min then
-			return "致命的失敗", 0xb71c1cff
+			return "致命的失敗", 0xe53935ff
 		else
-			return "失敗", 0xc62828ff
+			return "失敗", 0xf44336ff
 		end
 	end
 end
@@ -247,8 +247,13 @@ function coc6.run(ast, ctx)
 							table.insert(inner, generast.Pill(0x787878ff, { generast.Text("シークレット") }))
 							table.insert(inner, generast.Text(" "))
 						end
-						table.insert(inner, generast.Text(orig_expr .. " " .. desugared .. " ＞ " .. tostring(r) .. " ＞ "))
-						table.insert(inner, generast.TextColor(color, { generast.Text(judgement) }))
+						table.insert(inner, generast.Text(orig_expr .. " "))
+						table.insert(
+							inner,
+							generast.TextColor(color, {
+								generast.Text(desugared .. " ＞ " .. tostring(r) .. " ＞ " .. judgement),
+							})
+						)
 						table.insert(out_nodes, generast.Freeze(inner))
 					end
 				end

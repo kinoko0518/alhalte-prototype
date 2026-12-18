@@ -1688,7 +1688,7 @@ default = 0b0000
     });
     expect(outSan.ok).toBe(true);
     const sanHtml = await renderGenerastHtml(outSan.ast);
-    expect(sanHtml).toContain('CCB&lt;={SAN} 【SAN】 (1D100&lt;=65) ＞ ');
+    expect(sanHtml).toMatch(/^CCB&lt;=\{SAN\} 【SAN】 <span style="color:rgba\([^"]+\)">\(1D100&lt;=65\) ＞ /);
 
     const coc7Code = fs.readFileSync(
       path.resolve(process.cwd(), 'public/jargon/official/coc7.luau'),
@@ -1700,7 +1700,9 @@ default = 0b0000
     });
     expect(outCoc7.ok).toBe(true);
     const coc7Html = await renderGenerastHtml(outCoc7.ast);
-    expect(coc7Html).toContain('CCB1&lt;=50 【回避】 (1D100&lt;=50) ボーナス・ペナルティダイス[1] ＞ ');
+    expect(coc7Html).toMatch(
+      /^CCB1&lt;=50 【回避】 <span style="color:rgba\([^"]+\)">\(1D100&lt;=50\) ボーナス・ペナルティダイス\[1\] ＞ /,
+    );
 
     const emokloreCode = fs.readFileSync(
       path.resolve(process.cwd(), 'public/jargon/official/emoklore.luau'),
@@ -1712,7 +1714,7 @@ default = 0b0000
     });
     expect(outEmo.ok).toBe(true);
     const emoHtml = await renderGenerastHtml(outEmo.ast);
-    expect(emoHtml).toContain('2DM&lt;=5 〈観察眼〉 (2DM&lt;=5) ＞ ');
+    expect(emoHtml).toMatch(/^2DM&lt;=5 〈観察眼〉 <span style="color:rgba\([^"]+\)">\(2DM&lt;=5\) ＞ /);
 
     const outGeneric = await executeJargon([{ name: 'cccl', code: ccclCode }], {
       input: '1d6+{DB} ダメージ',

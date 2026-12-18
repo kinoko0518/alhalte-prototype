@@ -560,6 +560,11 @@ test("abcd & official jargons: {STAT} reference syntax in eval, evald, cccl, coc
 	local out6 = coc6.run({ generast.Text("CCB<={SAN} 【SANチェック】") }, ctx6)
 	local txt6 = generast.to_plain_text(out6)
 	assert_true(string.find(txt6, "CCB<={SAN} 【SANチェック】 (1D100<=60) ＞ 42 ＞ 成功", 1, true) ~= nil, txt6)
+	assert_eq(out6[1].children[1].type, "Text")
+	assert_eq(out6[1].children[1].text, "CCB<={SAN} 【SANチェック】 ")
+	assert_eq(out6[1].children[2].type, "TextColor")
+	assert_eq(out6[1].children[2].rgba, 0x2196f3ff)
+	assert_eq(out6[1].children[2].children[1].text, "(1D100<=60) ＞ 42 ＞ 成功")
 
 	-- CoC7 with {DEX}*5
 	local ctx7 = make_mock_ctx({

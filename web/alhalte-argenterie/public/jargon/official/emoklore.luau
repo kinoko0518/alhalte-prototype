@@ -156,19 +156,19 @@ end
 
 local function judge_emoklore(score)
 	if score < 0 then
-		return "ファンブル", 0xb71c1cff
+		return "ファンブル", 0xe53935ff
 	elseif score == 0 then
-		return "失敗", 0xc62828ff
+		return "失敗", 0xf44336ff
 	elseif score == 1 then
-		return "シングル", 0x2e7d32ff
+		return "シングル", 0x2196f3ff
 	elseif score == 2 then
-		return "ダブル", 0x00838fff
+		return "ダブル", 0x039be5ff
 	elseif score == 3 then
-		return "トリプル", 0x1565c0ff
+		return "トリプル", 0x2979ffff
 	elseif score <= 9 then
-		return "ミラクル", 0x6a1b9aff
+		return "ミラクル", 0xab47bcff
 	else
-		return "カタストロフ", 0xad1457ff
+		return "カタストロフ", 0xec407aff
 	end
 end
 
@@ -254,20 +254,21 @@ function emoklore.run(ast, ctx)
 							table.insert(inner, generast.Pill(0x787878ff, { generast.Text("シークレット") }))
 							table.insert(inner, generast.Text(" "))
 						end
+						table.insert(inner, generast.Text(orig_expr .. " "))
 						table.insert(
 							inner,
-							generast.Text(
-								orig_expr
-									.. " "
-									.. desugared
-									.. " ＞ ["
-									.. table.concat(roll_strs, ", ")
-									.. "] ＞ 成功値"
-									.. tostring(total_score)
-									.. " ＞ "
-							)
+							generast.TextColor(color, {
+								generast.Text(
+									desugared
+										.. " ＞ ["
+										.. table.concat(roll_strs, ", ")
+										.. "] ＞ 成功値"
+										.. tostring(total_score)
+										.. " ＞ "
+										.. degree
+								),
+							})
 						)
-						table.insert(inner, generast.TextColor(color, { generast.Text(degree) }))
 						table.insert(out_nodes, generast.Freeze(inner))
 					end
 				end

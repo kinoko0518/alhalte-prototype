@@ -215,19 +215,19 @@ end
 
 local function judge_coc7(r, target)
 	if r == 1 then
-		return "クリティカル", 0x1565c0ff
+		return "クリティカル", 0x2979ffff
 	end
 	if (target < 50 and r >= 96) or r == 100 then
-		return "ファンブル", 0xb71c1cff
+		return "ファンブル", 0xe53935ff
 	end
 	if r <= math.floor(target / 5) then
-		return "イクストリーム成功", 0x00695cff
+		return "イクストリーム成功", 0x00acc1ff
 	elseif r <= math.floor(target / 2) then
-		return "ハード成功", 0x00838fff
+		return "ハード成功", 0x039be5ff
 	elseif r <= target then
-		return "レギュラー成功", 0x2e7d32ff
+		return "レギュラー成功", 0x2196f3ff
 	else
-		return "失敗", 0xc62828ff
+		return "失敗", 0xf44336ff
 	end
 end
 
@@ -316,8 +316,13 @@ function coc7.run(ast, ctx)
 							table.insert(inner, generast.Pill(0x787878ff, { generast.Text("シークレット") }))
 							table.insert(inner, generast.Text(" "))
 						end
-						table.insert(inner, generast.Text(orig_expr .. " " .. desugared .. " ＞ " .. roll_detail .. " ＞ "))
-						table.insert(inner, generast.TextColor(color, { generast.Text(judgement) }))
+						table.insert(inner, generast.Text(orig_expr .. " "))
+						table.insert(
+							inner,
+							generast.TextColor(color, {
+								generast.Text(desugared .. " ＞ " .. roll_detail .. " ＞ " .. judgement),
+							})
+						)
 						table.insert(out_nodes, generast.Freeze(inner))
 					end
 				end
