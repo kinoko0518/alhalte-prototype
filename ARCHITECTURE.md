@@ -5,28 +5,35 @@
 
 ## 全体構成
 
-- **Restaurant**: `bistrot` と同じ入出力を持つ Alhalte サーバーサイド総体。公式実装は `bistrot`（`alht` バイナリ、`maitre-d`・`cellar`・`banquette` を静的リンク）。
+- **Shared (`carte`)**: サーバー・クライアント双方から静的リンクする唯一の共有基盤クレート。ID 型、権限モデル、Manifest、Argenterie スキーマ（TOML leaf 規約・`room_meta`・`attachments`・Tabletop/Character パース＆差分）、OverwrapMap/タイムライン解決、Generast AST、MIME、`RestaurantConfig`、`apporter`（CCFOLIA 変換・部屋 ZIP 変換・`frozen_roll`）を集約する。
+- **Restaurant**: `bistrot` と同じ入出力を持つ Alhalte サーバーサイド総体。公式実装は `crates/server/bistrot`（`alht` バイナリ、`cellar`・`banquette`・`maitre-d` を静的リンクし、統合 HTTP ルータと SPA 配信を担う）。
 - **Cutlery**: ユーザーの手元で動くモジュール総体。
-  - **Argenterie**: Svelte 5 + Noph UI（Material 3 Expressive）製の公式 Web UI。
-  - **orfevre**: Argenterie Scheme を解釈・キャッシュ・変換する Rust / WASM ライブラリ群（`carte`, `garcon`, `hotesse`, `cuisinier`, `exotique`, `emporter`）。
-  - **Jargon**: Emscripten で WASM コンパイルされた C++ Luau VM 上で動く外部注入可能なミニ言語と、標準ライブラリ（`abcd`, `generast`）・公式 Jargon 群（`coc6`, `coc7`, `emoklore`, `cccl`, `aozora`）。
+  - **Argenterie**: Svelte 5 + Noph UI（Material 3 Expressive）製の公式 Web UI。ロジックは 5 つのドメインストア＋Lazy State Load で構成され、計算・スキーマ・出力は `orfevre.wasm` / `jargon.wasm` に委譲する。
+  - **orfevre**: クライアント向け Rust / WASM ライブラリ（`cuisinier`, `hotesse`, `emporter`, `wasm`）。`carte` を静的リンクし、ブラウザ向けに同期／粗粒度 FFI（`serde-wasm-bindgen`）を提供する。
+  - **Jargon**: Emscripten で WASM コンパイルされた C++ Luau VM 上で動く外部注入可能なミニ言語（Luau バイトコードキャッシュ＋バッチ実行 API `jargon_execute_batch` 対応）と、標準ライブラリ（`abcd`, `generast`）・公式 Jargon 群（`frozen_roll`, `coc6`, `coc7`, `emoklore`, `cccl`, `aozora`）。
 
 ## ディレクトリ構成
 
 ```text
 crates/
-  alhalte-core/       # 共通 ID 型、rwo/postmask 権限モデル、manifest スキーマ、共通ワイヤ型
-  alhalte-cellar/     # blake3 256bit CAS + SQLite ownerships + atomic write + GC
-  alhalte-banquette/  # 部屋単位 tokio タスク + 部屋別 SQLite + manifest/channel/state/snapshot/SSE/backup
-  alhalte-maitre-d/   # accounts/session/room SQLite + Argon2id+pepper + Cookie + banquette 管理 + HTTP ルータ
-  alhalte-bistrot/    # `alht` バイナリ（`alht serve` / `alht gbgc` + Restaurant.toml + SPA 配信）
-  orfevre/            # Argenterie Scheme 解決クレート（feature 分割 + wasm32-unknown-unknown）
-jargon/
-  vm/                 # Emscripten C++ Luau VM + ホストバインディング
+  shared/
+    carte/            # 共有基盤（ID / Auth / Manifest / Schema / Timeline / Generast / MIME / Config / apporter）+ optional CLI `apporter`
+  server/
+    cellar/           # blake3 256bit CAS + SQLite ownerships + atomic write + GC
+    banquette/        # 部屋単位 tokio タスク + 部屋別 SQLite（目的別垂直分割: room / manifest / channel / state+snapshot / sse / members / backup）
+    maitre-d/         # accounts/session/room SQLite + Argon2id+pepper + banquette ライフサイクル管理（HTTP 非依存）
+    bistrot/          # `alht` バイナリ（統合 HTTP ルータ / SPA 配信 / `alht serve` / `alht gbgc`）
+  client/
+    orfevre/          # クライアント解決・出力クレート（cuisinier / hotesse / emporter / wasm32-unknown-unknown）
+jargon/               # 公式 Jargon の唯一の正本（Single Source of Truth）
+  vm/                 # Emscripten C++ Luau VM（バイトコードキャッシュ + jargon_execute_batch + ホストバインディング）
   lib/                # abcd.luau, generast.luau
-  official/           # coc6.luau, coc7.luau, emoklore.luau, cccl.luau, aozora.luau
+  official/           # frozen_roll.luau, coc6.luau, coc7.luau, emoklore.luau, cccl.luau, aozora.luau
 web/
   alhalte-argenterie/ # Svelte 5 + Noph UI + Material You 抽出 + orfevre.wasm + jargon.wasm
+    public/jargon/official -> ../../../../jargon/official (相対シンボリックリンク)
+    src/lib/api/      # client / maitreD / cellar / banquette / index
+    src/lib/stores/   # roomSession / scenes / characters / tabletop / channels (+ Lazy State Load)
 ```
 
 ---
@@ -62,6 +69,21 @@ web/
   default = 0b00001111
   "<room-master>" = 0b11111111
   ```
+
+### 正規スキーマ規約（`carte::schema`）
+- **State leaf 値（`states.value` / `snapshot.value`）**: 常に**正規の TOML 値リテラル**として格納・送受信する（文字列は `"..."`、数値は `42`/`3.14`、真偽値は `true`/`false`、配列は `["a", "b"]`、インラインテーブルは `{ label = "笑顔", icon = "..." }`）。クライアントからの `state/mutate` の `set` テーブルの各 TOML 値をサーバー側で `toml::Value::to_string()` で正規化して保存する。
+- **メッセージ添付ファイル（`[[message.attachments]]`）**: パイプ区切り文字列ではなく構造化配列テーブルで格納する：
+  ```toml
+  [[message.attachments]]
+  tin = "<64hex>"
+  name = "handout.png"
+  mime = "image/png"
+  ```
+- **ルームメタデータ（`room.room_meta`）**: 常に正規 TOML（`name = "..."`、任意で `thumbnail = "<tin_id>"`）で格納する。
+- **メッセージ → HTML 生成経路（単一経路）**:
+  1. **Generast AST → 本文 HTML**: `orfevre::cuisinier`（Rust）のみ。
+  2. **ライブ UI（チャット欄・ノベルレイヤー）**: `MessageBody.svelte`（`.message-body` + `log-content.css`）のみ。
+  3. **スタンドアロン HTML / TOML エクスポート**: `orfevre::emporter`（Rust）のみ。
 
 ### セッション・Cookie・CSRF
 - Cookie 名: `alhalte_session=<32hex>; HttpOnly; SameSite=Lax; Path=/`（`Restaurant.toml` の `secure-cookie = true`（既定）時は `Secure` 付与）。
@@ -120,7 +142,7 @@ snapshot-limit = 8192
 dirty-buffer = 32
 ```
 
-### cellar（`crates/alhalte-cellar`）
+### cellar（`crates/server/cellar`）
 - 保存パス: `<data-dir>/cellar/tin/{xx}/{tin_id}`（`{xx}` は `tin_id` hex の先頭 2 文字）。
 - SQLite DB: `<data-dir>/cellar/cellar.db`（WAL + `synchronous = FULL`）。
   ```sql
@@ -135,57 +157,48 @@ dirty-buffer = 32
   ```
 - 書き込み順序: DB に当該 `tin_id` の束縛が既にあればファイル書き込みをスキップ（`meta` は `(owner, tin_id)` ごとに独立保持）。なければ `<data-dir>/cellar/{tin_id}.{random}.tmp` へ書き込んで `sync_all` → ターゲットへ atomic rename → 親ディレクトリ `sync_all` → DB 登録。存在確認の SSoT は常に DB。
 - クォータ: アカウントごとに `SUM(size) <= bindable-per-account * 1024 * 1024` かつ `COUNT(*) <= inode-per-account`（既存所有の重複登録は増分 0）。超過時は `413` / `507`。
-- エンドポイント:
+- エンドポイント（`crates/server/bistrot/src/router/cellar.rs`）:
   - `POST {base}/cellar/store` — 要認証、body = 生バイト列、任意ヘッダ `X-Alhalte-Meta`（Base64 エンコードされた UTF-8 TOML、上限 `meta-size-limit` KiB）→ `200 application/toml` (`tin_id`, `size`)
   - `PUT {base}/cellar/{hex}/meta` — 要認証・CSRF、body = UTF-8 TOML（上限 `meta-size-limit` KiB）→ `200`（未所有は `404`、不正 TOML・上限超過は `400`）
   - `DELETE {base}/cellar/{hex}/abandon` — 要認証 → `204`
-  - `GET {base}/cellar/{hex}/download` — `asset-policy == "private"` なら要認証 → `200 application/octet-stream`
+  - `GET {base}/cellar/{hex}/download` — `asset-policy == "private"` なら要認証 → `200 application/octet-stream`（`filename` / `download` クエリ対応）
   - `GET {base}/cellar/list` — 要認証 → `200 application/toml` (`[[tins]] tin_id, timestamp, size, meta`)
   - `GET {base}/cellar/{hex}/claim` — `asset-policy == "private"` なら要認証 → `200`（存在） / `404`（不在）
 
-### banquette（`crates/alhalte-banquette`）
+### banquette（`crates/server/banquette`）
 - 部屋ごとに `maitre-d` から起動される tokio タスク。部屋ごとに `<data-dir>/banquette/{room_id}.db` を作成（`PRAGMA journal_mode = WAL; PRAGMA synchronous = FULL;`）。
-- スキーマ: `manifests`, `messages`, `states`, `snapshot`（仕様通り）。
-- **manifest**:
-  - 常にインメモリキャッシュにロード。
-  - `GET {base}/banquette/{room}/manifest/list`（`r-auth: read`）→ 読み取り権のある manifest 一覧（`[[manifests]] manifest_id, timestamp, body`）
-  - `POST {base}/banquette/{room}/manifest/new`（`r-auth: write`）→ 新規 `manifest_id` 採番、作成者に `[meta.auth]` ownership (`0b111`) を付与して保存 → `201` (`manifest_id`)
-  - `PUT {base}/banquette/{room}/manifest/{hex}/set`（`r-auth: write` + 対象 manifest の `c-auth: ownership`、ただし manifest 0 は `r-auth: ownership`）→ サイズ上限・形式・越権（manifest != 0 での `[room.*]`、manifest 0 で全 `r-auth` ownership 保持者が 0 人になる変更、存在しない ID）を検証し不正なら `400`。
-- **channel**:
-  - 完全 append-only。悲観的更新（DB commit 後に SSE notify）。
-  - `POST {base}/banquette/{room}/channel/{hex}/append`（`r-auth: write`, `c-auth: write`）→ body = ペイロードバイト列、`append-size-limit`・`channel-size-limit`・`channel-limit` 検証、128bit `entropy` + UNIX タイムスタンプ付与 → `201` (`head`, `seq`, `timestamp`, `entropy`)
-  - `GET {base}/banquette/{room}/channel/{hex}/catchup?after={seq}`（`r-auth: read`, `c-auth: read`）→ `seq > after` のメッセージ一覧（`[[messages]] head, seq, timestamp, entropy, account_id, payload`）
-- **state**:
-  - インメモリ dirty バッファ（`Option<Vec<u8>>` で更新と削除を保持）。`flush-duration` 経過・`dirty-buffer` 超過・snapshot 取得・他トランザクション fsync への piggyback・正常終了/SIGINT/SIGTERM 時に DB へ flush。
-  - 起動時乱数 `incrn` (u64) + state 固有通し番号 `seq` (u64, 初期値 0、mutate ごとに +1)。
-  - `GET {base}/banquette/{room}/state/{hex}/read`（`r-auth: read`, `c-auth: read`）→ `incrn`, `seq`, `entries`
-  - `POST {base}/banquette/{room}/state/{hex}/mutate`（`r-auth: write`, `c-auth: write`）→ `set = { k = v }`, `delete = ["k"]`（`kv-limit`, `delta-size-limit` 検証）→ `incrn`, `seq` + SSE `state_delta` 配信
-  - `POST {base}/banquette/{room}/state/{hex}/snapshot/take`（`r-auth: write`, `c-auth: read`）→ `keys = [...]`、対象 state を flush し直前 snapshot と完全一致すれば既存 `snap` を返却、異なれば新規 `snap` を即時保存（`snapshot-limit` 検証）
-  - `POST {base}/banquette/{room}/state/{hex}/snapshot/get`（`r-auth: read`, `c-auth: read`）→ `snaps = [...]` → `[[snapshots]] snap, entries`
-- **その他**:
-  - `GET {base}/banquette/{room}/backup`（`r-auth: read`、1 時間あたり `backup-request-per-hour` 制限）→ 閲覧権限のある manifest・channel・state・snapshot（`snapshots/<16hex>.toml`）+ 発言アカウント対応 `account.toml` を無圧縮 ZIP (`Stored`) で返却。
-  - `GET {base}/banquette/{room}/notify`（SSE）→ 接続クライアントに閲覧権のある `channel_head` / `state_delta` / `manifest_new` / `manifest_set` を配信。
+- 技術層（`db.rs` / `actor.rs`）ではなく**目的・ドメイン別に垂直分割**する：
+  - `room.rs`: 最小限のイベントループ・コマンドディスパッチ・SQLite 接続とスキーマ初期化・idle timeout。
+  - `manifest.rs`: インメモリキャッシュ＋`manifests` テーブル永続化・権限・サイズ・越権検証。
+    - `GET {base}/banquette/{room}/manifest/list`（`r-auth: read`）→ 読み取り権のある manifest 一覧（`[[manifests]] manifest_id, timestamp, body`）
+    - `POST {base}/banquette/{room}/manifest/new`（`r-auth: write`）→ 新規 `manifest_id` 採番、作成者に `[meta.auth]` ownership (`0b111`) を付与して保存 → `201` (`manifest_id`)
+    - `PUT {base}/banquette/{room}/manifest/{hex}/set`（`r-auth: write` + 対象 manifest の `c-auth: ownership`、ただし manifest 0 は `r-auth: ownership`）→ サイズ上限・形式・越権（manifest != 0 での `[room.*]`、manifest 0 で全 `r-auth` ownership 保持者が 0 人になる変更、存在しない ID）を検証し不正なら `400`。
+  - `channel.rs`: 完全 append-only の `messages` 永続化・悲観的更新（DB commit 後に SSE notify）。
+    - `POST {base}/banquette/{room}/channel/{hex}/append`（`r-auth: write`, `c-auth: write`）→ body = ペイロードバイト列、`append-size-limit`・`channel-size-limit`・`channel-limit` 検証、128bit `entropy` + UNIX タイムスタンプ付与 → `201` (`head`, `seq`, `timestamp`, `entropy`)
+    - `GET {base}/banquette/{room}/channel/{hex}/catchup?after={seq}`（`r-auth: read`, `c-auth: read`）→ `seq > after` のメッセージ一覧（`[[messages]] head, seq, timestamp, entropy, account_id, payload`）
+  - `state.rs`: インメモリ dirty バッファ（`Option<Vec<u8>>`）と `states` / `snapshot` 永続化を内包。`flush-duration` 経過・`dirty-buffer` 超過・snapshot 取得・他トランザクション fsync への piggyback・正常終了/SIGINT/SIGTERM 時に DB へ flush。起動時乱数 `incrn` (u64) + state 固有通し番号 `seq` (u64, 初期値 0、mutate ごとに +1)。
+    - `GET {base}/banquette/{room}/state/{hex}/read`（`r-auth: read`, `c-auth: read`）→ `incrn`, `seq`, `entries`（正規 TOML 値リテラル）
+    - `POST {base}/banquette/{room}/state/{hex}/mutate`（`r-auth: write`, `c-auth: write`）→ `set = { k = v }`, `delete = ["k"]`（`kv-limit`, `delta-size-limit` 検証、値は正規 TOML 値リテラルで保存）→ `incrn`, `seq` + SSE `state_delta` 配信
+    - `POST {base}/banquette/{room}/state/{hex}/snapshot/take`（`r-auth: write`, `c-auth: read`）→ `keys = [...]`、対象 state を flush し直前 snapshot と完全一致すれば既存 `snap` を返却、異なれば新規 `snap` を即時保存（`snapshot-limit` 検証）
+    - `POST {base}/banquette/{room}/state/{hex}/snapshot/get`（`r-auth: read`, `c-auth: read`）→ `snaps = [...]` → `[[snapshots]] snap, entries`
+  - `members.rs`: `members` テーブル永続化と在室判定の正本。認証済みアクセス・ZIP インポート時の全チャンネル `account_id` を記録する。
+    - `GET {base}/banquette/{room}/members`（`r-auth: read`）→ `[[members]] user_id, active`
+  - `sse.rs`: `NotifyHub` と接続ごとの在室カウンタ管理（0→1 / 1→0 遷移で `member_presence` を発行し、`WeakUnboundedSender` 経由でアクター終了時に即時クローズ）。
+    - `GET {base}/banquette/{room}/notify`（SSE）→ 接続クライアントに閲覧権のある `channel_head` / `state_delta` / `manifest_new` / `manifest_set` / `member_presence` を配信。
+  - `backup.rs`: ZIP エクスポートとインポート。
+    - `GET {base}/banquette/{room}/backup`（`r-auth: read`、1 時間あたり `backup-request-per-hour` 制限）→ 閲覧権限のある manifest・channel・state・snapshot（`snapshots/<16hex>.toml`）+ 閲覧可能なチャンネルに実際に出現した発言者のみの `account.toml` を無圧縮 ZIP (`Stored`) で返却。
 
-### maitre-d（`crates/alhalte-maitre-d`）
-- SQLite DB: `<data-dir>/maitre-d/maitre-d.db`（`accounts`, `session`, `room`）。
+### maitre-d（`crates/server/maitre-d`）
+- HTTP / `axum` 非依存のドメインサービス。SQLite DB: `<data-dir>/maitre-d/maitre-d.db`（`accounts`, `session`, `room`）。
 - 部屋タスク（`banquette`）のオンデマンド起動・`banquette-limit`・`banquette-capacity`・`banquette-idle-timeout` による scale-to-zero 管理、SIGINT/SIGTERM 時の全 `banquette` graceful shutdown。
-- エンドポイント:
-  - `GET {base}/maitre-d/requirement`（`account-policy == "private"` なら `403`）
-  - `POST {base}/maitre-d/register`（`account-policy == "private"` なら `403`。`icon` base64 がある場合は自動デコードし `cellar` にユーザー名義で束縛）
-  - `POST {base}/maitre-d/auth`（Argon2id + `ALHALTE_PEPPER` 検証、`Set-Cookie` + TOML 返却）
-  - `GET {base}/maitre-d/current`
-  - `PUT {base}/maitre-d/account`（要認証・CSRF。`dispname`・`icon` 更新、`icon` に base64 指定時は `cellar` に束縛、空文字 `""` 指定時はアイコン解除、`CurrentResponse` を返却）
-  - `POST {base}/maitre-d/logout`
-  - `POST {base}/maitre-d/new-room`（`room-policy == "private"` なら `403`。`room` 登録 + manifest 0 初期作成）
-  - `POST {base}/maitre-d/import-room`（`room-policy == "private"` なら `403`、`import-zip-limit`・`banquette-capacity` 検証。任意ヘッダ `X-Alhalte-Room-Meta`（Base64 エンコードされた UTF-8 ルームメタデータ／部屋名）を受理し、manifest 0 が作成者に `ownership` を付与している Stored / Deflate ルーム ZIP を単一 SQLite トランザクションで取り込み、`201 application/toml` で `room_id` を返却）
-  - `GET {base}/maitre-d/list`
-  - `DELETE {base}/maitre-d/room/{room}/delete`（要認証・CSRF・オーナー限定: `room` レコード削除・稼働中 `banquette` アクター停止・部屋 SQLite ファイル削除を行い `204 No Content` を返却）
-  - `GET {base}/maitre-d/user/{username}`（要認証）
-  - `POST {base}/maitre-d/users`（公開プロフィール一括解決）
 
-### bistrot（`crates/alhalte-bistrot`, バイナリ名 `alht`）
-- `alht serve [Restaurant.toml]`（既定 `./Restaurant.toml`、不在時は異常終了）:
-  - API ルート（`/maitre-d/*`, `/cellar/*`, `/banquette/{room}/*`）に加え、`web-root` 設定時は `GET /`（ホーム画面）・`GET /banquette/{room}`・`GET /banquette/{room}/`（部屋画面）へ `index.html` を返し、静的アセットも配信する。
+### bistrot（`crates/server/bistrot`, バイナリ名 `alht`）
+- 統合 HTTP ルータ（`src/router/{mod,maitre_d,cellar,banquette,spa}.rs`）を所有し、すべてのエンドポイントを公開する：
+  - `maitre-d` エンドポイント: `GET /maitre-d/requirement`, `POST /maitre-d/register`, `POST /maitre-d/auth`, `GET /maitre-d/current`, `PUT /maitre-d/account`, `POST /maitre-d/logout`, `POST /maitre-d/new-room`, `POST /maitre-d/import-room`（任意ヘッダ `X-Alhalte-Room-Meta`）, `PUT /maitre-d/room/{room}/meta`, `GET /maitre-d/list`, `DELETE /maitre-d/room/{room}/delete`, `GET /maitre-d/user/{username}`, `POST /maitre-d/users`
+  - `cellar` エンドポイント: `/cellar/*`
+  - `banquette` エンドポイント: `/banquette/{room}/*`
+  - SPA 配信: `web-root` 設定時は `GET /`・`GET /banquette/{room}`・`GET /banquette/{room}/` へ `index.html` を返し、静的アセットを配信。
+- `alht serve [Restaurant.toml]`（既定 `./Restaurant.toml`、不在時は異常終了）
 - `alht gbgc [Restaurant.toml]`:
   - `mtime` が 1 時間以上前かつ `ownerships` に束縛されていない `cellar/tin/{xx}/{tin_id}`（および古い `.tmp`）を削除。
   - 各部屋の `.db` について、どの `manifests` からも参照されていない `messages` / `states` / `snapshot` を削除。
@@ -194,19 +207,17 @@ dirty-buffer = 32
 
 ## Cutlery 仕様
 
-### orfevre（`crates/orfevre`）
-Feature フラグ（`carte`, `garcon`, `hotesse`, `cuisinier`, `exotique`, `emporter`, `wasm`）で選択コンパイル可能。
-- `carte`: binding 定数（`argenterie.scene.tabletop`, `argenterie.scene.log.<tab>`, `argenterie.lobby.roomdata`, `argenterie.lobby.log.<tab>`, `argenterie.character.{profile,status,secret}`）と共通型・TOML 末端キー平坦化/復元。
-- `garcon`:
-  - channel キャッシュ（ローカル head 矛盾時の `.conflict-<hex>` 退避、メタデータ + lock 結合、OverwrapMap による Edit/Delete/Insert 解決と投稿者/ownership 権限チェック、`\n\n` 区切り出力）。
-  - state キャッシュ（`incrn` / `seq` 検証、不連続時のキャッシュ破棄 + `read` 中の差分バッファリングと最大 `seq` 適用）。
+### orfevre（`crates/client/orfevre`）
+`carte` を静的リンクし、Feature フラグ（`hotesse`, `cuisinier`, `emporter`, `wasm`）で選択コンパイル可能。
 - `hotesse`: `scheme = "argenterie.scene"` の manifest と `parent`・初回メッセージ日時から Git log 相当の DAG レーン座標と接続関係（`metrograph.toml`）を算出。
 - `cuisinier`: `Generast` 構文木（13 バリアント）→ HTML（`html-escape` 使用、RGBA `u32` を安全に CSS 色出力）および JSON 変換。
-- `exotique`: ccfolia 駒 JSON → Alhalte TOML 変換、ccfolia 部屋 ZIP → テンプレート変換。
-- `emporter`: シーン / 全体の TOML 出力・スタンドアロン HTML 出力（タブ・キャラクターアイコン・シーンメトロ埋め込み）、デフォルト部屋 ZIP 生成およびバックアップ内アカウント検査/リマップ。
+- `emporter`: スタンドアロン HTML 出力（Material You トークン・`log-content.css`・タブ・Base64 焼き込みアイコン・インタラクティブ シーンメトロ埋め込み）、正規 `[message]` TOML 出力、デフォルト部屋 ZIP 生成、バックアップ内アカウント検査/リマップ。
+- `wasm`: `carte`（権限判定・TOML leaf 変換・`room_meta`・Tabletop/Character パース＆差分・OverwrapMap タイムライン・lock world 射影・CCFOLIA 変換）と `orfevre`（HTML 描画・Metro DAG・スタンドアロン HTML/TOML/ZIP 出力）を `serde-wasm-bindgen` 経由で同期／粗粒度公開（`release-wasm` + `wasm-opt -Oz` ビルド）。
 
 ### Jargon（`jargon/`）
-- **VM（`jargon/vm/`）**: Emscripten でビルドする C++ Luau VM（`jargon.wasm`）。ホスト関数 `read(k)`（値 / 不在 / 権限拒否を区別）・`delta(k, v)`・`attribute(k, v)`・`random(a, b)`（サーバー付与 `entropy` + 任意 `pepper` からの決定論的 PRNG）・`me`/`here` の脱糖を提供。
+- **VM（`jargon/vm/`）**: Emscripten でビルドする C++ Luau VM（`jargon.wasm`）。
+  - ビルトイン（`abcd`/`generast`）および各スクリプトソースの **Luau バイトコードキャッシュ** と、単一 VM インスタンスを使い回す **バッチ実行 API `_jargon_execute_batch`** を提供し、タイムライン初回読み込みを大幅に高速化する。
+  - ホスト関数 `read(k)`（値 / 不在 / 権限拒否を区別）・`delta(k, v)`・`attribute(k, v)`・`random(a, b)`（サーバー付与 `entropy` + 任意 `pepper` からの決定論的 PRNG）・`me`/`here` の脱糖・無限ループ防止のステップ上限割り込みを提供。
 - **実行モデル**:
   1. 送信前ドライラン／宣言で参照キーを特定し `state/snapshot/take` で `[message.lock.snap]`（64bit state アドレス → `snap`）を取得。
   2. `channel/append` で送信し、サーバー付与 `entropy` を受け取る。
@@ -214,16 +225,21 @@ Feature フラグ（`carte`, `garcon`, `hotesse`, `cuisinier`, `exotique`, `empo
 - **Luau ライブラリ（`jargon/lib/`）**:
   - `abcd.luau`: `DiceAST` と `eval`, `evalf`, `evald`, `evalb`（整数・小数・ダイス・真理値）。
   - `generast.luau`: 13 バリアントのコンストラクタ（`Text`, `Bold`, `Italic`, `Size`, `TextColor`, `Ruby`, `Boten`, `Bosen`, `Indent`, `LowFlying`, `Wrap`, `Pill`, `Freeze`）。
-- **公式 Jargon（`jargon/official/`）**: `coc6.luau`, `coc7.luau`, `emoklore.luau`, `cccl.luau`, `aozora.luau`（`｜...《...》` / 漢字`《...》` ルビ、`《《...》》` 傍点の簡易実装）。
+- **公式 Jargon（`jargon/official/`）**: `frozen_roll.luau`, `coc6.luau`, `coc7.luau`, `emoklore.luau`, `cccl.luau`, `aozora.luau`（`web/alhalte-argenterie/public/jargon/official` から相対シンボリックリンク参照、`carte::apporter` から `include_str!` 参照）。
 
 ### Argenterie（`web/alhalte-argenterie`）
-- Svelte 5 + Noph UI（M3 Expressive）+ 背景画像からの Material You 動的カラー抽出（`@material/material-color-utilities`）。
+- Svelte 5 + Noph UI（M3 Expressive）+ 背景画像からの Material You 動的カラー抽出（`@material/material-color-utilities`、直近テーマと最近訪れた部屋を `localStorage` キャッシュ）。
+- **クライアント状態管理（`src/lib/stores/`）**:
+  - 5 つのドメインストア（`roomSession`, `scenes`, `characters`, `tabletop`, `channels`）＋薄いファサード（`roomStore.svelte.ts`）。
+  - **Lazy State Load**: 入室時はロビー `roomdata`・アクティブシーン `tabletop`・盤面配置キャラの `profile`/`status`・自分明示所有キャラの `profile` のみ取得。非アクティブシーン・テンプレート・盤面外の他人キャラ・`secret` は各 UI 表示時やシーン切替時にオンデマンド取得し、`manifest_set` SSE 時はキャッシュ済み state を再取得しない。
+  - **インクリメンタルタイムラインキャッシュ**: `(head, entropy, content, locks, jargonPipeline)` 指紋で未計算・編集メッセージのみを単一 `executeJargonBatch` 呼び出しで評価し、新規発言時の計算量を $O(N) \to O(1)$ に削減。
+  - **在室リアルタイム更新**: `member_presence` SSE でオンラインユーザー一覧を即時反映。
 - ルート: `/`（ホーム画面）、`/banquette/{room}`（部屋画面）。
 - 部屋画面レイアウト:
-  - フィールドパネル（パン・ズーム・ピンチ、パネル/駒の `contain` 表示、0.2s 間引き + tween、長押しメニュー）。盤面に駒（`pieces.*`）が置かれているキャラクターがそのシーンに表示される。
-  - ノベルレイヤー（盤面の上・island の下）。表示中は盤面操作 island がノベル枠の上辺へ追従。
+  - フィールドパネル（初回自動フィット＋最小縮小 10%、パン・ズーム・ピンチ、パネル/駒の `contain` 表示、0.2s 間引き + tween、長押しメニュー）。
+  - ノベルレイヤー（盤面の上・island の下、チャット欄と同一の `MessageBody.svelte` 経路で改行・リッチテキストを描画）。
   - 3 つの不透明ピル型 Floating Island:
-    - 左上 **Character Island**（現シーン盤面に駒があるキャラをイニシアチブ降順表示、権限に応じた `??` / 読み取り専用 / stepper 付きステータス編集）＋下段の独立操作 island（`+` 新規作成・`貼り付け` ccfolia 駒取り込み・`全キャラクター一覧`）
-    - 右上 **Scene Island**（シーン名・部屋設定、シーンメトロ Menu、BGM、画像ボタン即アセット選択、アカウント）
+    - 左上 **Character Island**（現シーン盤面に駒があるキャラをイニシアチブ降順表示、権限に応じた `??` / 読み取り専用 / stepper 付きステータス編集）＋下段の独立操作 island（`+` 新規作成・`貼り付け` ccfolia 駒取り込み・`キャラクター一覧`（「自分のキャラ」「すべてのキャラ」のフル幅 Segmented buttons 切替））
+    - 右上 **Scene Island**（シーンメトロ Menu、BGM ポップオーバー、前景/背景ビジュアル ポップオーバー、テンプレート、アカウント）
     - 右下 **Tabletop Island**（`+`, `<` ログ開閉, `-` + 離れ小島のエンピツ）
-  - ログパネル（横画面は右側パネル、縦画面は右引き出し＋スワイプ/戻る閉じ、単一横スクロール領域のローカル/グローバルタブ、`+` タブ作成、ヘッダーに統一シーンメトロ Menu、三点出力/共有メニュー、ユーザー単位の head シーン振り分けモーダル（`argenterie.meta.users.<user-id> = true`・秘匿シーン権限付与・所有駒の自動コピー）、単一枠の 2 状態入力欄）。
+  - ログパネル（横画面は右側パネル、縦画面は右引き出し＋スワイプ/戻る閉じ、初回オープン時に最下部へスクロール、単一横スクロール領域のローカル/グローバルタブ、`+` タブ作成、ヘッダーに統一シーンメトロ Menu（最大 12 行スクロール）、三点出力/共有メニュー、ユーザー単位の head シーン振り分けモーダル、単一枠の 2 状態入力欄（明示所有キャラ限定・盤面配置キャラ優先区切り表示・最大 12 行スクロール））。
