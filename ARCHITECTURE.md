@@ -10,7 +10,7 @@
   - `apporter`: 外部 VTT 取り込み（CCFOLIA キャラクター/部屋 ZIP/ログ変換・BLAKE3 アセット抽出・`frozen_roll` メタデータ・部屋ディレクトリ ZIP パック）および任意 CLI `apporter` を担う。
 - **Restaurant**: `bistrot` と同じ入出力を持つ Alhalte サーバーサイド総体。公式実装は `crates/server/bistrot`（`alht` バイナリ、`cellar`・`banquette`・`maitre-d` を静的リンクし、統合 HTTP ルータと SPA 配信を担う）。
 - **Cutlery**: ユーザーの手元で動くモジュール総体。
-  - **Argenterie**: Svelte 5 + Noph UI（Material 3 Expressive）製の公式 Web UI。ロジックは 5 つのドメインストア＋Lazy State Load で構成され、計算・スキーマ・出力は `orfevre.wasm` / `jargon.wasm` に委譲する。
+  - **Argenterie**: Svelte 5 + Noph UI（Material 3 Expressive）製の公式 Web UI。ロジックは 6 つのドメインストア（`roomSession`, `scenes`, `characters`, `tabletop`, `channels`, `ephemerals`）＋Lazy State Load で構成され、計算・スキーマ・出力は `orfevre.wasm` / `jargon.wasm` に委譲する。
   - **orfevre**: クライアント向け Rust / WASM ライブラリ（`cuisinier`, `hotesse`, `emporter`, `wasm`）。`carte`・`apporter` を静的リンクし、ブラウザ向けに同期／粗粒度 FFI（`serde-wasm-bindgen`）を提供する。
   - **Jargon**: Emscripten で WASM コンパイルされた C++ Luau VM 上で動く外部注入可能なミニ言語（Luau バイトコードキャッシュ＋バッチ実行 API `jargon_execute_batch` 対応）と、標準ライブラリ（`abcd`, `generast`）・公式 Jargon 群（`frozen_roll`, `coc6`, `coc7`, `emoklore`, `cccl`, `aozora`）。
 
@@ -24,7 +24,7 @@ crates/
   server/
     cellar/           # blake3 256bit CAS + SQLite ownerships + atomic write + GC
     banquette/        # 部屋単位 tokio タスク + 部屋別 SQLite（目的別垂直分割: room / manifest / channel / state+snapshot / sse / members / backup）
-    maitre-d/         # accounts/session/room SQLite + Argon2id+pepper + banquette ライフサイクル管理（HTTP 非依存）
+    maitre-d/         # 目的別垂直分割（account / session / room）+ Argon2id+pepper + banquette ライフサイクル管理（HTTP 非依存）
     bistrot/          # `alht` バイナリ（統合 HTTP ルータ / SPA 配信 / `alht serve` / `alht gbgc`）
   client/
     orfevre/          # クライアント解決・出力クレート（cuisinier / hotesse / emporter / wasm32-unknown-unknown）
@@ -37,7 +37,7 @@ web/
     public/jargon/official -> ../../../../jargon/official (相対シンボリックリンク)
     src/components/Room/ # 部屋 UI（共通 + character/ log/ scene/ tabletop/ サブディレクトリ分割）
     src/lib/api/      # client / maitreD / cellar / banquette / index
-    src/lib/stores/   # roomSession / scenes / characters / tabletop / channels (+ Lazy State Load)
+    src/lib/stores/   # roomSession / scenes / characters / tabletop / channels / ephemerals (+ Lazy State Load)
 ```
 
 ---
@@ -239,7 +239,7 @@ payload-size-limit = 16 # KiB
 ### Argenterie（`web/alhalte-argenterie`）
 - Svelte 5 + Noph UI（M3 Expressive）+ 背景画像からの Material You 動的カラー抽出（`@material/material-color-utilities`、直近テーマと最近訪れた部屋を `localStorage` キャッシュ）。
 - **クライアント状態管理（`src/lib/stores/`）**:
-  - 5 つのドメインストア（`roomSession`, `scenes`, `characters`, `tabletop`, `channels`）＋薄いファサード（`roomStore.svelte.ts`）。
+  - 6 つのドメインストア（`roomSession`, `scenes`, `characters`, `tabletop`, `channels`, `ephemerals`）＋薄いファサード（`roomStore.svelte.ts`）。
   - **Lazy State Load**: 入室時はロビー `roomdata`・アクティブシーン `tabletop`・盤面配置キャラの `profile`/`status`・自分明示所有キャラの `profile` のみ取得。非アクティブシーン・テンプレート・盤面外の他人キャラ・`secret` は各 UI 表示時やシーン切替時にオンデマンド取得し、`manifest_set` SSE 時はキャッシュ済み state を再取得しない。
   - **インクリメンタルタイムラインキャッシュ**: `(head, entropy, content, locks, jargonPipeline)` 指紋で未計算・編集メッセージのみを単一 `executeJargonBatch` 呼び出しで評価し、新規発言時の計算量を $O(N) \to O(1)$ に削減。
   - **在室・入力中リアルタイム更新**: `member_presence` SSE でオンラインユーザー一覧を即時反映し、シーン／秘密タブの `[[ephemeral]]`（`argenterie.scene.ephemeral` / `argenterie.log.ephemeral.<ptr>`）経由で「〇〇が入力中…」インジケータをスロットル配信する。

@@ -2,6 +2,7 @@ import type { AlhalteApi } from './api';
 import type { ExportLogOptions } from './roomExport';
 import { createCharactersStore } from './stores/characters.svelte';
 import { createChannelsStore } from './stores/channels.svelte';
+import { createEphemeralsStore } from './stores/ephemerals.svelte';
 import { createRoomSessionStore } from './stores/roomSession.svelte';
 import { createScenesStore } from './stores/scenes.svelte';
 import { createTabletopStore } from './stores/tabletop.svelte';
@@ -18,14 +19,15 @@ export type {
 export type { ExportLogOptions };
 
 /**
- * Composes the 5 domain sub-stores (`roomSession`, `scenes`, `characters`,
- * `tabletop`, `channels`) into a unified reactive Svelte 5 room store facade.
+ * Composes the 6 domain sub-stores (`roomSession`, `scenes`, `characters`,
+ * `tabletop`, `channels`, `ephemerals`) into a unified reactive Svelte 5 room store facade.
  */
 export function createRoomStore(roomId: string, api: AlhalteApi) {
   let scenesStore!: ReturnType<typeof createScenesStore>;
   let charactersStore!: ReturnType<typeof createCharactersStore>;
   let tabletopStore!: ReturnType<typeof createTabletopStore>;
   let channelsStore!: ReturnType<typeof createChannelsStore>;
+  let ephemeralsStore!: ReturnType<typeof createEphemeralsStore>;
 
   const session = createRoomSessionStore(roomId, api, {
     getActiveSceneId: () => scenesStore.activeSceneId,
@@ -43,7 +45,7 @@ export function createRoomStore(roomId: string, api: AlhalteApi) {
       channelsStore.handleChannelHeadEvent(evt);
     },
     onEphemeralEvent: (evt) => {
-      channelsStore.handleEphemeralEvent(evt);
+      ephemeralsStore.handleEphemeralEvent(evt);
     },
     onManifestsReloaded: async () => {
       await channelsStore.syncActiveTabOnManifestReload();
@@ -52,8 +54,13 @@ export function createRoomStore(roomId: string, api: AlhalteApi) {
     onResyncOtherChannels: () => channelsStore.resyncOtherChannels(),
     onDisposeSubStores: () => {
       tabletopStore.dispose();
-      channelsStore.dispose();
+      ephemeralsStore.dispose();
     },
+  });
+
+  ephemeralsStore = createEphemeralsStore({
+    session,
+    getActiveTabAddr: () => channelsStore.activeTabAddr,
   });
 
   channelsStore = createChannelsStore({
@@ -66,6 +73,9 @@ export function createRoomStore(roomId: string, api: AlhalteApi) {
     ensureAllCharactersLoaded: () => charactersStore.ensureAllCharactersLoaded(),
     ensureCharacterLoaded: (charId, includeSecret) =>
       charactersStore.ensureCharacterLoaded(charId, includeSecret),
+    onMessageAuthorObserved: (channelAddr, userId) => {
+      ephemeralsStore.clearTypingForUser(channelAddr, userId);
+    },
   });
 
   scenesStore = createScenesStore({
@@ -222,8 +232,10 @@ export function createRoomStore(roomId: string, api: AlhalteApi) {
     get activeTabMessages() {
       return channelsStore.activeTabMessages;
     },
+
+    // Ephemerals
     get activeTabTypers() {
-      return channelsStore.activeTabTypers;
+      return ephemeralsStore.activeTabTypers;
     },
 
     // Lifecycle & Lazy Load triggers
@@ -252,12 +264,15 @@ export function createRoomStore(roomId: string, api: AlhalteApi) {
     // Channel actions
     catchupChannel: channelsStore.catchupChannel,
     setActiveTab: channelsStore.setActiveTab,
-    notifyTyping: channelsStore.notifyTyping,
     sendMessage: channelsStore.sendMessage,
     editMessage: channelsStore.editMessage,
     deleteMessage: channelsStore.deleteMessage,
     createTab: channelsStore.createTab,
     exportLog: channelsStore.exportLog,
+
+    // Ephemeral actions
+    sendEphemeral: ephemeralsStore.sendEphemeral,
+    notifyTyping: ephemeralsStore.notifyTyping,
 
     // Scene actions
     setActiveScene: scenesStore.setActiveScene,
