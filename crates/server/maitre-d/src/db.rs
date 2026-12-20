@@ -23,9 +23,12 @@ pub(crate) struct AccountRecord {
 
 /// Active session row resolved from `session`.
 #[derive(Clone, Copy, Debug)]
-pub(crate) struct ActiveSession {
+pub struct ActiveSession {
+    /// Active 128-bit session identifier.
     pub session_id: SessionId,
+    /// Authenticated account identifier.
     pub user_id: UserId,
+    /// Session expiration UNIX timestamp (seconds).
     pub expired_at: i64,
 }
 

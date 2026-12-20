@@ -114,10 +114,17 @@ pub enum NotifyEvent {
         /// Update UNIX timestamp (seconds).
         timestamp: i64,
     },
+    /// An authenticated room member connected to or disconnected from SSE `/notify`.
+    MemberPresence {
+        /// Authenticated account identifier.
+        user_id: UserId,
+        /// `true` when the user became active (0 -> 1 SSE connections), `false` when offline (1 -> 0).
+        active: bool,
+    },
 }
 
 impl NotifyEvent {
-    /// Returns the SSE event name (`"channel_head"`, `"state_delta"`, `"manifest_new"`, or `"manifest_set"`).
+    /// Returns the SSE event name (`"channel_head"`, `"state_delta"`, `"manifest_new"`, `"manifest_set"`, or `"member_presence"`).
     #[must_use]
     pub const fn event_name(&self) -> &'static str {
         match self {
@@ -125,6 +132,7 @@ impl NotifyEvent {
             Self::StateDelta { .. } => "state_delta",
             Self::ManifestNew { .. } => "manifest_new",
             Self::ManifestSet { .. } => "manifest_set",
+            Self::MemberPresence { .. } => "member_presence",
         }
     }
 }

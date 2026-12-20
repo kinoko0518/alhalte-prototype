@@ -962,9 +962,11 @@ default = 0b0000
         .await
         .unwrap();
 
-    // channel_account_ids for PL only includes PL (not GM who posted only in secret channel)
-    let authors = handle.channel_account_ids(Some(pl)).await.unwrap();
-    assert_eq!(authors, vec![pl]);
+    // Members list includes both GM and PL, while backup account.toml only emits authors
+    // who posted in channels readable by PL (not GM who posted only in secret channel).
+    let room_members = handle.members(Some(pl)).await.unwrap();
+    assert!(room_members.iter().any(|m| m.user_id == pl));
+    assert!(room_members.iter().any(|m| m.user_id == gm));
 
     let mut names = BTreeMap::new();
     names.insert(pl, "Alice".to_string());
@@ -1081,6 +1083,16 @@ default = 0b0110
         .state_mutate(Some(gm), pub_st, set, vec![])
         .await
         .unwrap();
+
+    let pl_ev0 = rx_pl.recv().await.unwrap();
+    assert_eq!(pl_ev0.event_name(), "member_presence");
+    assert!(matches!(
+        pl_ev0,
+        NotifyEvent::MemberPresence {
+            user_id,
+            active: true
+        } if user_id == omni
+    ));
 
     let pl_ev1 = rx_pl.recv().await.unwrap();
     assert_eq!(pl_ev1.event_name(), "state_delta");
@@ -1499,8 +1511,17 @@ async fn members_table_persists_authenticated_visitors_and_tracks_live_sse_activ
     assert_eq!(after_visit.len(), 2);
     assert!(after_visit.iter().any(|m| m.user_id == pl && !m.active));
 
-    // Live SSE connections mark member active (multi-tab refcount)
+    // Live SSE connections mark member active (multi-tab refcount) and emit member_presence
+    let mut rx_gm = handle.subscribe_notify(Some(gm)).await.unwrap();
     let rx1 = handle.subscribe_notify(Some(pl)).await.unwrap();
+    let join_ev = rx_gm.recv().await.unwrap();
+    assert!(matches!(
+        join_ev,
+        NotifyEvent::MemberPresence {
+            user_id,
+            active: true
+        } if user_id == pl
+    ));
     let rx2 = handle.subscribe_notify(Some(pl)).await.unwrap();
     let while_online = handle.members(Some(gm)).await.unwrap();
     assert!(while_online.iter().any(|m| m.user_id == pl && m.active));
@@ -1510,6 +1531,15 @@ async fn members_table_persists_authenticated_visitors_and_tracks_live_sse_activ
     assert!(still_online.iter().any(|m| m.user_id == pl && m.active));
 
     drop(rx2);
+    let leave_ev = rx_gm.recv().await.unwrap();
+    assert!(matches!(
+        leave_ev,
+        NotifyEvent::MemberPresence {
+            user_id,
+            active: false
+        } if user_id == pl
+    ));
+    drop(rx_gm);
     let after_offline = handle.members(Some(gm)).await.unwrap();
     assert!(after_offline.iter().any(|m| m.user_id == pl && !m.active));
 

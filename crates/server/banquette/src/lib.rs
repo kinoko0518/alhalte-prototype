@@ -1,17 +1,22 @@
-//! Per-room tokio actor engine, SQLite persistence, state caching, SSE notifications,
-//! backup export, and garbage collection for `alhalte-banquette`.
+//! Per-room engine (`banquette`) split vertically by domain:
+//! `manifest`, `channel`, `state` (including snapshots), `sse`, `members`, and `backup`.
 
 #![forbid(unsafe_code)]
 
-mod actor;
 mod backup;
-mod db;
+mod channel;
 mod error;
+mod manifest;
+mod members;
+mod room;
+mod sse;
+mod state;
 mod types;
 
-pub use actor::{BanquetteHandle, NotifyReceiver};
-pub use db::{gc_room_db, import_room_zip, remove_sqlite_files};
+pub use backup::{gc_room_db, import_room_zip, remove_sqlite_files};
 pub use error::BanquetteError;
+pub use room::BanquetteHandle;
+pub use sse::NotifyReceiver;
 pub use types::{
     AppendResult, ChannelMessage, ImportRoomReport, ManifestRecord, NotifyEvent, RoomGcReport,
     RoomMember, SnapshotRecord, StateMutateResult, StateReadResult,

@@ -1,28 +1,27 @@
-//! `alhalte-bistrot` — Official statically linked Alhalte Restaurant server (`alht`).
+//! `bistrot` — Official statically linked Alhalte Restaurant server (`alht`).
 //!
-//! Combines `alhalte-maitre-d`, `alhalte-cellar`, and `alhalte-banquette` into a single
-//! binary with `alht serve` and `alht gbgc` subcommands, plus optional Argenterie SPA serving.
+//! Hosts the unified HTTP router (`/maitre-d/*`, `/cellar/*`, `/banquette/{room}/*`, SPA),
+//! statically links `maitre-d`, `cellar`, `banquette`, and `carte`, and provides `alht serve`
+//! and `alht gbgc`.
 
 #![forbid(unsafe_code)]
 
-use std::path::{Path, PathBuf};
+pub mod router;
 
-use axum::Router;
-use axum::http::StatusCode;
-use axum::http::header::{CACHE_CONTROL, CONTENT_TYPE};
-use axum::response::{IntoResponse, Response};
-use axum::routing::get;
+use std::path::Path;
+
 use banquette::{RoomGcReport, gc_room_db};
 use carte::{CarteError, RestaurantConfig};
 use cellar::{Cellar, GcReport};
-use maitre_d::{MaitreD, MaitreDError, scan_room_db_paths};
+use maitre_d::{MaitreDError, scan_room_db_paths};
 use thiserror::Error;
-use tower_http::services::ServeDir;
+
+pub use router::{build_api_router, build_app};
 
 /// Default minimum age (1 hour) for unbound tins and `.tmp` files deleted by `alht gbgc`.
 pub const DEFAULT_GC_MIN_AGE_SECS: u64 = 3600;
 
-/// Errors produced by `alhalte-bistrot`.
+/// Errors produced by `bistrot`.
 #[derive(Debug, Error)]
 pub enum BistrotError {
     /// Failed to load or parse `Restaurant.toml`.
@@ -59,55 +58,6 @@ pub struct GbgcSummary {
     pub total_deleted_states: usize,
     /// Aggregated `snapshot` row deletions across all rooms.
     pub total_deleted_snapshots: usize,
-}
-
-/// Builds the full HTTP application [`Router`] combining API routes and optional Argenterie SPA serving.
-///
-/// When `config.restaurant.web_root` is configured:
-/// - `GET /` serves `<web-root>/index.html` (Argenterie Home screen)
-/// - `GET /banquette/{room}` and `GET /banquette/{room}/` serve `<web-root>/index.html` (Room screen)
-/// - Static assets (`/assets/*`, `/jargon/*`, `/wasm/*`, etc.) are served via [`ServeDir`]
-/// - Unknown API paths under `/maitre-d/*`, `/cellar/*`, `/banquette/{room}/*` return `404`
-pub fn build_app(maitre: MaitreD) -> Router {
-    let api_router = maitre.router();
-    let Some(web_root) = maitre.config().restaurant.web_root.clone() else {
-        return api_router;
-    };
-
-    let index_path = web_root.join("index.html");
-    let index_for_home = index_path.clone();
-    let index_for_room = index_path.clone();
-    let index_for_room_slash = index_path;
-
-    let spa_routes = Router::new()
-        .route("/", get(move || serve_index_html(index_for_home.clone())))
-        .route(
-            "/banquette/{room}",
-            get(move || serve_index_html(index_for_room.clone())),
-        )
-        .route(
-            "/banquette/{room}/",
-            get(move || serve_index_html(index_for_room_slash.clone())),
-        );
-
-    api_router
-        .merge(spa_routes)
-        .fallback_service(ServeDir::new(web_root))
-}
-
-async fn serve_index_html(path: PathBuf) -> Response {
-    match tokio::fs::read(&path).await {
-        Ok(bytes) => (
-            StatusCode::OK,
-            [
-                (CONTENT_TYPE, "text/html; charset=utf-8"),
-                (CACHE_CONTROL, "no-cache"),
-            ],
-            bytes,
-        )
-            .into_response(),
-        Err(_) => (StatusCode::NOT_FOUND, "Argenterie index.html not found").into_response(),
-    }
 }
 
 /// Executes garbage collection (`alht gbgc`):

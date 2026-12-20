@@ -58,7 +58,8 @@ pub fn extract_meta_filename_and_mime(meta_toml: &str) -> (Option<String>, Optio
         return (None, None);
     };
     let name = val
-        .get("name")
+        .get("filename")
+        .or_else(|| val.get("name"))
         .and_then(toml::Value::as_str)
         .and_then(sanitize_download_filename);
     let mime = val

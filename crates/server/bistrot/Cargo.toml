@@ -14,18 +14,25 @@ banquette = { path = "../banquette" }
 carte = { path = "../../shared/carte" }
 cellar = { path = "../cellar" }
 maitre-d = { path = "../maitre-d" }
-axum = "0.8"
+axum = { version = "0.8", features = ["macros"] }
+base64 = "0.22"
 clap = { version = "4", features = ["derive"] }
+futures-util = "0.3"
+http = "1"
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1"
 thiserror = "2.0"
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "signal", "net"] }
+toml = "0.8"
 tower-http = { version = "0.6", features = ["fs", "trace"] }
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 
 [dev-dependencies]
+rusqlite = { version = "0.32", features = ["bundled"] }
 tempfile = "3"
-toml = "0.8"
 tower = { version = "0.5", features = ["util"] }
+zip = { version = "2", default-features = false }
 
 [lints]
 workspace = true

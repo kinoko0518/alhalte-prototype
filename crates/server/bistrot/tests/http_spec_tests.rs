@@ -109,7 +109,7 @@ async fn requirement_register_with_icon_auth_current_logout_and_csrf() {
     let dir = TempDir::new().unwrap();
     let cfg = test_config(&dir);
     let maitre = MaitreD::open(cfg, TEST_PEPPER.to_vec()).unwrap();
-    let app = maitre.router();
+    let app = bistrot::build_api_router(maitre.clone());
 
     // GET /maitre-d/requirement
     let (status, headers, body) = send(
@@ -260,7 +260,7 @@ dispname = "Bad""#,
     cfg_other.restaurant.secure_cookie = false;
     let maitre_wrong_pepper = MaitreD::open(cfg_other, b"different-pepper".to_vec()).unwrap();
     let (status_wrong_pepper, _, _) = send(
-        &maitre_wrong_pepper.router(),
+        &bistrot::build_api_router(maitre_wrong_pepper.clone()),
         Method::POST,
         "/maitre-d/auth",
         vec![("Content-Type", "application/toml")],
@@ -344,7 +344,7 @@ async fn policies_and_user_resolution_and_cellar_endpoints() {
     let mut cfg = test_config(&dir);
     cfg.restaurant.secure_cookie = false;
     let maitre_pub = MaitreD::open(cfg.clone(), TEST_PEPPER.to_vec()).unwrap();
-    let app_pub = maitre_pub.router();
+    let app_pub = bistrot::build_api_router(maitre_pub.clone());
 
     let (st, _, b1) = send(
         &app_pub,
@@ -392,7 +392,7 @@ async fn policies_and_user_resolution_and_cellar_endpoints() {
     cfg.cellar.inode_per_account = 2;
 
     let maitre = MaitreD::open(cfg, TEST_PEPPER.to_vec()).unwrap();
-    let app = maitre.router();
+    let app = bistrot::build_api_router(maitre.clone());
 
     // account_policy = Private -> 403 on requirement & register
     let (st, _, _) = send(
@@ -612,7 +612,7 @@ async fn full_room_workflow_and_backup_zip_and_sse_notify() {
     let dir = TempDir::new().unwrap();
     let cfg = test_config(&dir);
     let maitre = MaitreD::open(cfg, TEST_PEPPER.to_vec()).unwrap();
-    let app = maitre.router();
+    let app = bistrot::build_api_router(maitre.clone());
 
     // Register & auth Alice
     let (st, _, b) = send(
@@ -920,11 +920,14 @@ default = 0b0110
     let read_res: StateReadResponse = parse_toml(&b);
     assert_eq!(read_res.incrn, mut_res.incrn);
     assert_eq!(read_res.seq, 2);
-    assert_eq!(read_res.entries.get("hp").map(String::as_str), Some("15"));
+    assert_eq!(
+        read_res.entries.get("hp").map(String::as_str),
+        Some("\"15\"")
+    );
     assert!(!read_res.entries.contains_key("name"));
     assert_eq!(
         read_res.entries.get("note").map(String::as_str),
-        Some("ready")
+        Some("\"ready\"")
     );
 
     // Snapshot take & get
@@ -959,7 +962,7 @@ default = 0b0110
     assert_eq!(snap_get.snapshots.len(), 1);
     assert_eq!(
         snap_get.snapshots[0].entries.get("hp").map(String::as_str),
-        Some("15")
+        Some("\"15\"")
     );
 
     // Backup ZIP -> uncompressed Stored + account.toml with Alice's dispname
@@ -1012,7 +1015,7 @@ async fn banquette_capacity_limit_and_idle_eviction() {
     let maitre =
         MaitreD::open_with_reaper_interval(cfg, TEST_PEPPER.to_vec(), Duration::from_millis(50))
             .unwrap();
-    let app = maitre.router();
+    let app = bistrot::build_api_router(maitre.clone());
 
     // Register & auth
     let (st, _, _) = send(
@@ -1131,7 +1134,7 @@ async fn expired_session_is_rejected_and_removed() {
     cfg.maitre_d.session_ttl_secs = -10; // immediately expired
 
     let maitre = MaitreD::open(cfg, TEST_PEPPER.to_vec()).unwrap();
-    let app = maitre.router();
+    let app = bistrot::build_api_router(maitre.clone());
 
     let (st, _, _) = send(
         &app,
@@ -1181,7 +1184,7 @@ async fn import_room_roundtrip_from_backup_and_lockout_and_policy_checks() {
     let dir = TempDir::new().unwrap();
     let cfg = test_config(&dir);
     let maitre = MaitreD::open(cfg, TEST_PEPPER.to_vec()).unwrap();
-    let app = maitre.router();
+    let app = bistrot::build_api_router(maitre.clone());
 
     // Register & auth Alice and Bob
     for (u, d) in [("alice", "Alice"), ("bob", "Bob")] {
@@ -1383,7 +1386,10 @@ default = 0b0110
     .await;
     assert_eq!(st, StatusCode::OK);
     let state_read: StateReadResponse = parse_toml(&b);
-    assert_eq!(state_read.entries.get("hp").map(String::as_str), Some("22"));
+    assert_eq!(
+        state_read.entries.get("hp").map(String::as_str),
+        Some("\"22\"")
+    );
 
     let (st, _, b) = send(
         &app,
@@ -1401,7 +1407,7 @@ default = 0b0110
     assert_eq!(snap_get.snapshots.len(), 1);
     assert_eq!(
         snap_get.snapshots[0].entries.get("hp").map(String::as_str),
-        Some("22")
+        Some("\"22\"")
     );
 
     // Bob importing Alice's backup (where manifest 0 doesn't grant Bob ownership) -> 400
@@ -1425,7 +1431,7 @@ default = 0b0110
     let mut priv_cfg = test_config(&priv_dir);
     priv_cfg.maitre_d.room_policy = AccessPolicy::Private;
     let priv_maitre = MaitreD::open(priv_cfg, TEST_PEPPER.to_vec()).unwrap();
-    let priv_app = priv_maitre.router();
+    let priv_app = bistrot::build_api_router(priv_maitre.clone());
 
     let (st, _, _) = send(
         &priv_app,
@@ -1447,7 +1453,7 @@ async fn cellar_meta_header_list_and_put_meta_endpoint() {
     let mut cfg = test_config(&dir);
     cfg.cellar.meta_size_limit = 1; // 1 KiB = 1024 bytes
     let maitre = MaitreD::open(cfg, TEST_PEPPER.to_vec()).unwrap();
-    let app = maitre.router();
+    let app = bistrot::build_api_router(maitre.clone());
 
     // Register & auth Alice and Bob
     for (u, p, d) in [("alice", "pw1", "Alice"), ("bob", "pw2", "Bob")] {
@@ -1679,7 +1685,7 @@ async fn delete_room_enforces_owner_auth_shuts_down_actor_and_removes_db_files()
     let dir = TempDir::new().unwrap();
     let cfg = test_config(&dir);
     let maitre = MaitreD::open(cfg, TEST_PEPPER.to_vec()).unwrap();
-    let app = maitre.router();
+    let app = bistrot::build_api_router(maitre.clone());
 
     // Register & auth Alice (owner) and Bob (non-owner)
     for (u, d) in [("alice", "Alice"), ("bob", "Bob")] {
@@ -1930,7 +1936,7 @@ async fn maitre_d_update_account_profile() {
     let dir = TempDir::new().unwrap();
     let cfg = test_config(&dir);
     let maitre = MaitreD::open(cfg, b"test-pepper".to_vec()).unwrap();
-    let app = maitre.router();
+    let app = bistrot::build_api_router(maitre.clone());
 
     // Register Alice without an icon
     let (st, _, b) = send(
@@ -2120,7 +2126,7 @@ async fn spec_update_room_meta_owner_only_and_limits() {
     let dir = TempDir::new().unwrap();
     let cfg = test_config(&dir);
     let maitre = MaitreD::open(cfg, b"test-pepper".to_vec()).unwrap();
-    let app = maitre.router();
+    let app = bistrot::build_api_router(maitre.clone());
 
     let (st, _, _) = send(
         &app,
@@ -2263,7 +2269,7 @@ async fn banquette_members_endpoint_lists_visitors_and_active_flag() {
     let dir = TempDir::new().unwrap();
     let cfg = test_config(&dir);
     let maitre = MaitreD::open(cfg, TEST_PEPPER.to_vec()).unwrap();
-    let app = maitre.router();
+    let app = bistrot::build_api_router(maitre.clone());
 
     let (st, _, _) = send(
         &app,
@@ -2361,7 +2367,7 @@ async fn cellar_download_sets_content_disposition_from_meta_and_query() {
     // spec: cellar download filename resolution (meta.filename & ?filename=...&download=1)
     let dir = TempDir::new().unwrap();
     let maitre = MaitreD::open(test_config(&dir), TEST_PEPPER.to_vec()).unwrap();
-    let app = maitre.router();
+    let app = bistrot::build_api_router(maitre.clone());
 
     let (st, _, _) = send(
         &app,
