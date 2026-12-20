@@ -2,12 +2,12 @@
 
 local ok_g, generast = pcall(require, "generast")
 if not ok_g then
-	generast = require("../../../../../jargon/lib/generast")
+	generast = require("../lib/generast")
 end
 
 local ok_a, abcd = pcall(require, "abcd")
 if not ok_a then
-	abcd = require("../../../../../jargon/lib/abcd")
+	abcd = require("../lib/abcd")
 end
 
 local coc7 = {

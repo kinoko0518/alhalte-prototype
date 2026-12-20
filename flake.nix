@@ -33,7 +33,8 @@
             src = ./.;
             filter = path: type:
               (craneLib.filterCargoSources path type)
-              || (builtins.match ".*\\.toml$" path != null);
+              || (builtins.match ".*\\.toml$" path != null)
+              || (builtins.match ".*\\.luau$" path != null);
           };
 
           commonRustArgs = {
@@ -57,7 +58,14 @@
           alhalte-web = pkgs.stdenv.mkDerivation (finalAttrs: {
             pname = "alhalte-argenterie";
             version = "0.2.0";
-            src = ./web;
+            src = pkgs.lib.fileset.toSource {
+              root = ./.;
+              fileset = pkgs.lib.fileset.unions [
+                ./web
+                ./jargon/official
+              ];
+            };
+            sourceRoot = "source/web";
 
             nativeBuildInputs = [
               pkgs.nodejs_22
@@ -66,7 +74,8 @@
             ];
 
             pnpmDeps = pkgs.fetchPnpmDeps {
-              inherit (finalAttrs) pname version src;
+              inherit (finalAttrs) pname version;
+              src = ./web;
               fetcherVersion = 4;
               hash = "sha256-cjY93b67GGED3wRQLw9CtJQ4lQHjmUJVWaJgdjYFp5o=";
             };

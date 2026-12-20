@@ -3,7 +3,7 @@
 
 local ok_g, generast = pcall(require, "generast")
 if not ok_g then
-	generast = require("../../../../../jargon/lib/generast")
+	generast = require("../lib/generast")
 end
 
 local frozen_roll = {
