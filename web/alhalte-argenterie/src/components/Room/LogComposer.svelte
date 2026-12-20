@@ -10,7 +10,7 @@
     resolveUserDisplayName,
   } from '../../lib/resolvers';
   import { parseAttachment } from './LogMessageItem.svelte';
-  import type { CharacterView, ChatMessage, UserProfile } from '../../lib/types';
+  import type { CharacterView, ChatMessage, MessageAttachment, UserProfile } from '../../lib/types';
   import type { LogPanelSendPayload } from './LogPanel.svelte';
 
   interface Props {
@@ -26,10 +26,14 @@
     isPortrait?: boolean;
     replyToHead?: string | undefined;
     replyTargetMessage?: ChatMessage;
-    pendingAttachments?: string[];
+    pendingAttachments?: MessageAttachment[];
     attachmentNames?: Record<string, string>;
     onSendMessage?: (payload: LogPanelSendPayload) => void | Promise<void>;
-    onAttachFile?: () => void | string | string[] | Promise<void | string | string[]>;
+    onAttachFile?: () =>
+      | void
+      | MessageAttachment
+      | MessageAttachment[]
+      | Promise<void | MessageAttachment | MessageAttachment[]>;
     onOpenSceneSplit?: () => void;
   }
 
@@ -46,7 +50,7 @@
     isPortrait = false,
     replyToHead = $bindable<string | undefined>(undefined),
     replyTargetMessage,
-    pendingAttachments = $bindable<string[]>([]),
+    pendingAttachments = $bindable<MessageAttachment[]>([]),
     attachmentNames = {},
     onSendMessage,
     onAttachFile,
@@ -456,17 +460,17 @@
     });
   }
 
-  function removePendingAttachment(raw: string): void {
-    pendingAttachments = pendingAttachments.filter((a) => a !== raw);
+  function removePendingAttachment(key: string): void {
+    pendingAttachments = pendingAttachments.filter((a) => `${a.tin}:${a.name}` !== key);
   }
 
   async function handleAttachFile(): Promise<void> {
     plusMenuOpen = false;
     const res = await onAttachFile?.();
-    if (typeof res === 'string' && res.length > 0) {
-      pendingAttachments = [...pendingAttachments, res];
-    } else if (Array.isArray(res) && res.length > 0) {
+    if (Array.isArray(res) && res.length > 0) {
       pendingAttachments = [...pendingAttachments, ...res];
+    } else if (res && !Array.isArray(res) && res.tin) {
+      pendingAttachments = [...pendingAttachments, res];
     }
   }
 
@@ -608,11 +612,11 @@
 
   {#if parsedPendingAttachments.length > 0}
     <div class="composer-pending-chips">
-      {#each parsedPendingAttachments as att (att.raw)}
+      {#each parsedPendingAttachments as att (att.key)}
         <InputChip
           label={`@${att.name}`}
           removeAriaLabel={`${att.name} を削除`}
-          onremove={() => removePendingAttachment(att.raw)}
+          onremove={() => removePendingAttachment(att.key)}
         >
           {#snippet icon()}<Icon>attach_file</Icon>{/snippet}
         </InputChip>

@@ -1,5 +1,10 @@
 import { parse as parseToml, stringify as stringifyToml } from 'smol-toml';
 import type { AlhalteApi } from './api';
+import {
+  type CanonicalRoomMeta,
+  parseRoomMetaSync,
+  serializeRoomMetaSync,
+} from './orfevre';
 import type { CharacterView, TinMeta, UserProfile } from './types';
 
 export type AssetUrlResolver = (tinOrUrl: string) => string;
@@ -142,48 +147,28 @@ export function serializeTinMeta(meta: TinMeta): string {
   return stringifyToml(clean);
 }
 
-/** Parsed representation of `maitre-d` `room_meta` (TOML with legacy plain-text fallback). */
-export interface RoomMeta {
-  name: string;
-  thumbnail?: string;
-}
+/** Canonical TOML `maitre-d` `room_meta` parsed by `carte::schema`. */
+export type RoomMeta = CanonicalRoomMeta;
 
 /**
- * Parses `room_meta` from `GET /maitre-d/list`.
- * Supports TOML (`name = "..."`, `thumbnail = "<tin_id>"`) as well as legacy
- * plain-text room titles.
+ * Strictly parses canonical TOML `room_meta` (`name = "..."`, optional `thumbnail = "..."`)
+ * via `carte::parse_room_meta`.
  */
 export function parseRoomMeta(raw: string | undefined | null): RoomMeta {
   const trimmed = raw?.trim() ?? '';
   if (!trimmed) return { name: '' };
-  try {
-    const parsed = parseToml(trimmed);
-    if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
-      const obj = parsed as Record<string, unknown>;
-      if (typeof obj.name === 'string' || typeof obj.thumbnail === 'string') {
-        const name = typeof obj.name === 'string' ? obj.name.trim() : '';
-        const thumb = typeof obj.thumbnail === 'string' ? obj.thumbnail.trim() : '';
-        return {
-          name,
-          ...(thumb ? { thumbnail: thumb } : {}),
-        };
-      }
-    }
-  } catch {
-    // Plain-text legacy room_meta
-  }
-  return { name: trimmed };
+  return parseRoomMetaSync(trimmed);
 }
 
-/** Serializes {@link RoomMeta} into a compact TOML string for `room_meta`. */
+/** Serializes {@link RoomMeta} into canonical TOML for `room_meta` via `carte::serialize_room_meta`. */
 export function serializeRoomMeta(meta: RoomMeta): string {
-  const clean: Record<string, string> = {};
   const name = meta.name?.trim() ?? '';
   const thumbnail = meta.thumbnail?.trim() ?? '';
-  if (name) clean.name = name;
-  if (thumbnail) clean.thumbnail = thumbnail;
-  if (Object.keys(clean).length === 0) return '';
-  return stringifyToml(clean);
+  if (!name && !thumbnail) return '';
+  return serializeRoomMetaSync({
+    name,
+    ...(thumbnail ? { thumbnail } : {}),
+  });
 }
 
 /**

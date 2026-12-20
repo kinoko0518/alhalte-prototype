@@ -1,15 +1,18 @@
-import { parse as parseToml } from 'smol-toml';
 import type { AlhalteApi } from './api';
-import { executeJargon, type JargonScript } from './jargon';
-import { renderGenerastHtml } from './orfevre';
+import { executeJargonBatch, type JargonExecuteInput, type JargonScript } from './jargon';
+import {
+  buildWorldFromLocksSync,
+  initOrfevreWasm,
+  renderGenerastNodesSync,
+  resolveCharacterStatusSnapshotKeysSync,
+  resolveOverwrapTimelineSync,
+} from './orfevre';
 import {
   PERM_OWNERSHIP,
   evalCAuth,
-  formatManifestId,
   parseAddress64,
   type PostmaskTable,
 } from './roomAuth';
-import { parseStateLeaf } from './roomParsers';
 import type {
   CatchupMessageItem,
   CharacterView,
@@ -20,11 +23,21 @@ import type {
   UserProfile,
 } from './types';
 
+/** Cached Jargon evaluation + rendered HTML for a single resolved message head. */
+export interface ResolvedMessageCacheItem {
+  fingerprint: string;
+  ast: GenerastNode[];
+  jargonAttrs: Record<string, unknown>;
+  renderedHtml: string;
+}
+
 /** Cached message timeline state for a single channel address. */
 export interface ChannelCacheEntry {
   localHeadSeq: number;
   rawItems: Map<number, CatchupMessageItem>;
   messages: ChatMessage[];
+  /** Incremental per-head Jargon/HTML evaluation cache (`O(1)` for unchanged messages). */
+  evalCache?: Map<string, ResolvedMessageCacheItem>;
 }
 
 /** External store dependencies required by {@link resolveChannelTimeline}. */
@@ -46,74 +59,19 @@ export interface JargonTimelineContext {
 /**
  * Maps Jargon-declared status/parameter keys (e.g. `me.status.HP-current`,
  * `<charId>.parameter.SAN`, `me.status.*`) to canonical state leaf keys stored
- * in the character's `argenterie.character.status` state (`argenterie.status.<label>.value`,
- * `argenterie.status.<label>.max`, `argenterie.parameter.<label>`).
+ * in `argenterie.character.status` via `carte::resolve_character_status_snapshot_keys`.
  */
 export function resolveCharacterStatusSnapshotKeys(
   declaredKeys: string[],
   charManifestId: string,
   allStatusKeys: string[],
 ): string[] {
-  const normCharId = formatManifestId(charManifestId);
-  const out = new Set<string>();
-  const allSet = new Set(allStatusKeys);
-
-  for (const raw of declaredKeys) {
-    let key = raw;
-    if (key.startsWith('me.')) {
-      key = key.slice(3);
-    } else if (key.startsWith(`${normCharId}.`)) {
-      key = key.slice(normCharId.length + 1);
-    }
-
-    if (key === 'status.*' || key === '*') {
-      for (const k of allStatusKeys) {
-        if (k.startsWith('argenterie.status.') || key === '*') out.add(k);
-      }
-      continue;
-    }
-    if (key === 'parameter.*') {
-      for (const k of allStatusKeys) {
-        if (k.startsWith('argenterie.parameter.')) out.add(k);
-      }
-      continue;
-    }
-
-    if (key.startsWith('status.')) {
-      const rest = key.slice('status.'.length);
-      if (rest.endsWith('-current')) {
-        const label = rest.slice(0, -'-current'.length);
-        out.add(`argenterie.status.${label}.value`);
-        if (allSet.has(`argenterie.status.${label}`)) {
-          out.add(`argenterie.status.${label}`);
-        }
-      } else if (rest.endsWith('-max')) {
-        const label = rest.slice(0, -'-max'.length);
-        out.add(`argenterie.status.${label}.max`);
-      } else if (rest.endsWith('.value') || rest.endsWith('.max')) {
-        out.add(`argenterie.status.${rest}`);
-      } else {
-        out.add(`argenterie.status.${rest}`);
-        out.add(`argenterie.status.${rest}.value`);
-      }
-      continue;
-    }
-
-    if (key.startsWith('parameter.')) {
-      const label = key.slice('parameter.'.length);
-      out.add(`argenterie.parameter.${label}`);
-      continue;
-    }
-
-    out.add(key);
-  }
-
-  return [...out];
+  return resolveCharacterStatusSnapshotKeysSync(declaredKeys, charManifestId, allStatusKeys);
 }
 
 /**
  * Projects locked state snapshots into a Jargon `world` map along with
- * `deniedKeys` / `deniedPrefixes` when the speaker's secret state is unreadable.
+ * `deniedKeys` / `deniedPrefixes` via `carte::build_world_from_locks`.
  */
 export function buildWorldFromLocks(
   locks: Record<string, Record<string, string>>,
@@ -124,76 +82,69 @@ export function buildWorldFromLocks(
   deniedKeys: string[];
   deniedPrefixes: string[];
 } {
-  const world: Record<string, unknown> = {};
-  const deniedKeys: string[] = [];
-  const deniedPrefixes: string[] = [];
-
-  for (const [addrHex, kv] of Object.entries(locks)) {
-    const { manifestId } = parseAddress64(addrHex);
-    const isCharStatus = speakerChar && addrHex === speakerChar.statusStateAddr;
-    const isCharSecret = speakerChar && addrHex === speakerChar.secretStateAddr;
-
-    for (const [k, rawVal] of Object.entries(kv)) {
-      const parsedVal = parseStateLeaf(rawVal);
-      world[`${addrHex}.${k}`] = parsedVal;
-      if (isCharStatus) {
-        if (k.startsWith('argenterie.status.')) {
-          const rest = k.slice('argenterie.status.'.length);
-          world[`${manifestId}.status.${rest}`] = parsedVal;
-          if (rest.endsWith('.value')) {
-            const label = rest.slice(0, -'.value'.length);
-            world[`${manifestId}.status.${label}-current`] = parsedVal;
-            world[`${manifestId}.status.${label}`] = parsedVal;
-          } else if (rest.endsWith('.max')) {
-            const label = rest.slice(0, -'.max'.length);
-            world[`${manifestId}.status.${label}-max`] = parsedVal;
-          }
-        } else if (k.startsWith('argenterie.parameter.')) {
-          world[`${manifestId}.parameter.${k.slice('argenterie.parameter.'.length)}`] = parsedVal;
-        } else {
-          world[`${manifestId}.status.${k}`] = parsedVal;
+  return buildWorldFromLocksSync(
+    locks,
+    speakerChar
+      ? {
+          manifestId: speakerChar.manifestId,
+          statusStateAddr: speakerChar.statusStateAddr,
+          secretStateAddr: speakerChar.secretStateAddr,
+          canReadStatus: speakerChar.canReadStatus,
         }
-      } else if (isCharSecret) {
-        const clean = k.startsWith('secret.') ? k.slice('secret.'.length) : k;
-        world[`${manifestId}.secret.${clean}`] = parsedVal;
-      } else {
-        world[`${manifestId}.${k}`] = parsedVal;
-      }
-    }
-  }
+      : null,
+    deniedStateAddrs ? [...deniedStateAddrs] : [],
+  );
+}
 
-  if (speakerChar) {
-    const hasSecretLock = speakerChar.secretStateAddr in locks;
-    if (!hasSecretLock) {
-      deniedPrefixes.push(`${speakerChar.manifestId}.secret.`);
-      deniedKeys.push(`${speakerChar.manifestId}.secret.pepper`);
-    }
-    const statusDenied =
-      (deniedStateAddrs?.has(speakerChar.statusStateAddr) ?? false) ||
-      (!speakerChar.canReadStatus && !(speakerChar.statusStateAddr in locks));
-    if (statusDenied) {
-      deniedPrefixes.push(`${speakerChar.manifestId}.status.`);
-      deniedPrefixes.push(`${speakerChar.manifestId}.parameter.`);
-    }
+function fnv1aHex(str: string): string {
+  let hash = 0x811c9dc5;
+  for (let i = 0; i < str.length; i += 1) {
+    hash ^= str.charCodeAt(i);
+    hash = Math.imul(hash, 0x01000193);
   }
+  return (hash >>> 0).toString(16).padStart(8, '0');
+}
 
-  return { world, deniedKeys, deniedPrefixes };
+function fingerprintScripts(scripts: JargonScript[]): string {
+  return scripts.map((s) => `${s.name}:${s.code.length}:${fnv1aHex(s.code)}`).join('|');
+}
+
+function fingerprintLocks(
+  locks: Record<string, Record<string, string>>,
+  deniedKeys: string[],
+  deniedPrefixes: string[],
+): string {
+  const parts: string[] = [];
+  for (const addr of Object.keys(locks).sort()) {
+    const kv = locks[addr];
+    const kvParts = Object.keys(kv)
+      .sort()
+      .map((k) => `${k}=${kv[k]}`);
+    parts.push(`${addr}:{${kvParts.join(',')}}`);
+  }
+  if (deniedKeys.length > 0) parts.push(`dk:${deniedKeys.join(',')}`);
+  if (deniedPrefixes.length > 0) parts.push(`dp:${deniedPrefixes.join(',')}`);
+  return fnv1aHex(parts.join(';'));
 }
 
 /**
  * Resolves a channel's raw catchup messages into an ordered {@link ChatMessage} timeline:
- * fetches missing lock snapshots, applies `OverwrapMap` (Normal/Insert/Edit/Delete),
- * resolves speaker profiles, executes Jargon scripts, and renders HTML.
+ * 1. Applies `OverwrapMap` (`Normal`/`Insert`/`Edit`/`Delete`) in Rust (`carte`).
+ * 2. Parallel-fetches missing lock snapshots and speaker `UserProfile`s.
+ * 3. Reuses cached Jargon/HTML evaluations for unchanged message heads (`O(1)` incremental).
+ * 4. Evaluates only uncached messages in a single `executeJargonBatch` call + sync `orfevre` HTML.
  */
 export async function resolveChannelTimeline(
   ctx: JargonTimelineContext,
   channelAddrHex: string,
   entry: ChannelCacheEntry,
 ): Promise<ChatMessage[]> {
+  await initOrfevreWasm();
+
   const { manifestId, localId } = parseAddress64(channelAddrHex);
   const chManifest = ctx.manifests.find((m) => m.manifestId === manifestId);
   const chResource = chManifest?.channels.find((c) => c.ptr === localId);
-  const channelOwnerIds = new Set<string>();
+  const channelOwnerIds: string[] = [];
   if (chResource) {
     for (const [uid, bits] of Object.entries(chResource.auth.users)) {
       const eff = evalCAuth(
@@ -202,186 +153,58 @@ export async function resolveChannelTimeline(
         uid,
       );
       if ((eff & PERM_OWNERSHIP) !== 0) {
-        channelOwnerIds.add(uid);
+        channelOwnerIds.push(uid);
       }
     }
   }
 
   const sortedRaw = [...entry.rawItems.values()].sort((a, b) => a.seq - b.seq);
 
-  // 1. Parse raw message TOML payloads and collect missing lock snapshots.
-  const parsedItems: Array<{
-    raw: CatchupMessageItem;
-    msgTbl: Record<string, unknown>;
-    op: 'normal' | 'edit' | 'delete' | 'insert';
-    target?: string;
-    snapRefs: Record<string, number>;
-  }> = [];
+  // 1. OverwrapMap resolution in Rust (`carte::resolve_overwrap_timeline`)
+  const overwrapped = resolveOverwrapTimelineSync(sortedRaw, channelOwnerIds, ctx.isRoomOwner);
+
+  // 2. Collect and parallel-fetch missing lock snapshots
   const missingByState = new Map<string, Set<number>>();
-
-  for (const raw of sortedRaw) {
-    const text = raw.payload;
-    let rootTbl: Record<string, unknown> = {};
-    try {
-      rootTbl = parseToml(text) as Record<string, unknown>;
-    } catch {
-      rootTbl = {};
+  for (const item of overwrapped) {
+    if (item.deleted) continue;
+    for (const [addrHex, snapNum] of Object.entries(item.snapRefs)) {
+      const cacheKey = `${addrHex}:${snapNum}`;
+      if (!ctx.snapshotCache.has(cacheKey)) {
+        let set = missingByState.get(addrHex);
+        if (!set) {
+          set = new Set<number>();
+          missingByState.set(addrHex, set);
+        }
+        set.add(snapNum);
+      }
     }
-    const msgTbl =
-      rootTbl.message && typeof rootTbl.message === 'object'
-        ? (rootTbl.message as Record<string, unknown>)
-        : {};
+  }
 
-    let op: 'normal' | 'edit' | 'delete' | 'insert' = 'normal';
-    let target: string | undefined;
-    if (
-      typeof msgTbl.op === 'string' &&
-      typeof msgTbl.target === 'string' &&
-      (msgTbl.op === 'edit' || msgTbl.op === 'delete' || msgTbl.op === 'insert')
-    ) {
-      op = msgTbl.op;
-      target = msgTbl.target.toLowerCase();
-    }
-
-    const snapRefs: Record<string, number> = {};
-    const lockTbl =
-      msgTbl.lock && typeof msgTbl.lock === 'object'
-        ? (msgTbl.lock as Record<string, unknown>)
-        : undefined;
-    const snapTbl =
-      lockTbl?.snap && typeof lockTbl.snap === 'object'
-        ? (lockTbl.snap as Record<string, unknown>)
-        : undefined;
-    if (snapTbl) {
-      for (const [addrHex, snapVal] of Object.entries(snapTbl)) {
-        const normAddr = addrHex.toLowerCase();
-        const snapNum = typeof snapVal === 'bigint' ? Number(snapVal) : Number(snapVal);
-        if (Number.isFinite(snapNum) && snapNum > 0) {
-          snapRefs[normAddr] = snapNum;
-          const cacheKey = `${normAddr}:${snapNum}`;
-          if (!ctx.snapshotCache.has(cacheKey)) {
-            let set = missingByState.get(normAddr);
-            if (!set) {
-              set = new Set<number>();
-              missingByState.set(normAddr, set);
-            }
-            set.add(snapNum);
+  const deniedSnapshotAddrs = new Set<string>();
+  if (missingByState.size > 0) {
+    await Promise.all(
+      [...missingByState.entries()].map(async ([addrHex, snapsSet]) => {
+        try {
+          const fetched = await ctx.api.getSnapshots(ctx.roomId, addrHex, [...snapsSet]);
+          for (const item of fetched) {
+            ctx.snapshotCache.set(`${addrHex}:${item.snap}`, item.entries);
+          }
+        } catch {
+          deniedSnapshotAddrs.add(addrHex);
+          for (const s of snapsSet) {
+            ctx.snapshotCache.set(`${addrHex}:${s}`, {});
           }
         }
-      }
-    }
-
-    parsedItems.push({ raw, msgTbl, op, target, snapRefs });
-  }
-
-  // Batch-fetch missing snapshots
-  const deniedSnapshotAddrs = new Set<string>();
-  for (const [addrHex, snapsSet] of missingByState.entries()) {
-    try {
-      const fetched = await ctx.api.getSnapshots(ctx.roomId, addrHex, [...snapsSet]);
-      for (const item of fetched) {
-        ctx.snapshotCache.set(`${addrHex}:${item.snap}`, item.entries);
-      }
-    } catch {
-      // State snapshot may be unreadable (e.g. secret state denied to current viewer);
-      // cache empty denial marker so Jargon treats it as denied.
-      deniedSnapshotAddrs.add(addrHex);
-      for (const s of snapsSet) {
-        ctx.snapshotCache.set(`${addrHex}:${s}`, {});
-      }
-    }
-  }
-
-  // 2. Apply OverwrapMap rules (Normal / Insert / Edit / Delete)
-  interface OverwrapEntry {
-    head: string;
-    seq: number;
-    timestamp: number;
-    entropy: string;
-    userId: string;
-    msgTbl: Record<string, unknown>;
-    locks: Record<string, Record<string, string>>;
-    edited: boolean;
-    deleted: boolean;
-  }
-
-  const timeline: string[] = [];
-  const entriesByHead = new Map<string, OverwrapEntry>();
-
-  const collectLocks = (snapRefs: Record<string, number>): Record<string, Record<string, string>> => {
-    const locks: Record<string, Record<string, string>> = {};
-    for (const [addrHex, snapNum] of Object.entries(snapRefs)) {
-      const entries = ctx.snapshotCache.get(`${addrHex}:${snapNum}`);
-      if (entries && Object.keys(entries).length > 0) {
-        locks[addrHex] = entries;
-      }
-    }
-    return locks;
-  };
-
-  for (const item of parsedItems) {
-    const head = item.raw.head.toLowerCase();
-    const author = (item.raw.account_id ?? '').toLowerCase();
-
-    if (item.op === 'normal') {
-      entriesByHead.set(head, {
-        head,
-        seq: item.raw.seq,
-        timestamp: item.raw.timestamp,
-        entropy: item.raw.entropy,
-        userId: author,
-        msgTbl: item.msgTbl,
-        locks: collectLocks(item.snapRefs),
-        edited: false,
-        deleted: false,
-      });
-      timeline.push(head);
-    } else if (item.op === 'insert' && item.target) {
-      const targetEntry = entriesByHead.get(item.target);
-      if (!targetEntry || targetEntry.seq >= item.raw.seq) continue;
-      entriesByHead.set(head, {
-        head,
-        seq: item.raw.seq,
-        timestamp: item.raw.timestamp,
-        entropy: item.raw.entropy,
-        userId: author,
-        msgTbl: item.msgTbl,
-        locks: collectLocks(item.snapRefs),
-        edited: false,
-        deleted: false,
-      });
-      const pos = timeline.indexOf(item.target);
-      if (pos !== -1) timeline.splice(pos, 0, head);
-    } else if (item.op === 'edit' && item.target) {
-      const orig = entriesByHead.get(item.target);
-      if (!orig || orig.seq >= item.raw.seq || orig.deleted) continue;
-      const canMod =
-        (author !== '' && author === orig.userId) ||
-        channelOwnerIds.has(author) ||
-        ctx.isRoomOwner;
-      if (!canMod) continue;
-      orig.entropy = item.raw.entropy;
-      orig.msgTbl = { ...orig.msgTbl, ...item.msgTbl };
-      orig.locks = collectLocks(item.snapRefs);
-      orig.edited = true;
-    } else if (item.op === 'delete' && item.target) {
-      const orig = entriesByHead.get(item.target);
-      if (!orig || orig.seq >= item.raw.seq) continue;
-      const canMod =
-        (author !== '' && author === orig.userId) ||
-        channelOwnerIds.has(author) ||
-        ctx.isRoomOwner;
-      if (!canMod) continue;
-      orig.deleted = true;
-    }
+      }),
+    );
   }
 
   // 3. Resolve missing speaker UserProfiles
   let currentProfiles = ctx.userProfiles;
   const unknownUids = new Set<string>();
-  for (const e of entriesByHead.values()) {
-    if (e.userId && !(e.userId in currentProfiles)) {
-      unknownUids.add(e.userId);
+  for (const item of overwrapped) {
+    if (item.userId && !(item.userId in currentProfiles)) {
+      unknownUids.add(item.userId);
     }
   }
   if (unknownUids.size > 0) {
@@ -398,17 +221,31 @@ export async function resolveChannelTimeline(
     }
   }
 
-  // 4. Execute Jargon + orfevre HTML rendering per message
+  // 4. Incremental cache check + single batch Jargon evaluation for uncached items
   const jargonScripts = await ctx.resolveActiveJargonScripts();
+  const scriptsFp = fingerprintScripts(jargonScripts);
   const msgScene = ctx.scenes.find((s) => s.manifestId === manifestId) ?? ctx.activeScene;
+  const charById = new Map(ctx.characters.map((c) => [c.manifestId, c]));
 
-  const resolved: ChatMessage[] = [];
-  for (const head of timeline) {
-    const e = entriesByHead.get(head);
-    if (!e) continue;
+  const prevEvalCache = entry.evalCache ?? new Map<string, ResolvedMessageCacheItem>();
+  const nextEvalCache = new Map<string, ResolvedMessageCacheItem>();
+
+  interface PendingEval {
+    msgIndex: number;
+    head: string;
+    fingerprint: string;
+    content: string;
+    jargonInput: JargonExecuteInput;
+  }
+
+  const resolved: ChatMessage[] = new Array(overwrapped.length);
+  const pendingEvals: PendingEval[] = [];
+
+  for (let i = 0; i < overwrapped.length; i += 1) {
+    const e = overwrapped[i];
 
     if (e.deleted) {
-      resolved.push({
+      resolved[i] = {
         head: e.head,
         seq: e.seq,
         timestamp: e.timestamp,
@@ -421,85 +258,160 @@ export async function resolveChannelTimeline(
         attachments: [],
         deleted: true,
         edited: e.edited,
-      });
+      };
       continue;
     }
 
-    const content = typeof e.msgTbl.content === 'string' ? e.msgTbl.content : '';
-    const charId =
-      typeof e.msgTbl.character_id === 'string'
-        ? formatManifestId(e.msgTbl.character_id)
-        : undefined;
-    const speakerChar = charId ? ctx.characters.find((c) => c.manifestId === charId) : undefined;
+    const locks: Record<string, Record<string, string>> = {};
+    for (const [addrHex, snapNum] of Object.entries(e.snapRefs)) {
+      const entries = ctx.snapshotCache.get(`${addrHex}:${snapNum}`);
+      if (entries && Object.keys(entries).length > 0) {
+        locks[addrHex] = entries;
+      }
+    }
+
+    const speakerChar = e.characterId ? charById.get(e.characterId) : undefined;
     const speaker =
-      typeof e.msgTbl.speaker === 'string' && e.msgTbl.speaker.length > 0
-        ? e.msgTbl.speaker
+      e.speaker && e.speaker.length > 0
+        ? e.speaker
         : speakerChar?.name ??
           currentProfiles[e.userId]?.dispname ??
           currentProfiles[e.userId]?.username ??
           '匿名';
 
-    let ast: GenerastNode[] = [{ type: 'Text', text: content }];
-    let jargonAttrs: Record<string, unknown> = {};
+    const worldProj =
+      jargonScripts.length > 0 && e.content.length > 0
+        ? buildWorldFromLocks(locks, speakerChar, deniedSnapshotAddrs)
+        : { world: {}, deniedKeys: [], deniedPrefixes: [] };
 
-    if (jargonScripts.length > 0 && content.length > 0) {
-      try {
-        const { world, deniedKeys, deniedPrefixes } = buildWorldFromLocks(
-          e.locks,
-          speakerChar,
-          deniedSnapshotAddrs,
-        );
-        const out = await executeJargon(jargonScripts, {
-          input: content,
-          entropy: e.entropy,
-          speaker_state_prefix: speakerChar?.manifestId,
-          scene_state_prefix: msgScene?.manifestId,
-          world,
-          denied_keys: deniedKeys,
-          denied_prefixes: deniedPrefixes,
-        });
-        ast = out.ast;
-        jargonAttrs = out.attributes;
-      } catch {
-        ast = [{ type: 'Text', text: content }];
-      }
+    const msgFp = `${scriptsFp}|${e.entropy}|${speakerChar?.manifestId ?? ''}|${msgScene?.manifestId ?? ''}|${fnv1aHex(e.content)}|${e.content.length}|${fingerprintLocks(locks, worldProj.deniedKeys, worldProj.deniedPrefixes)}`;
+
+    const cached = prevEvalCache.get(e.head);
+    if (cached && cached.fingerprint === msgFp) {
+      nextEvalCache.set(e.head, cached);
+      const staging =
+        e.staging ??
+        (typeof cached.jargonAttrs['staging.diceroll'] === 'string'
+          ? (cached.jargonAttrs['staging.diceroll'] as string)
+          : undefined);
+      resolved[i] = {
+        head: e.head,
+        seq: e.seq,
+        timestamp: e.timestamp,
+        entropy: e.entropy,
+        userId: e.userId,
+        ...(e.characterId ? { characterId: e.characterId } : {}),
+        speaker,
+        ...(e.icon !== undefined ? { icon: e.icon } : {}),
+        ...(e.emotion ? { emotion: e.emotion } : {}),
+        content: e.content,
+        ast: cached.ast,
+        renderedHtml: cached.renderedHtml,
+        ...(Object.keys(locks).length > 0 ? { locks } : {}),
+        ...(staging ? { staging } : {}),
+        ...(e.replyTo ? { replyTo: e.replyTo } : {}),
+        attachments: e.attachments,
+        deleted: false,
+        edited: e.edited,
+      };
+      continue;
     }
 
-    const renderedHtml = await renderGenerastHtml(ast);
-    const attachments = Array.isArray(e.msgTbl.attachments)
-      ? e.msgTbl.attachments.map(String)
-      : [];
-    const staging =
-      typeof e.msgTbl.staging === 'string'
-        ? e.msgTbl.staging
-        : typeof jargonAttrs['staging.diceroll'] === 'string'
-          ? jargonAttrs['staging.diceroll']
-          : undefined;
-
-    const lockedIcon =
-      typeof e.msgTbl.icon === 'string' ? e.msgTbl.icon : undefined;
-
-    resolved.push({
+    // Placeholder entry; filled after batch evaluation below
+    resolved[i] = {
       head: e.head,
       seq: e.seq,
       timestamp: e.timestamp,
       entropy: e.entropy,
       userId: e.userId,
-      ...(charId ? { characterId: charId } : {}),
+      ...(e.characterId ? { characterId: e.characterId } : {}),
       speaker,
-      ...(lockedIcon !== undefined ? { icon: lockedIcon } : {}),
-      emotion: typeof e.msgTbl.emotion === 'string' ? e.msgTbl.emotion : undefined,
-      content,
-      ast,
-      renderedHtml,
-      ...(Object.keys(e.locks).length > 0 ? { locks: e.locks } : {}),
-      staging,
-      replyTo: typeof e.msgTbl.reply_to === 'string' ? e.msgTbl.reply_to : undefined,
-      attachments,
+      ...(e.icon !== undefined ? { icon: e.icon } : {}),
+      ...(e.emotion ? { emotion: e.emotion } : {}),
+      content: e.content,
+      ast: [{ type: 'Text', text: e.content }],
+      renderedHtml: '',
+      ...(Object.keys(locks).length > 0 ? { locks } : {}),
+      ...(e.staging ? { staging: e.staging } : {}),
+      ...(e.replyTo ? { replyTo: e.replyTo } : {}),
+      attachments: e.attachments,
       deleted: false,
       edited: e.edited,
-    });
+    };
+
+    if (jargonScripts.length > 0 && e.content.length > 0) {
+      pendingEvals.push({
+        msgIndex: i,
+        head: e.head,
+        fingerprint: msgFp,
+        content: e.content,
+        jargonInput: {
+          input: e.content,
+          entropy: e.entropy,
+          speaker_state_prefix: speakerChar?.manifestId,
+          scene_state_prefix: msgScene?.manifestId,
+          world: worldProj.world,
+          denied_keys: worldProj.deniedKeys,
+          denied_prefixes: worldProj.deniedPrefixes,
+        },
+      });
+    } else {
+      const ast: GenerastNode[] = [{ type: 'Text', text: e.content }];
+      const renderedHtml = renderGenerastNodesSync(ast);
+      resolved[i].ast = ast;
+      resolved[i].renderedHtml = renderedHtml;
+      nextEvalCache.set(e.head, {
+        fingerprint: msgFp,
+        ast,
+        jargonAttrs: {},
+        renderedHtml,
+      });
+    }
   }
 
+  if (pendingEvals.length > 0) {
+    let batchResults;
+    try {
+      batchResults = await executeJargonBatch(
+        jargonScripts,
+        pendingEvals.map((p) => p.jargonInput),
+      );
+    } catch {
+      batchResults = pendingEvals.map((p) => ({
+        ok: false,
+        ast: [{ type: 'Text' as const, text: p.content }],
+        deltas: {},
+        attributes: {},
+      }));
+    }
+
+    for (let idx = 0; idx < pendingEvals.length; idx += 1) {
+      const pending = pendingEvals[idx];
+      const out = batchResults[idx];
+      const ast: GenerastNode[] =
+        out && out.ok && Array.isArray(out.ast)
+          ? out.ast
+          : [{ type: 'Text', text: pending.content }];
+      const jargonAttrs: Record<string, unknown> =
+        out && out.ok && out.attributes ? out.attributes : {};
+      const renderedHtml = renderGenerastNodesSync(ast);
+
+      const msg = resolved[pending.msgIndex];
+      msg.ast = ast;
+      msg.renderedHtml = renderedHtml;
+      if (!msg.staging && typeof jargonAttrs['staging.diceroll'] === 'string') {
+        msg.staging = jargonAttrs['staging.diceroll'] as string;
+      }
+
+      nextEvalCache.set(pending.head, {
+        fingerprint: pending.fingerprint,
+        ast,
+        jargonAttrs,
+        renderedHtml,
+      });
+    }
+  }
+
+  entry.evalCache = nextEvalCache;
   return resolved;
 }

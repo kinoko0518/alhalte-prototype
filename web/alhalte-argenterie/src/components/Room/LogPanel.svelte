@@ -1,5 +1,11 @@
 <script module lang="ts">
-  import type { ChatMessage, CharacterView, LogTabRef, UserProfile } from '../../lib/types';
+  import type {
+    ChatMessage,
+    CharacterView,
+    LogTabRef,
+    MessageAttachment,
+    UserProfile,
+  } from '../../lib/types';
 
   /** Payload passed to `onSendMessage` when sending a chat message. */
   export interface LogPanelSendPayload {
@@ -8,7 +14,7 @@
     characterId?: string;
     speaker?: string;
     replyTo?: string;
-    attachments: string[];
+    attachments: MessageAttachment[];
   }
 
   /** Payload passed to `onCreateTab` when creating a local or global log tab. */
@@ -44,7 +50,7 @@
     canManageScenePermissions?: boolean;
     downloadUrl?: (tin: string) => string;
     replyToHead?: string | undefined;
-    pendingAttachments?: string[];
+    pendingAttachments?: MessageAttachment[];
     attachmentNames?: Record<string, string>;
     onClose?: () => void;
     onSelectTab?: (addrHex: string) => void;
@@ -53,7 +59,11 @@
     onSendMessage?: (payload: LogPanelSendPayload) => void | Promise<void>;
     onEditMessage?: (head: string, newContent: string) => void | Promise<void>;
     onDeleteMessage?: (head: string) => void | Promise<void>;
-    onAttachFile?: () => void | string | string[] | Promise<void | string | string[]>;
+    onAttachFile?: () =>
+      | void
+      | MessageAttachment
+      | MessageAttachment[]
+      | Promise<void | MessageAttachment | MessageAttachment[]>;
     onOpenSceneSplit?: () => void;
     onOpenScenePermissions?: () => void;
     onOpenMetro?: (anchorEl?: HTMLElement) => void;
@@ -104,7 +114,7 @@
     canManageScenePermissions = false,
     downloadUrl = (tin: string) => `/cellar/${encodeURIComponent(tin)}/download`,
     replyToHead = $bindable<string | undefined>(undefined),
-    pendingAttachments = $bindable<string[]>([]),
+    pendingAttachments = $bindable<MessageAttachment[]>([]),
     attachmentNames = {},
     onClose,
     onSelectTab,

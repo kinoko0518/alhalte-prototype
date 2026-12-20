@@ -29,7 +29,7 @@
   } from '../../utils/image';
   import { getScenePieceCharacterIds, randomHex8 } from '../../lib/roomParsers';
   import { createRoomStore } from '../../lib/roomStore.svelte';
-  import type { CharacterView } from '../../lib/types';
+  import type { CharacterView, MessageAttachment } from '../../lib/types';
   import { createPopoverToggle } from '../../utils/menuPosition';
   import { usePortrait, useVisualViewport } from '../../utils/viewport.svelte';
   import AccountSettingsDialog from '../Home/AccountSettingsDialog.svelte';
@@ -103,7 +103,7 @@
   // Log composer shared state
   let selectedCharacterId = $state<string | null>(null);
   let replyToHead = $state<string | undefined>(undefined);
-  let pendingAttachments = $state<string[]>([]);
+  let pendingAttachments = $state<MessageAttachment[]>([]);
   let attachmentNames = $state<Record<string, string>>({});
   let loadedAttachmentUserId = $state<string | null>(null);
 
@@ -253,12 +253,12 @@
       } else if (target === 'attachment') {
         const cleanName = fileName?.trim() || attachmentNames[tinId] || '';
         const cleanMime = mimeType?.trim() || '';
-        const encoded = cleanName
-          ? cleanMime
-            ? `${tinId}|${cleanName}|${cleanMime}`
-            : `${tinId}|${cleanName}`
-          : tinId;
-        pendingAttachments = [...pendingAttachments, encoded];
+        const att: MessageAttachment = {
+          tin: tinId,
+          name: cleanName,
+          ...(cleanMime ? { mime: cleanMime } : {}),
+        };
+        pendingAttachments = [...pendingAttachments, att];
       }
     } catch (err) {
       showToast(err instanceof Error ? err.message : String(err));

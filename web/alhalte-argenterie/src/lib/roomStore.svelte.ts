@@ -16,7 +16,7 @@ import {
 import { recordRecentRoom } from './localCache';
 import { applyMaterialYouFromImageUrl } from './materialYou';
 import { serializeRoomMeta } from './resolvers';
-import { convertCcfoliaCharacter } from './orfevre';
+import { convertCcfoliaCharacter, initOrfevreWasm } from './orfevre';
 import { exportRoomOrSceneLog, type ExportLogOptions } from './roomExport';
 import {
   BINDING_CHARACTER_PROFILE,
@@ -60,6 +60,8 @@ import {
   buildPieceEntries,
   buildTabletopReplaceDiff,
   createThrottle,
+  decodeEntriesForMutate,
+  encodeStateLeaf,
   extractTabletopDataEntries,
   isTabletopDataKey,
   panelDeleteKeys,
@@ -91,6 +93,7 @@ import type {
   FieldPieceItem,
   LogTabRef,
   ManifestResourceEntry,
+  MessageAttachment,
   ParsedManifest,
   RoomMember,
   RoomRolePreset,
@@ -111,7 +114,7 @@ export interface SendMessageOptions {
   characterId?: string;
   emotion?: string;
   replyTo?: string;
-  attachments?: string[];
+  attachments?: MessageAttachment[];
   staging?: string;
   scripts?: JargonScript[];
 }
@@ -759,6 +762,7 @@ export function createRoomStore(roomId: string, api: AlhalteApi) {
     loading = true;
     error = null;
     try {
+      await initOrfevreWasm();
       try {
         currentUser = await api.current();
       } catch {
@@ -977,7 +981,7 @@ export function createRoomStore(roomId: string, api: AlhalteApi) {
     const nextEntries: Record<string, string> = { ...(existing?.entries ?? {}) };
     for (const [k, v] of Object.entries(setMap)) {
       if (v !== undefined) {
-        nextEntries[k] = typeof v === 'string' ? v : JSON.stringify(v);
+        nextEntries[k] = encodeStateLeaf(v);
       }
     }
     for (const k of deleteKeys) {
@@ -1272,7 +1276,10 @@ export function createRoomStore(roomId: string, api: AlhalteApi) {
           if (options.initialPieces !== undefined && k.startsWith('pieces.')) {
             continue;
           }
-          initialSet[k] = v;
+          const decoded = parseStateLeaf(v);
+          if (decoded !== undefined) {
+            initialSet[k] = decoded;
+          }
         }
       }
     }
@@ -2076,8 +2083,8 @@ export function createRoomStore(roomId: string, api: AlhalteApi) {
     const tplTabletopAddr = formatAddress64(newId, 1);
 
     const srcEntries = stateCache[sourceScene.tabletopStateAddr]?.entries ?? {};
-    const initialSet: Record<string, string> = {
-      ...extractTabletopDataEntries(srcEntries),
+    const initialSet: Record<string, unknown> = {
+      ...decodeEntriesForMutate(extractTabletopDataEntries(srcEntries)),
       name: resolvedName,
     };
     await api.mutateState(roomId, tplTabletopAddr, initialSet);
@@ -2106,7 +2113,7 @@ export function createRoomStore(roomId: string, api: AlhalteApi) {
     const srcEntries = stateCache[sourceScene.tabletopStateAddr]?.entries ?? {};
     const { set, deleteKeys } = buildTabletopReplaceDiff(tplEntries, srcEntries);
     if (Object.keys(set).length > 0 || deleteKeys.length > 0) {
-      await mutateState(tpl.tabletopStateAddr, set, deleteKeys);
+      await mutateState(tpl.tabletopStateAddr, decodeEntriesForMutate(set), deleteKeys);
     }
   }
 
@@ -2131,7 +2138,7 @@ export function createRoomStore(roomId: string, api: AlhalteApi) {
     const tplEntries = stateCache[tpl.tabletopStateAddr]?.entries ?? {};
     const { set, deleteKeys } = buildTabletopReplaceDiff(targetEntries, tplEntries);
     if (Object.keys(set).length > 0 || deleteKeys.length > 0) {
-      await mutateState(targetScene.tabletopStateAddr, set, deleteKeys);
+      await mutateState(targetScene.tabletopStateAddr, decodeEntriesForMutate(set), deleteKeys);
     }
 
     if (targetScene.manifestId === activeScene?.manifestId) {
@@ -2173,7 +2180,7 @@ export function createRoomStore(roomId: string, api: AlhalteApi) {
         normalized.push(trimmed);
       }
     }
-    await mutateState(lobbyRoomDataAddr, { extensions: JSON.stringify(normalized) });
+    await mutateState(lobbyRoomDataAddr, { extensions: normalized });
   }
 
   async function exportLog(

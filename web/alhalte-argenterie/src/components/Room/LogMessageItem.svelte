@@ -1,10 +1,12 @@
 <script module lang="ts">
   import { resolveAssetUrl } from '../../lib/resolvers';
+  import type { MessageAttachment } from '../../lib/types';
 
   export interface ParsedAttachment {
-    raw: string;
+    key: string;
     tin: string;
     name: string;
+    mime?: string;
     url: string;
     kind: 'image' | 'video' | 'file' | 'unknown';
   }
@@ -41,24 +43,13 @@
   }
 
   export function parseAttachment(
-    raw: string,
+    att: MessageAttachment,
     attachmentNames: Record<string, string> = {},
     downloadUrl: (tin: string) => string = (tin) => `/cellar/${encodeURIComponent(tin)}/download`,
   ): ParsedAttachment {
-    let tin = raw;
-    let name = attachmentNames[raw] ?? '';
-    let mime = '';
-
-    if (!isDirectUrl(raw) && raw.includes('|')) {
-      const parts = raw.split('|');
-      tin = parts[0] ?? raw;
-      name = parts[1] || attachmentNames[tin] || name;
-      mime = parts[2] ?? '';
-    } else if (!isDirectUrl(raw) && raw.includes(':')) {
-      const idx = raw.indexOf(':');
-      tin = raw.slice(0, idx);
-      name = raw.slice(idx + 1) || attachmentNames[tin] || name;
-    }
+    const tin = att.tin;
+    let name = att.name || attachmentNames[tin] || '';
+    const mime = att.mime ?? '';
 
     if (!name) {
       if (isDirectUrl(tin)) {
@@ -79,7 +70,14 @@
       kind = 'file';
     }
 
-    return { raw, tin, name, url, kind };
+    return {
+      key: `${tin}:${name}`,
+      tin,
+      name,
+      ...(mime ? { mime } : {}),
+      url,
+      kind,
+    };
   }
 
   function withDownloadQuery(url: string, filename: string, forceAttachment: boolean): string {
@@ -301,9 +299,9 @@
 
       {#if msg.attachments.length > 0}
         <div class="message-attachments">
-          {#each msg.attachments as rawAtt (rawAtt)}
+          {#each msg.attachments as rawAtt (`${rawAtt.tin}:${rawAtt.name}`)}
             {@const att = parseAttachment(rawAtt, attachmentNames, downloadUrl)}
-            {#if att.kind === 'image' || (att.kind === 'unknown' && !failedImageAttachments[att.raw])}
+            {#if att.kind === 'image' || (att.kind === 'unknown' && !failedImageAttachments[att.key])}
               <a
                 href={withDownloadQuery(att.url, att.name, false)}
                 target="_blank"
@@ -315,7 +313,7 @@
                   alt={att.name}
                   class="attachment-image"
                   loading="lazy"
-                  onerror={() => markAttachmentNotImage(att.raw)}
+                  onerror={() => markAttachmentNotImage(att.key)}
                 />
               </a>
             {:else if att.kind === 'video'}

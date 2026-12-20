@@ -1,4 +1,11 @@
-import { parse as parseToml } from 'smol-toml';
+import {
+  buildTabletopReplaceDiffSync,
+  decodeTomlLeafSync,
+  encodeTomlLeafSync,
+  parseCharacterProfileSync,
+  parseCharacterStatusSync,
+  parseTabletopSync,
+} from './orfevre';
 import {
   BINDING_SCENE_TABLETOP,
   ROOT_MANIFEST_ID,
@@ -80,85 +87,68 @@ export function createThrottle<Args extends unknown[]>(
 }
 
 // ============================================================================
-// Primitive & State Leaf Parsers
+// Canonical TOML State Leaf Parsers & Encoders (delegated to `carte::schema`)
 // ============================================================================
 
-/** Parses a `banquette` state leaf value (JSON/TOML scalar or array) into a JS value. */
+/** Encodes a JS value into a canonical TOML leaf value literal string. */
+export function encodeStateLeaf(val: unknown): string {
+  return encodeTomlLeafSync(val);
+}
+
+/** Strictly parses a canonical `banquette` TOML state leaf literal into a JS value. */
 export function parseStateLeaf(raw: string | undefined): unknown {
-  if (raw === undefined) return undefined;
-  const trimmed = raw.trim();
-  if (trimmed === 'true') return true;
-  if (trimmed === 'false') return false;
-  if (/^-?\d+(\.\d+)?$/.test(trimmed)) {
-    const n = Number(trimmed);
-    if (Number.isFinite(n)) return n;
+  if (raw === undefined || raw.trim() === '') return undefined;
+  try {
+    return decodeTomlLeafSync(raw);
+  } catch {
+    return undefined;
   }
-  if (trimmed.startsWith('[') || trimmed.startsWith('{')) {
-    try {
-      return JSON.parse(trimmed) as unknown;
-    } catch {
-      // Fall through to TOML inline value parsing
+}
+
+/** Decodes a map of canonical TOML leaf strings into JS values ready for `api.mutateState`. */
+export function decodeEntriesForMutate(
+  entries: Record<string, string>,
+): Record<string, unknown> {
+  const out: Record<string, unknown> = {};
+  for (const [k, raw] of Object.entries(entries)) {
+    const decoded = parseStateLeaf(raw);
+    if (decoded !== undefined) {
+      out[k] = decoded;
     }
   }
-  if (
-    trimmed.startsWith('"') ||
-    trimmed.startsWith("'") ||
-    trimmed.startsWith('[') ||
-    trimmed.startsWith('{')
-  ) {
-    try {
-      const parsed = parseToml(`_v = ${trimmed}`) as { _v?: unknown };
-      if ('_v' in parsed) {
-        return parsed._v;
-      }
-    } catch {
-      // Fall through to raw string
-    }
-  }
-  return raw;
-}
-
-/** Reads `key` in `entries` as a string. */
-export function asString(entries: Record<string, string>, key: string): string | undefined {
-  if (!(key in entries)) return undefined;
-  const v = parseStateLeaf(entries[key]);
-  if (typeof v === 'string') return v;
-  return v !== undefined && v !== null ? String(v) : undefined;
-}
-
-/** Reads `key` in `entries` as a finite number. */
-export function asNumber(entries: Record<string, string>, key: string): number | undefined {
-  if (!(key in entries)) return undefined;
-  const v = parseStateLeaf(entries[key]);
-  if (typeof v === 'number' && Number.isFinite(v)) return v;
-  if (typeof v === 'string' && v.trim() !== '') {
-    const n = Number(v);
-    if (Number.isFinite(n)) return n;
-  }
-  return undefined;
-}
-
-/** Reads `key` in `entries` as a boolean. */
-export function asBool(entries: Record<string, string>, key: string): boolean | undefined {
-  if (!(key in entries)) return undefined;
-  const v = parseStateLeaf(entries[key]);
-  if (typeof v === 'boolean') return v;
-  if (v === 'true') return true;
-  if (v === 'false') return false;
-  return undefined;
+  return out;
 }
 
 /** Unquotes a single TOML dotted-key segment if wrapped in double quotes. */
 export function unquoteTomlSegment(seg: string): string {
   const s = seg.trim();
   if (s.startsWith('"') && s.endsWith('"')) {
-    try {
-      return JSON.parse(s) as string;
-    } catch {
-      return s.slice(1, -1);
-    }
+    const decoded = parseStateLeaf(s);
+    if (typeof decoded === 'string') return decoded;
+    return s.slice(1, -1);
   }
   return s;
+}
+
+/** Reads `key` in `entries` as a string. */
+export function asString(entries: Record<string, string>, key: string): string | undefined {
+  if (!(key in entries)) return undefined;
+  const v = parseStateLeaf(entries[key]);
+  return typeof v === 'string' ? v : undefined;
+}
+
+/** Reads `key` in `entries` as a finite number. */
+export function asNumber(entries: Record<string, string>, key: string): number | undefined {
+  if (!(key in entries)) return undefined;
+  const v = parseStateLeaf(entries[key]);
+  return typeof v === 'number' && Number.isFinite(v) ? v : undefined;
+}
+
+/** Reads `key` in `entries` as a boolean. */
+export function asBool(entries: Record<string, string>, key: string): boolean | undefined {
+  if (!(key in entries)) return undefined;
+  const v = parseStateLeaf(entries[key]);
+  return typeof v === 'boolean' ? v : undefined;
 }
 
 /** Generates a lowercase hex identifier of `byteLength * 2` characters. */
@@ -185,7 +175,7 @@ export function randomHex32(): string {
 }
 
 // ============================================================================
-// Tabletop State Parsers & Builders (Canonical v2 Keys Only)
+// Tabletop State Parsers & Builders (Canonical v2 Keys via `carte::schema`)
 // ============================================================================
 
 const PANEL_FIELD_SUFFIXES = [
@@ -209,7 +199,7 @@ const PIECE_FIELD_SUFFIXES = [
   'pos.z',
 ] as const;
 
-/** Parses `argenterie.scene.tabletop` KV entries into panels, pieces, BGMs, foreground (bgi), and background (bg). */
+/** Parses `argenterie.scene.tabletop` KV entries via `carte::parse_tabletop`. */
 export function parseTabletopItems(entries: Record<string, string>): {
   panels: FieldPanelItem[];
   pieces: FieldPieceItem[];
@@ -217,81 +207,14 @@ export function parseTabletopItems(entries: Record<string, string>): {
   bgi?: BackgroundImage;
   bg?: BackdropImage;
 } {
-  const panelIds = new Set<string>();
-  const pieceIds = new Set<string>();
-  const bgmIds = new Set<string>();
-
-  for (const key of Object.keys(entries)) {
-    const pm = /^panels\.("[^"]+"|[^.]+)\./.exec(key);
-    if (pm) panelIds.add(unquoteTomlSegment(pm[1]));
-    const pcm = /^pieces\.("[^"]+"|[^.]+)\./.exec(key);
-    if (pcm) pieceIds.add(unquoteTomlSegment(pcm[1]));
-    const bm = /^bgms\.("[^"]+"|[^.]+)\./.exec(key);
-    if (bm) bgmIds.add(unquoteTomlSegment(bm[1]));
-  }
-
-  const panels: FieldPanelItem[] = [...panelIds].sort().map((id) => ({
-    id,
-    mimetype: asString(entries, `panels.${id}.mimetype`) ?? 'image/png',
-    tin: asString(entries, `panels.${id}.tin`) ?? '',
-    locked: asBool(entries, `panels.${id}.locked`) ?? false,
-    size: {
-      x: asNumber(entries, `panels.${id}.size.x`) ?? 256,
-      y: asNumber(entries, `panels.${id}.size.y`) ?? 256,
-    },
-    pos: {
-      x: asNumber(entries, `panels.${id}.pos.x`) ?? 0,
-      y: asNumber(entries, `panels.${id}.pos.y`) ?? 0,
-      z: asNumber(entries, `panels.${id}.pos.z`) ?? 0,
-    },
-  }));
-
-  const pieces: FieldPieceItem[] = [...pieceIds].sort().map((id) => ({
-    id,
-    linkedTo: asString(entries, `pieces.${id}.linkedTo`) ?? '',
-    locked: asBool(entries, `pieces.${id}.locked`) ?? false,
-    size: {
-      x: asNumber(entries, `pieces.${id}.size.x`) ?? 128,
-      y: asNumber(entries, `pieces.${id}.size.y`) ?? 128,
-    },
-    pos: {
-      x: asNumber(entries, `pieces.${id}.pos.x`) ?? 0,
-      y: asNumber(entries, `pieces.${id}.pos.y`) ?? 0,
-      z: asNumber(entries, `pieces.${id}.pos.z`) ?? 10,
-    },
-  }));
-
-  const bgms: BgmTrack[] = [...bgmIds]
-    .sort()
-    .map((id) => ({
-      id,
-      mimetype: asString(entries, `bgms.${id}.mimetype`) ?? 'audio/mpeg',
-      tin: asString(entries, `bgms.${id}.tin`) ?? '',
-      name: asString(entries, `bgms.${id}.name`),
-    }))
-    .filter((b) => b.tin !== '');
-
-  const bgiTin = asString(entries, 'bgi.tin');
-  const bgi: BackgroundImage | undefined = bgiTin
-    ? {
-        mimetype: asString(entries, 'bgi.mimetype') ?? 'image/png',
-        tin: bgiTin,
-        size: {
-          x: asNumber(entries, 'bgi.size.x') ?? 1920,
-          y: asNumber(entries, 'bgi.size.y') ?? 1080,
-        },
-      }
-    : undefined;
-
-  const bgTin = asString(entries, 'bg.tin');
-  const bg: BackdropImage | undefined = bgTin
-    ? {
-        mimetype: asString(entries, 'bg.mimetype') ?? 'image/webp',
-        tin: bgTin,
-      }
-    : undefined;
-
-  return { panels, pieces, bgms, bgi, bg };
+  const parsed = parseTabletopSync(entries);
+  return {
+    panels: parsed.panels,
+    pieces: parsed.pieces,
+    bgms: parsed.bgms,
+    ...(parsed.bgi ? { bgi: parsed.bgi } : {}),
+    ...(parsed.bg ? { bg: parsed.bg } : {}),
+  };
 }
 
 /** Builds canonical `panels.<id>.*` KV entries for `state/mutate`. */
@@ -370,24 +293,11 @@ export function buildTabletopReplaceDiff(
   currentEntries: Record<string, string>,
   sourceEntries: Record<string, string>,
 ): { set: Record<string, string>; deleteKeys: string[] } {
-  const nextData = extractTabletopDataEntries(sourceEntries);
-  const set: Record<string, string> = {};
-  for (const [k, v] of Object.entries(nextData)) {
-    if (currentEntries[k] !== v) {
-      set[k] = v;
-    }
-  }
-  const deleteKeys: string[] = [];
-  for (const k of Object.keys(currentEntries)) {
-    if (isTabletopDataKey(k) && !(k in nextData)) {
-      deleteKeys.push(k);
-    }
-  }
-  return { set, deleteKeys };
+  return buildTabletopReplaceDiffSync(currentEntries, sourceEntries);
 }
 
 // ============================================================================
-// Character Profile & Status Parsers (Canonical v2 Keys Only)
+// Character Profile & Status Parsers (Canonical v2 Keys via `carte::schema`)
 // ============================================================================
 
 /** Parsed canonical `argenterie.character.profile` state fields. */
@@ -408,45 +318,12 @@ export interface ParsedCharacterStatus {
   parameters: CharacterParameterEntry[];
 }
 
-/** Parses canonical flat `argenterie.character.profile` KV entries. */
+/** Parses canonical flat `argenterie.character.profile` KV entries via `carte::parse_character_profile`. */
 export function parseCharacterProfile(
   entries: Record<string, string>,
   fallbackName: string,
 ): ParsedCharacterProfile {
-  const name = asString(entries, 'name') ?? fallbackName;
-  const picture = asString(entries, 'picture');
-  const icon = asString(entries, 'icon');
-  const memo = asString(entries, 'memo') ?? '';
-  const refUrl = asString(entries, 'externalUrl') ?? '';
-
-  const paletteRaw = parseStateLeaf(entries.chatPalette);
-  let chatPalette: string[] = [];
-  if (Array.isArray(paletteRaw)) {
-    chatPalette = paletteRaw.map(String).filter((l) => l.length > 0);
-  } else if (typeof paletteRaw === 'string' && paletteRaw.length > 0) {
-    chatPalette = paletteRaw.split(/\r?\n/).filter((l) => l.length > 0);
-  }
-
-  const facesRaw = parseStateLeaf(entries.faces);
-  const emotions: CharacterEmotionEntry[] = Array.isArray(facesRaw)
-    ? facesRaw
-        .filter((f): f is Record<string, unknown> => Boolean(f && typeof f === 'object'))
-        .map((f) => {
-          const iconVal =
-            typeof f.icon === 'string' && f.icon
-              ? f.icon
-              : typeof f.picture === 'string' && f.picture
-                ? f.picture
-                : undefined;
-          return {
-            label: String(f.label ?? ''),
-            ...(iconVal ? { icon: iconVal } : {}),
-          };
-        })
-        .filter((e) => e.label.length > 0)
-    : [];
-
-  return { name, picture, icon, memo, refUrl, chatPalette, emotions };
+  return parseCharacterProfileSync(entries, fallbackName);
 }
 
 /** Builds canonical flat `argenterie.character.profile` KV entries for `state/mutate`. */
@@ -466,15 +343,13 @@ export function toCanonicalProfileEntries(profile: {
   };
   if (profile.picture) entries.picture = profile.picture;
   if (profile.icon) entries.icon = profile.icon;
-  if (profile.chatPalette) entries.chatPalette = JSON.stringify(profile.chatPalette);
+  if (profile.chatPalette) entries.chatPalette = [...profile.chatPalette];
   if (profile.faces) {
-    entries.faces = JSON.stringify(
-      profile.faces.map((f) => ({
-        label: f.label,
-        ...(f.icon ? { icon: f.icon } : {}),
-        ...(f.picture ? { picture: f.picture } : {}),
-      })),
-    );
+    entries.faces = profile.faces.map((f) => ({
+      label: f.label,
+      ...(f.icon ? { icon: f.icon } : {}),
+      ...(f.picture ? { picture: f.picture } : {}),
+    }));
   }
   return entries;
 }
@@ -504,7 +379,10 @@ export function buildCharacterStatusMutation(
       const nextLabels = new Set(updates.statuses.map((s) => s.label));
       for (const prev of previous.statuses) {
         if (!nextLabels.has(prev.label)) {
-          deleteKeys.push(`argenterie.status.${prev.label}.value`, `argenterie.status.${prev.label}.max`);
+          deleteKeys.push(
+            `argenterie.status.${prev.label}.value`,
+            `argenterie.status.${prev.label}.max`,
+          );
         }
       }
     }
@@ -535,62 +413,9 @@ export function buildCharacterStatusMutation(
   return { set, deleteKeys };
 }
 
-/** Parses canonical `argenterie.character.status` KV entries. */
+/** Parses canonical `argenterie.character.status` KV entries via `carte::parse_character_status`. */
 export function parseCharacterStatus(entries: Record<string, string>): ParsedCharacterStatus {
-  const initVal = asNumber(entries, 'argenterie.status.initiative');
-  const initiative = initVal !== undefined ? initVal : null;
-
-  const statuses: CharacterStatusEntry[] = [];
-  const parameters: CharacterParameterEntry[] = [];
-  const statusMap = new Map<string, { value?: number; max?: number }>();
-
-  for (const [k, rawVal] of Object.entries(entries)) {
-    if (k === 'argenterie.status.initiative') continue;
-
-    if (k.startsWith('argenterie.status.')) {
-      const rest = k.slice('argenterie.status.'.length);
-      const dotMatch = /^(.+)\.(value|max)$/.exec(rest);
-      if (dotMatch) {
-        const label = unquoteTomlSegment(dotMatch[1]);
-        const field = dotMatch[2] as 'value' | 'max';
-        const parsedVal = parseStateLeaf(rawVal);
-        const num =
-          typeof parsedVal === 'number'
-            ? parsedVal
-            : typeof parsedVal === 'string' && /^-?\d+(\.\d+)?$/.test(parsedVal.trim())
-              ? Number(parsedVal.trim())
-              : Number.NaN;
-        if (label && Number.isFinite(num)) {
-          const cur = statusMap.get(label) ?? {};
-          cur[field] = num;
-          statusMap.set(label, cur);
-        }
-      }
-      continue;
-    }
-
-    if (k.startsWith('argenterie.parameter.')) {
-      const label = unquoteTomlSegment(k.slice('argenterie.parameter.'.length));
-      const val = parseStateLeaf(rawVal);
-      parameters.push({
-        label,
-        value:
-          typeof val === 'number' || typeof val === 'boolean' || typeof val === 'string'
-            ? val
-            : String(val ?? ''),
-      });
-    }
-  }
-
-  for (const [label, st] of statusMap.entries()) {
-    statuses.push({
-      label,
-      value: st.value ?? 0,
-      ...(st.max !== undefined ? { max: st.max } : {}),
-    });
-  }
-
-  return { initiative, statuses, parameters };
+  return parseCharacterStatusSync(entries);
 }
 
 /** Sorts characters by initiative descending (null / unreadable last, tie-broken by manifestId). */
@@ -657,37 +482,21 @@ export function parseSceneDag(
     const tabletopEntry = m.states.find((s) => s.binding === BINDING_SCENE_TABLETOP);
     const tabletopAddr = tabletopEntry?.addrHex ?? '';
     const ttEntries = tabletopAddr ? getTabletopEntries(tabletopAddr) : {};
-    const parsedTt = parseTabletopItems(ttEntries);
-
-    const userIdSet = new Set<string>();
-    for (const [k, rawVal] of Object.entries(ttEntries)) {
-      const match = /^argenterie\.meta\.users\.(.+)$/.exec(k);
-      if (match) {
-        const parsed = parseStateLeaf(rawVal);
-        if (parsed === true || parsed === 'true') {
-          const rawUid = unquoteTomlSegment(match[1]).trim().toLowerCase();
-          if (rawUid) {
-            userIdSet.add(rawUid);
-          }
-        }
-      }
-    }
-
-    const sceneName = asString(ttEntries, 'name') ?? '';
+    const parsedTt = parseTabletopSync(ttEntries);
 
     list.push({
       manifestId: m.manifestId,
-      name: sceneName,
+      name: parsedTt.name,
       isLobby,
       tabletopStateAddr: tabletopAddr,
       parents: m.parents,
-      userIds: [...userIdSet],
+      userIds: parsedTt.userIds,
       localTabs: buildLocalTabs(m),
       panels: parsedTt.panels,
       pieces: parsedTt.pieces,
       bgms: parsedTt.bgms,
-      bgi: parsedTt.bgi,
-      bg: parsedTt.bg,
+      ...(parsedTt.bgi ? { bgi: parsedTt.bgi } : {}),
+      ...(parsedTt.bg ? { bg: parsedTt.bg } : {}),
     });
   }
   return list;

@@ -81,6 +81,7 @@ interface EmscriptenJargonModule {
   _free: (ptr: number) => void;
   _jargon_declare: (reqPtr: number) => number;
   _jargon_execute: (reqPtr: number) => number;
+  _jargon_execute_batch?: (reqPtr: number) => number;
   _jargon_inspect?: (reqPtr: number) => number;
   lengthBytesUTF8: (str: string) => number;
   stringToUTF8: (str: string, outPtr: number, maxBytesToWrite: number) => void;
@@ -187,6 +188,72 @@ export async function executeJargon(
     deltas: res.deltas && typeof res.deltas === 'object' ? res.deltas : {},
     attributes: res.attributes && typeof res.attributes === 'object' ? res.attributes : {},
   };
+}
+
+/**
+ * Executes a deterministic Jargon script pipeline across a batch of inputs in a
+ * single WASM call (`_jargon_execute_batch`), reusing one loaded Luau VM instance.
+ */
+export async function executeJargonBatch(
+  scripts: (string | JargonScript)[],
+  items: JargonExecuteInput[],
+): Promise<JargonExecuteOutput[]> {
+  if (items.length === 0) return [];
+  if (scripts.length === 0) {
+    return items.map((input) => ({
+      ok: true,
+      ast: input.ast ?? [{ type: 'Text', text: input.input ?? '' }],
+      deltas: {},
+      attributes: {},
+    }));
+  }
+  const mod = await getJargonModule();
+  if (typeof mod._jargon_execute_batch !== 'function') {
+    const out: JargonExecuteOutput[] = [];
+    for (const item of items) {
+      try {
+        out.push(await executeJargon(scripts, item));
+      } catch (err) {
+        out.push({
+          ok: false,
+          ast: [{ type: 'Text', text: item.input ?? '' }],
+          deltas: {},
+          attributes: {},
+          error: err instanceof Error ? err.message : String(err),
+        });
+      }
+    }
+    return out;
+  }
+  const res = callWasmFn<{
+    ok: boolean;
+    results?: Array<Partial<JargonExecuteOutput>>;
+    error?: string;
+  }>(mod, mod._jargon_execute_batch, {
+    scripts: normalizeScripts(scripts),
+    items,
+  });
+  if (!res.ok || !Array.isArray(res.results)) {
+    throw new Error(res.error ?? 'jargon_execute_batch failed');
+  }
+  return res.results.map((entry, idx) => {
+    if (!entry.ok) {
+      return {
+        ok: false,
+        ast: [{ type: 'Text', text: items[idx]?.input ?? '' }],
+        deltas: {},
+        attributes: {},
+        error: entry.error ?? 'jargon_execute failed',
+      };
+    }
+    return {
+      ok: true,
+      ast: Array.isArray(entry.ast) ? entry.ast : [],
+      deltas: entry.deltas && typeof entry.deltas === 'object' ? entry.deltas : {},
+      attributes:
+        entry.attributes && typeof entry.attributes === 'object' ? entry.attributes : {},
+    };
+  });
 }
 
 /** Loads an official Jargon preset from `/jargon/official/<id>.luau` with caching. */

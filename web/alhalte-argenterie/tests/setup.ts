@@ -1,6 +1,9 @@
 /**
  * Vitest setup file for jsdom environment.
  */
+import { initOrfevreWasm } from '../src/lib/orfevre';
+
+await initOrfevreWasm();
 
 if (typeof window !== 'undefined') {
   // Mock window.matchMedia

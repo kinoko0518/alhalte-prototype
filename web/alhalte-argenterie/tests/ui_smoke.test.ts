@@ -128,13 +128,13 @@ describe('Argenterie App routing & UI smoke tests', () => {
       }
       if (url.includes('/state/0000000000000002/read')) {
         return new Response(
-          'incrn = "0000000000000001"\nseq = 1\n[entries]\n"pieces.abcd1234.linkedTo" = "00000001"\n',
+          'incrn = "0000000000000001"\nseq = 1\n[entries]\n"pieces.abcd1234.linkedTo" = \'"00000001"\'\n',
           { status: 200, headers: { 'Content-Type': 'application/toml' } },
         );
       }
       if (url.includes('/state/0000000100000001/read')) {
         return new Response(
-          'incrn = "0000000000000002"\nseq = 1\n[entries]\nname = "探索者テスト"\nchatPalette = "[\\"1d100<=50 目星\\"]"\n',
+          'incrn = "0000000000000002"\nseq = 1\n[entries]\nname = \'"探索者テスト"\'\nchatPalette = \'["1d100<=50 目星"]\'\n',
           { status: 200, headers: { 'Content-Type': 'application/toml' } },
         );
       }
@@ -416,13 +416,13 @@ describe('Argenterie App routing & UI smoke tests', () => {
         return new Response('', { status: 200 });
       }
       if (url.includes('/state/0000000000000002/read')) {
-        return new Response('incrn = "0000000000000001"\nseq = 1\n[entries]\nname = "ロビー"\n', {
+        return new Response('incrn = "0000000000000001"\nseq = 1\n[entries]\nname = \'"ロビー"\'\n', {
           status: 200,
           headers: { 'Content-Type': 'application/toml' },
         });
       }
       if (url.includes('/state/0000000100000001/read')) {
-        return new Response('incrn = "0000000000000002"\nseq = 1\n[entries]\nname = "密談シーン"\n', {
+        return new Response('incrn = "0000000000000002"\nseq = 1\n[entries]\nname = \'"密談シーン"\'\n', {
           status: 200,
           headers: { 'Content-Type': 'application/toml' },
         });
@@ -781,19 +781,19 @@ describe('Argenterie App routing & UI smoke tests', () => {
         );
       }
       if (url.includes('/state/0000000000000002/read')) {
-        return new Response('incrn = "0000000000000001"\nseq = 1\n[entries]\nname = "ロビー"\n', {
+        return new Response('incrn = "0000000000000001"\nseq = 1\n[entries]\nname = \'"ロビー"\'\n', {
           status: 200,
           headers: { 'Content-Type': 'application/toml' },
         });
       }
       if (url.includes('/state/0000000100000001/read')) {
-        return new Response('incrn = "0000000000000002"\nseq = 1\n[entries]\nname = "GMのNPC"\n', {
+        return new Response('incrn = "0000000000000002"\nseq = 1\n[entries]\nname = \'"GMのNPC"\'\n', {
           status: 200,
           headers: { 'Content-Type': 'application/toml' },
         });
       }
       if (url.includes('/state/0000000200000001/read')) {
-        return new Response('incrn = "0000000000000003"\nseq = 1\n[entries]\nname = "PLの探索者"\n', {
+        return new Response('incrn = "0000000000000003"\nseq = 1\n[entries]\nname = \'"PLの探索者"\'\n', {
           status: 200,
           headers: { 'Content-Type': 'application/toml' },
         });

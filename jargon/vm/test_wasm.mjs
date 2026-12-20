@@ -32,6 +32,7 @@ function callWasmFn(fn, reqObj) {
 
 const jargonDeclare = (req) => callWasmFn(Module._jargon_declare, req);
 const jargonExecute = (req) => callWasmFn(Module._jargon_execute, req);
+const jargonExecuteBatch = (req) => callWasmFn(Module._jargon_execute_batch, req);
 
 const coc6 = loadOfficial("coc6");
 const coc7 = loadOfficial("coc7");
@@ -217,6 +218,78 @@ const aozora = loadOfficial("aozora");
   assert.equal(res.ok, false);
   assert.match(res.error, /step limit/);
   console.log("PASS: wasm execution step limit aborts infinite loop cleanly");
+}
+
+// 7. Test jargon_execute_batch (equivalence, state isolation, step-limit recovery)
+{
+  const items = [
+    {
+      input: "CCB<=65 【目星】\nそして闇《やみ》",
+      entropy: "0123456789abcdef0123456789abcdef",
+    },
+    {
+      input: "SCCB<=60 【心理学】",
+      entropy: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      speaker_state_prefix: "0001000200030004",
+      denied_keys: ["0001000200030004.secret.pepper"],
+    },
+    {
+      input: "SCCB<=60 【心理学】",
+      entropy: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      speaker_state_prefix: "0001000200030004",
+      world: { "0001000200030004.secret.pepper": "pepper-alpha" },
+    },
+    {
+      input: ":HP-3\n:HP+1",
+      speaker_state_prefix: "0001000200030004",
+      world: { "0001000200030004.status.HP-current": 15 },
+    },
+  ];
+  const scripts = [coc6, cccl, aozora];
+  const batchRes = jargonExecuteBatch({ scripts, items });
+  assert.equal(batchRes.ok, true, batchRes.error);
+  assert.equal(batchRes.results.length, items.length);
+
+  for (let i = 0; i < items.length; i++) {
+    const single = jargonExecute({ scripts, ...items[i] });
+    assert.deepEqual(
+      batchRes.results[i],
+      single,
+      `batch item ${i} must match single jargon_execute exactly`,
+    );
+  }
+
+  // Step limit error in one item must not corrupt subsequent items in batch
+  const flaky = {
+    name: "flaky",
+    code: `
+      return {
+        name = "flaky",
+        run = function(ast)
+          if ast[1] and ast[1].text == "LOOP" then
+            while true do end
+          end
+          return ast
+        end,
+      }
+    `,
+  };
+  const recovery = jargonExecuteBatch({
+    scripts: [flaky],
+    items: [
+      { input: "ok-before", step_limit: 2000 },
+      { input: "LOOP", step_limit: 2000 },
+      { input: "ok-after", step_limit: 2000 },
+    ],
+  });
+  assert.equal(recovery.ok, true, recovery.error);
+  assert.equal(recovery.results[0].ok, true);
+  assert.equal(recovery.results[0].ast[0].text, "ok-before");
+  assert.equal(recovery.results[1].ok, false);
+  assert.match(recovery.results[1].error, /step limit/);
+  assert.equal(recovery.results[2].ok, true);
+  assert.equal(recovery.results[2].ast[0].text, "ok-after");
+  console.log("PASS: wasm jargon_execute_batch equivalence, isolation & step-limit recovery");
 }
 
 console.log("\nAll WASM smoke tests passed!");

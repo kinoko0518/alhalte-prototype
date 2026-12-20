@@ -54,7 +54,12 @@ import {
   serializeRoomMeta,
   serializeTinMeta,
 } from '../src/lib/resolvers';
-import { resolveCharacterStatusSnapshotKeys } from '../src/lib/jargonTimeline';
+import {
+  resolveChannelTimeline,
+  resolveCharacterStatusSnapshotKeys,
+  type ChannelCacheEntry,
+} from '../src/lib/jargonTimeline';
+import { serializeMessageToml } from '../src/lib/roomExport';
 import {
   PERM_ALL,
   PERM_OWNERSHIP,
@@ -74,6 +79,7 @@ import {
 } from '../src/lib/roomAuth';
 import {
   buildTabletopReplaceDiff,
+  encodeStateLeaf,
   extractTabletopDataEntries,
   getScenePieceCharacterIds,
   sortCharactersByInitiative,
@@ -760,14 +766,14 @@ default = 0b00001111
     const sseListeners = new Map<string, (evt: MessageEvent) => void>();
 
     class FakeEventSource {
-      constructor(_url: string, _init?: EventSourceInit) {}
+      constructor(_url: string, _init?: EventSourceInit) { }
       addEventListener(type: string, cb: EventListener) {
         sseListeners.set(type, cb as (evt: MessageEvent) => void);
       }
       removeEventListener(type: string) {
         sseListeners.delete(type);
       }
-      close() {}
+      close() { }
     }
     vi.stubGlobal('EventSource', FakeEventSource);
 
@@ -867,7 +873,7 @@ default = 0b0000
             incrn: '00000000000000aa',
             seq: 1,
             entries: {
-              name: 'テスト卓',
+              name: '"テスト卓"',
               extensions: '[]',
             },
           };
@@ -877,9 +883,9 @@ default = 0b0000
             incrn: '00000000000000bb',
             seq: 1,
             entries: {
-              name: '導入シーン',
+              name: '"導入シーン"',
               [`argenterie.meta.users.${plUid}`]: 'true',
-              'pieces.abcd1234.linkedTo': '00000002',
+              'pieces.abcd1234.linkedTo': '"00000002"',
               'pieces.abcd1234.locked': 'false',
               'pieces.abcd1234.size.x': '256',
               'pieces.abcd1234.size.y': '256',
@@ -893,7 +899,7 @@ default = 0b0000
           return {
             incrn: '00000000000000cc',
             seq: 1,
-            entries: { name: 'Alice' },
+            entries: { name: '"Alice"' },
           };
         }
         if (addrHex === '0000000200000002') {
@@ -959,7 +965,7 @@ default = 0b0000
         onEvent: (evt: any) => void,
       ) => {
         sseListeners.set('__dispatch', (evt: MessageEvent) => onEvent(JSON.parse(evt.data)));
-        return () => {};
+        return () => { };
       },
     } as unknown as AlhalteApi;
 
@@ -1134,28 +1140,28 @@ default = 0b0000
     ];
 
     const stateStore: Record<string, Record<string, string>> = {
-      '0000000000000001': { name: '秘匿分割テスト卓', extensions: '[]' },
+      '0000000000000001': { name: '"秘匿分割テスト卓"', extensions: '[]' },
       '0000000100000001': {
-        name: '合流シーン',
+        name: '"合流シーン"',
         [`argenterie.meta.users.${gmUid}`]: 'true',
         [`argenterie.meta.users.${pl1Uid}`]: 'true',
         [`argenterie.meta.users.${pl2Uid}`]: 'true',
-        'panels.bg1.mimetype': 'image/png',
-        'panels.bg1.tin': 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
+        'panels.bg1.mimetype': '"image/png"',
+        'panels.bg1.tin': '"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"',
         'panels.bg1.locked': 'true',
         'panels.bg1.size.x': '800',
         'panels.bg1.size.y': '600',
         'panels.bg1.pos.x': '0',
         'panels.bg1.pos.y': '0',
         'panels.bg1.pos.z': '0',
-        'pieces.11111111.linkedTo': '00000002',
+        'pieces.11111111.linkedTo': '"00000002"',
         'pieces.11111111.locked': 'false',
         'pieces.11111111.size.x': '256',
         'pieces.11111111.size.y': '256',
         'pieces.11111111.pos.x': '100',
         'pieces.11111111.pos.y': '200',
         'pieces.11111111.pos.z': '1',
-        'pieces.22222222.linkedTo': '00000003',
+        'pieces.22222222.linkedTo': '"00000003"',
         'pieces.22222222.locked': 'false',
         'pieces.22222222.size.x': '256',
         'pieces.22222222.size.y': '256',
@@ -1163,8 +1169,8 @@ default = 0b0000
         'pieces.22222222.pos.y': '400',
         'pieces.22222222.pos.z': '1',
       },
-      '0000000200000001': { name: '探索者A' },
-      '0000000300000001': { name: '探索者B' },
+      '0000000200000001': { name: '"探索者A"' },
+      '0000000300000001': { name: '"探索者B"' },
     };
 
     const newManifestCalls: Array<{ id: string; body: string }> = [];
@@ -1203,7 +1209,7 @@ default = 0b0000
         mutateCalls.push({ addr, set: setMap, del: delKeys });
         const cur = { ...(stateStore[addr] ?? {}) };
         for (const [k, v] of Object.entries(setMap)) {
-          cur[k] = typeof v === 'string' ? v : JSON.stringify(v);
+          cur[k] = encodeStateLeaf(v);
         }
         for (const dk of delKeys) {
           delete cur[dk];
@@ -1211,7 +1217,7 @@ default = 0b0000
         stateStore[addr] = cur;
         return { incrn: '00000000000000aa', seq: 2 };
       },
-      subscribeNotify: () => () => {},
+      subscribeNotify: () => () => { },
     } as unknown as AlhalteApi;
 
     const store = createRoomStore('0000000000000000000000000000000a', fakeApi);
@@ -1476,10 +1482,10 @@ default = 0b0000
     ];
 
     const stateStore: Record<string, Record<string, string>> = {
-      '0000000000000001': { name: '削除テスト卓', extensions: '[]' },
+      '0000000000000001': { name: '"削除テスト卓"', extensions: '[]' },
       '0000000100000001': {
-        name: '導入',
-        'pieces.abcd1234.linkedTo': '00000002',
+        name: '"導入"',
+        'pieces.abcd1234.linkedTo': '"00000002"',
         'pieces.abcd1234.locked': 'false',
         'pieces.abcd1234.size.x': '256',
         'pieces.abcd1234.size.y': '256',
@@ -1488,8 +1494,8 @@ default = 0b0000
         'pieces.abcd1234.pos.z': '1',
       },
       '0000000200000001': {
-        name: '削除対象',
-        picture: picTin,
+        name: '"削除対象"',
+        picture: encodeStateLeaf(picTin),
       },
       '0000000200000002': {},
     };
@@ -1542,7 +1548,7 @@ default = 0b0000
         mutateCalls.push({ addr, set: setMap, del: delKeys });
         const cur = { ...(stateStore[addr] ?? {}) };
         for (const [k, v] of Object.entries(setMap)) {
-          cur[k] = typeof v === 'string' ? v : JSON.stringify(v);
+          cur[k] = encodeStateLeaf(v);
         }
         for (const dk of delKeys) {
           delete cur[dk];
@@ -1550,7 +1556,7 @@ default = 0b0000
         stateStore[addr] = cur;
         return { incrn: '00000000000000aa', seq: 2 };
       },
-      subscribeNotify: () => () => {},
+      subscribeNotify: () => () => { },
     } as unknown as AlhalteApi;
 
     const store = createRoomStore('0000000000000000000000000000000b', fakeApi);
@@ -1615,11 +1621,11 @@ default = 0b0000
     store.dispose();
   });
 
-  it('parses and serializes room_meta TOML with legacy plain-text fallback', () => {
+  it('parses and serializes canonical room_meta TOML strictly', () => {
     const thumb = 'a'.repeat(64);
     const serialized = serializeRoomMeta({ name: 'CoC 第6版', thumbnail: thumb });
     expect(parseRoomMeta(serialized)).toEqual({ name: 'CoC 第6版', thumbnail: thumb });
-    expect(parseRoomMeta('旧形式の部屋名')).toEqual({ name: '旧形式の部屋名' });
+    expect(() => parseRoomMeta('旧形式の部屋名')).toThrow();
     expect(parseRoomMeta('')).toEqual({ name: '' });
   });
 
@@ -1935,20 +1941,20 @@ default = 0b0110
     ]);
 
     const stateStore = new Map<string, { seq: number; entries: Record<string, string> }>([
-      ['0000000000000001', { seq: 1, entries: { name: 'テスト卓', extensions: '[]' } }],
+      ['0000000000000001', { seq: 1, entries: { name: '"テスト卓"', extensions: '[]' } }],
       [
         '0000000000000002',
         {
           seq: 1,
           entries: {
-            name: 'ロビー',
+            name: '"ロビー"',
             [`argenterie.meta.users.${gmUid}`]: 'true',
-            'bgi.tin': 'lobby_bgi',
-            'bgi.mimetype': 'image/png',
+            'bgi.tin': '"lobby_bgi"',
+            'bgi.mimetype': '"image/png"',
             'bgi.size.x': '1920',
             'bgi.size.y': '1080',
-            'panels.p1.tin': 'panel_tin_1',
-            'panels.p1.mimetype': 'image/png',
+            'panels.p1.tin': '"panel_tin_1"',
+            'panels.p1.mimetype': '"image/png"',
             'panels.p1.locked': 'false',
             'panels.p1.size.x': '256',
             'panels.p1.size.y': '128',
@@ -1963,10 +1969,10 @@ default = 0b0110
         {
           seq: 1,
           entries: {
-            name: '捜査会議',
+            name: '"捜査会議"',
             [`argenterie.meta.users.${plUid}`]: 'true',
-            'bgi.tin': 'meeting_bgi',
-            'bgi.mimetype': 'image/webp',
+            'bgi.tin': '"meeting_bgi"',
+            'bgi.mimetype': '"image/webp"',
             'bgi.size.x': '1600',
             'bgi.size.y': '900',
           },
@@ -2008,7 +2014,7 @@ default = 0b0110
         const cur = stateStore.get(addrHex) ?? { seq: 0, entries: {} };
         const nextEntries = { ...cur.entries };
         for (const [k, v] of Object.entries(setMap)) {
-          nextEntries[k] = typeof v === 'string' ? v : JSON.stringify(v);
+          nextEntries[k] = encodeStateLeaf(v);
         }
         for (const k of deleteKeys) {
           delete nextEntries[k];
@@ -2018,7 +2024,7 @@ default = 0b0110
         return { incrn: '0000000000000001', seq: nextSeq };
       },
       catchupChannel: async () => [],
-      subscribeNotify: () => () => {},
+      subscribeNotify: () => () => { },
     } as unknown as AlhalteApi;
 
     const store = createRoomStore('AbCdEf12_', fakeApi);
@@ -2147,7 +2153,7 @@ default = 0b0110
         }
         return [];
       },
-      subscribeNotify: () => () => {},
+      subscribeNotify: () => () => { },
     } as unknown as AlhalteApi;
 
     const store = createRoomStore('AbCdEf12_', fakeApi);
@@ -2251,7 +2257,7 @@ default = 0b0110
         const cur = stateStore.get(addrHex) ?? { seq: 0, entries: {} };
         const nextEntries = { ...cur.entries };
         for (const [k, v] of Object.entries(setMap)) {
-          nextEntries[k] = typeof v === 'string' ? v : JSON.stringify(v);
+          nextEntries[k] = encodeStateLeaf(v);
         }
         for (const k of deleteKeys) {
           delete nextEntries[k];
@@ -2261,7 +2267,7 @@ default = 0b0110
         return { incrn: '0000000000000001', seq: nextSeq };
       },
       catchupChannel: async () => [],
-      subscribeNotify: () => () => {},
+      subscribeNotify: () => () => { },
     } as unknown as AlhalteApi;
 
     // Non-owner PL with tabletop write permission can rename imported scene & clear its name
@@ -2281,7 +2287,7 @@ default = 0b0110
     await gmStore.initialize();
     await gmStore.renameScene('00000001', 'GM確定名');
     expect(gmStore.scenes.find((s) => s.manifestId === '00000001')?.name).toBe('GM確定名');
-    expect(stateStore.get('0000000100000001')?.entries.name).toBe('GM確定名');
+    expect(stateStore.get('0000000100000001')?.entries.name).toBe('"GM確定名"');
     gmStore.dispose();
   });
 
@@ -2390,7 +2396,7 @@ default = 0b0000
       },
       readState: async () => ({ incrn: '0000000000000001', seq: 1, entries: {} }),
       catchupChannel: async () => [],
-      subscribeNotify: () => () => {},
+      subscribeNotify: () => () => { },
     } as unknown as AlhalteApi;
 
     const store = createRoomStore('AbCdEf12_', fakeApi);
@@ -2550,7 +2556,7 @@ default = 0b0110
         const cur = stateStore.get(addrHex) ?? { seq: 0, entries: {} };
         const nextEntries = { ...cur.entries };
         for (const [k, v] of Object.entries(setMap)) {
-          nextEntries[k] = typeof v === 'string' ? v : JSON.stringify(v);
+          nextEntries[k] = encodeStateLeaf(v);
         }
         for (const k of deleteKeys) {
           delete nextEntries[k];
@@ -2574,7 +2580,7 @@ default = 0b0110
         return { head, seq, timestamp: 1700000000 + seq, entropy: '1'.repeat(32) };
       },
       catchupChannel: async () => [...channelItems],
-      subscribeNotify: () => () => {},
+      subscribeNotify: () => () => { },
     } as unknown as AlhalteApi;
 
     // downloadUrl builds query params cleanly
@@ -2904,5 +2910,112 @@ describe('Local cache for recent rooms & Material You theme persistence', () => 
     expect(computeInitialFitScale(120, 200, 1920, 1080)).toBe(0.1);
     // Large viewport does not zoom past 100% initially
     expect(computeInitialFitScale(3840, 2160, 1920, 1080)).toBe(1);
+  });
+
+  // spec: ARCHITECTURE.md / jargon_execute_batch + incremental timeline cache + structured attachments
+  it('caches unchanged timeline heads across incremental catchups and roundtrips structured [[message.attachments]]', async () => {
+    const script = {
+      name: 'echo_upper',
+      code: `
+        local generast = require("generast")
+        return {
+          name = "echo_upper",
+          run = function(ast)
+            local txt = ast[1] and ast[1].text or ""
+            return { generast.Text(string.upper(txt)) }
+          end,
+        }
+      `,
+    };
+    const entry: ChannelCacheEntry = {
+      localHeadSeq: 1,
+      rawItems: new Map([
+        [
+          1,
+          {
+            head: '000000000000000100000001',
+            seq: 1,
+            timestamp: 1700000001,
+            entropy: 'a'.repeat(32),
+            account_id: '00000000000000000000000000000001',
+            payload: [
+              '[message]',
+              'content = "hello"',
+              'speaker = "Alice"',
+              '[[message.attachments]]',
+              'tin = "1111111111111111111111111111111111111111111111111111111111111111"',
+              'name = "map.png"',
+              'mime = "image/png"',
+            ].join('\n'),
+          },
+        ],
+      ]),
+      messages: [],
+    };
+    const ctx = {
+      roomId: 'room1',
+      api: {
+        getSnapshots: async () => [],
+        resolveUsers: async () => [],
+      },
+      manifests: [],
+      postmaskTable: undefined,
+      isRoomOwner: true,
+      characters: [],
+      scenes: [],
+      activeScene: undefined,
+      snapshotCache: new Map<string, Record<string, string>>(),
+      userProfiles: {},
+      onUserProfilesUpdated: () => {},
+      resolveActiveJargonScripts: async () => [script],
+    };
+
+    const first = await resolveChannelTimeline(ctx, '0000000000000001', entry);
+    expect(first).toHaveLength(1);
+    expect(first[0].renderedHtml).toBe('HELLO');
+    expect(first[0].attachments).toEqual([
+      {
+        tin: '1111111111111111111111111111111111111111111111111111111111111111',
+        name: 'map.png',
+        mime: 'image/png',
+      },
+    ]);
+    const serializedToml = serializeMessageToml(first[0]);
+    expect(serializedToml).toContain('[[message.attachments]]');
+    expect(serializedToml).toContain('name = "map.png"');
+
+    // Append a 2nd message: head 1 reuses exact cached AST object reference, head 2 evaluates cleanly
+    const cachedAstRef = first[0].ast;
+    entry.rawItems.set(2, {
+      head: '000000000000000100000002',
+      seq: 2,
+      timestamp: 1700000002,
+      entropy: 'b'.repeat(32),
+      account_id: '00000000000000000000000000000001',
+      payload: '[message]\ncontent = "world"\nspeaker = "Bob"\n',
+    });
+    entry.localHeadSeq = 2;
+
+    const second = await resolveChannelTimeline(ctx, '0000000000000001', entry);
+    expect(second).toHaveLength(2);
+    expect(second[0].ast).toBe(cachedAstRef);
+    expect(second[1].renderedHtml).toBe('WORLD');
+
+    // Edit head 1: fingerprint changes, so head 1 re-evaluates while head 2 stays cached
+    const cachedAst2Ref = second[1].ast;
+    entry.rawItems.set(3, {
+      head: '000000000000000100000003',
+      seq: 3,
+      timestamp: 1700000003,
+      entropy: 'c'.repeat(32),
+      account_id: '00000000000000000000000000000001',
+      payload: '[message]\nop = "edit"\ntarget = "000000000000000100000001"\ncontent = "edited"\n',
+    });
+    entry.localHeadSeq = 3;
+
+    const third = await resolveChannelTimeline(ctx, '0000000000000001', entry);
+    expect(third[0].renderedHtml).toBe('EDITED');
+    expect(third[0].ast).not.toBe(cachedAstRef);
+    expect(third[1].ast).toBe(cachedAst2Ref);
   });
 });

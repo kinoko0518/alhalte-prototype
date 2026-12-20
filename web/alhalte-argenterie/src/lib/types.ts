@@ -256,6 +256,13 @@ export interface TabletopTemplateView {
   canDelete: boolean;
 }
 
+/** Structured message attachment entry stored under `[[message.attachments]]`. */
+export interface MessageAttachment {
+  tin: string;
+  name: string;
+  mime?: string;
+}
+
 /** Resolved chat message in a log tab channel. */
 export interface ChatMessage {
   head: string;
@@ -276,7 +283,7 @@ export interface ChatMessage {
   locks?: Record<string, Record<string, string>>;
   staging?: string;
   replyTo?: string;
-  attachments: string[];
+  attachments: MessageAttachment[];
   deleted: boolean;
   edited: boolean;
 }
@@ -358,4 +365,9 @@ export type BanquetteNotifyEvent =
       type: 'manifest_set';
       manifest_id: string;
       timestamp: number;
+    }
+  | {
+      type: 'member_presence';
+      user_id: string;
+      active: boolean;
     };

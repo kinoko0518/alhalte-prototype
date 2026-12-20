@@ -85,7 +85,10 @@ default = 0b0110
 
     let mut roomdata_entries = BTreeMap::new();
     if !room_name.trim().is_empty() {
-        roomdata_entries.insert("name".to_string(), room_name.to_string());
+        roomdata_entries.insert(
+            "name".to_string(),
+            toml::Value::String(room_name.to_string()).to_string(),
+        );
     }
     roomdata_entries.insert(
         "extensions".to_string(),

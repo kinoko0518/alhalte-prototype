@@ -1,4 +1,5 @@
 import { parse as parseToml, stringify as stringifyToml } from 'smol-toml';
+import { evalCAuthBitsSync } from './orfevre';
 import type {
   AuthMap,
   ManifestRecord,
@@ -122,8 +123,7 @@ export function evalPostmask(postmask: PostmaskTable | undefined, userId: string
 }
 
 /**
- * Evaluates content-level `c-auth` followed by `room.postmask`:
- * `((c_auth | ((postmask >> 4) & 0b111)) & (postmask & 0b111)) & 0b111`.
+ * Evaluates content-level `c-auth` followed by `room.postmask` via `carte::auth` WASM.
  */
 export function evalCAuth(
   cAuth: AuthMap | undefined,
@@ -134,9 +134,7 @@ export function evalCAuth(
   const uid = userId ? userId.toLowerCase() : null;
   const base = (uid && uid in cAuth.users ? cAuth.users[uid] : cAuth.default) & 0b111;
   const mask = evalPostmask(postmaskTable, uid);
-  const orBits = (mask >> 4) & 0b111;
-  const andBits = mask & 0b111;
-  return ((base | orBits) & andBits) & 0b111;
+  return evalCAuthBitsSync(base, mask);
 }
 
 /** Returns `(r-auth, postmask)` values for a standard role preset. */

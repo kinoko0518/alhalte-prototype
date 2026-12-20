@@ -14,6 +14,7 @@
 #include <set>
 #include <stdexcept>
 #include <string>
+#include <unordered_map>
 #include <unordered_set>
 #include <vector>
 
@@ -384,6 +385,28 @@ static std::string canonical_builtin_name(const std::string& name) {
     return "";
 }
 
+constexpr size_t MAX_BYTECODE_CACHE_ENTRIES = 128;
+
+static const std::string& compile_cached_bytecode(const std::string& cache_key, const char* src, size_t src_len, const std::string& err_label) {
+    static std::unordered_map<std::string, std::string> cache;
+    auto it = cache.find(cache_key);
+    if (it != cache.end()) {
+        return it->second;
+    }
+    size_t bc_size = 0;
+    char* bc = luau_compile(src, src_len, nullptr, &bc_size);
+    if (!bc) {
+        throw std::runtime_error("failed to compile " + err_label);
+    }
+    std::string compiled(bc, bc_size);
+    std::free(bc);
+    if (cache.size() >= MAX_BYTECODE_CACHE_ENTRIES) {
+        cache.clear();
+    }
+    auto [inserted_it, _] = cache.emplace(cache_key, std::move(compiled));
+    return inserted_it->second;
+}
+
 static int host_require(lua_State* L) {
     size_t len = 0;
     const char* raw = luaL_checklstring(L, 1, &len);
@@ -405,13 +428,13 @@ static int host_require(lua_State* L) {
     size_t src_len = std::strlen(src);
     std::string chunk_name = "=builtin:" + canon;
 
-    size_t bc_size = 0;
-    char* bc = luau_compile(src, src_len, nullptr, &bc_size);
-    if (!bc) {
-        luaL_error(L, "failed to compile builtin '%s'", canon.c_str());
+    int load_res = 0;
+    try {
+        const std::string& bc = compile_cached_bytecode("__builtin__:" + canon, src, src_len, "builtin '" + canon + "'");
+        load_res = luau_load(L, chunk_name.c_str(), bc.data(), bc.size(), 0);
+    } catch (const std::exception& e) {
+        luaL_error(L, "%s", e.what());
     }
-    int load_res = luau_load(L, chunk_name.c_str(), bc, bc_size, 0);
-    std::free(bc);
 
     if (load_res != 0) {
         const char* msg = lua_tostring(L, -1);
@@ -509,14 +532,14 @@ static std::vector<ScriptItem> parse_scripts(const JsonObject& req) {
 }
 
 static void load_script_module(lua_State* L, const ScriptItem& script) {
-    size_t bc_size = 0;
-    char* bc = luau_compile(script.code.data(), script.code.size(), nullptr, &bc_size);
-    if (!bc) {
-        throw std::runtime_error("failed to compile script '" + script.name + "'");
-    }
+    const std::string& bc = compile_cached_bytecode(
+        "script:" + script.code,
+        script.code.data(),
+        script.code.size(),
+        "script '" + script.name + "'"
+    );
     std::string chunk = "=" + script.name;
-    int load_res = luau_load(L, chunk.c_str(), bc, bc_size, 0);
-    std::free(bc);
+    int load_res = luau_load(L, chunk.c_str(), bc.data(), bc.size(), 0);
     if (load_res != 0) {
         const char* msg = lua_tostring(L, -1);
         std::string err = msg ? msg : "compile/load error";
@@ -751,6 +774,134 @@ JARGON_EXPORT const char* jargon_execute(const char* request_json) {
         resp["ast"] = std::move(final_ast);
         resp["deltas"] = JsonValue(std::move(ctx.deltas));
         resp["attributes"] = JsonValue(std::move(ctx.attributes));
+        result_buf = dump(JsonValue(std::move(resp)));
+    } catch (const std::exception& e) {
+        result_buf = make_error_response(e.what());
+    } catch (...) {
+        result_buf = make_error_response("unknown internal error");
+    }
+    return result_buf.c_str();
+}
+
+static JsonValue extract_initial_ast(const JsonObject& req) {
+    if (auto it = req.find("ast"); it != req.end() && !it->second.is_null()) {
+        return it->second;
+    }
+    std::string input;
+    if (auto iit = req.find("input"); iit != req.end() && iit->second.is_string()) {
+        input = iit->second.as_string();
+    }
+    JsonObject text_node;
+    text_node["type"] = JsonValue("Text");
+    text_node["text"] = JsonValue(std::move(input));
+    JsonArray arr;
+    arr.push_back(JsonValue(std::move(text_node)));
+    return JsonValue(std::move(arr));
+}
+
+JARGON_EXPORT const char* jargon_execute_batch(const char* request_json) {
+    static thread_local std::string result_buf;
+    try {
+        if (!request_json) {
+            throw std::runtime_error("null request_json");
+        }
+        JsonValue req_val = parse(request_json);
+        if (!req_val.is_object()) {
+            throw std::runtime_error("request must be a JSON object");
+        }
+        const auto& req = req_val.as_object();
+        auto scripts = parse_scripts(req);
+
+        auto items_it = req.find("items");
+        if (items_it == req.end() || !items_it->second.is_array()) {
+            throw std::runtime_error("batch request must contain 'items' array");
+        }
+        const auto& items = items_it->second.as_array();
+
+        VmContext ctx;
+        std::unique_ptr<lua_State, void (*)(lua_State*)> state(nullptr, lua_close);
+        int run_fns_base = 0;
+        int ctx_table_idx = 0;
+
+        auto ensure_loaded_vm = [&]() {
+            ctx = VmContext{};
+            state = create_vm(ctx);
+            lua_State* L = state.get();
+            push_host_ctx_table(L);
+            ctx_table_idx = lua_gettop(L); // 1
+            run_fns_base = ctx_table_idx + 1;
+            for (const auto& script : scripts) {
+                load_script_module(L, script); // [ctx, ..., mod]
+                lua_getfield(L, -1, "run");    // [ctx, ..., mod, run_fn]
+                if (!lua_isfunction(L, -1)) {
+                    lua_pop(L, 2);
+                    throw std::runtime_error(script.name + ": missing 'run' function");
+                }
+                lua_remove(L, -2); // drop mod, keep run_fn
+            }
+        };
+
+        ensure_loaded_vm();
+
+        JsonArray results;
+        results.reserve(items.size());
+        const int num_scripts = static_cast<int>(scripts.size());
+
+        for (const auto& item_val : items) {
+            if (!item_val.is_object()) {
+                JsonObject err_obj;
+                err_obj["ok"] = JsonValue(false);
+                err_obj["error"] = JsonValue("batch item must be an object");
+                results.push_back(JsonValue(std::move(err_obj)));
+                continue;
+            }
+            const auto& item = item_val.as_object();
+            ctx = VmContext{};
+            configure_vm_context(ctx, item);
+            JsonValue initial_ast = extract_initial_ast(item);
+
+            lua_State* L = state.get();
+            const int saved_top = lua_gettop(L);
+            try {
+                push_json_to_luau(L, initial_ast); // stack: [..., ast]
+                for (int i = 0; i < num_scripts; ++i) {
+                    lua_pushvalue(L, run_fns_base + i); // run_fn
+                    lua_pushvalue(L, -2);               // ast
+                    lua_pushvalue(L, ctx_table_idx);    // ctx
+                    if (lua_pcall(L, 2, 1, 0) != 0) {
+                        const char* msg = lua_tostring(L, -1);
+                        std::string err = msg ? msg : "runtime error";
+                        lua_settop(L, saved_top);
+                        throw std::runtime_error(scripts[static_cast<size_t>(i)].name + ".run: " + err);
+                    }
+                    lua_replace(L, -2); // replace ast with new_ast
+                }
+
+                JsonValue final_ast = luau_to_json(L, -1);
+                lua_settop(L, saved_top);
+
+                JsonObject ok_obj;
+                ok_obj["ok"] = JsonValue(true);
+                ok_obj["ast"] = std::move(final_ast);
+                ok_obj["deltas"] = JsonValue(std::move(ctx.deltas));
+                ok_obj["attributes"] = JsonValue(std::move(ctx.attributes));
+                results.push_back(JsonValue(std::move(ok_obj)));
+            } catch (const std::exception& e) {
+                JsonObject err_obj;
+                err_obj["ok"] = JsonValue(false);
+                err_obj["error"] = JsonValue(e.what());
+                results.push_back(JsonValue(std::move(err_obj)));
+                if (ctx.aborted) {
+                    ensure_loaded_vm();
+                } else {
+                    lua_settop(L, saved_top);
+                }
+            }
+        }
+
+        JsonObject resp;
+        resp["ok"] = JsonValue(true);
+        resp["results"] = JsonValue(std::move(results));
         result_buf = dump(JsonValue(std::move(resp)));
     } catch (const std::exception& e) {
         result_buf = make_error_response(e.what());
