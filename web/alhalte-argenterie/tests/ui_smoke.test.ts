@@ -1,10 +1,15 @@
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { flushSync, mount, unmount } from 'svelte';
 import { describe, expect, it, vi } from 'vitest';
 import App from '../src/App.svelte';
 import LogComposer from '../src/components/Room/LogComposer.svelte';
+import LogMessageItem from '../src/components/Room/LogMessageItem.svelte';
+import NovelLayer from '../src/components/Room/NovelLayer.svelte';
 import { AlhalteApi } from '../src/lib/api';
 import { RECENT_ROOMS_STORAGE_KEY, recordRecentRoom } from '../src/lib/localCache';
-import type { CharacterView } from '../src/lib/types';
+import type { RoomStore } from '../src/lib/roomStore.svelte';
+import type { CharacterView, ChatMessage } from '../src/lib/types';
 
 function createMockApi(): AlhalteApi {
   const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
@@ -157,7 +162,7 @@ describe('Argenterie App routing & UI smoke tests', () => {
       baseUrl: 'https://vtt.example',
       fetchImpl: fetchMock as unknown as typeof fetch,
     });
-    api.subscribeNotify = () => () => {};
+    api.subscribeNotify = () => () => { };
     const instance = mount(App, {
       target,
       props: {
@@ -437,7 +442,7 @@ describe('Argenterie App routing & UI smoke tests', () => {
       baseUrl: 'https://vtt.example',
       fetchImpl: fetchMock as unknown as typeof fetch,
     });
-    api.subscribeNotify = () => () => {};
+    api.subscribeNotify = () => () => { };
     const instance = mount(App, {
       target,
       props: {
@@ -611,7 +616,7 @@ describe('Argenterie App routing & UI smoke tests', () => {
       baseUrl: 'https://vtt.example',
       fetchImpl: fetchMock as unknown as typeof fetch,
     });
-    api.subscribeNotify = () => () => {};
+    api.subscribeNotify = () => () => { };
     const instance = mount(App, {
       target,
       props: {
@@ -808,7 +813,7 @@ describe('Argenterie App routing & UI smoke tests', () => {
       baseUrl: 'https://vtt.example',
       fetchImpl: fetchMock as unknown as typeof fetch,
     });
-    api.subscribeNotify = () => () => {};
+    api.subscribeNotify = () => () => { };
     const instance = mount(App, {
       target,
       props: {
@@ -1032,7 +1037,7 @@ describe('Argenterie App routing & UI smoke tests', () => {
       baseUrl: 'https://vtt.example',
       fetchImpl: fetchMock as unknown as typeof fetch,
     });
-    api.subscribeNotify = () => () => {};
+    api.subscribeNotify = () => () => { };
     const instance = mount(App, {
       target,
       props: { initialPath: '/banquette/AbCdEf12_', api },
@@ -1122,5 +1127,59 @@ describe('Argenterie App routing & UI smoke tests', () => {
 
     unmount(instance);
     target.remove();
+  });
+
+  it('renders NovelLayer and LogMessageItem through the same .message-body path preserving line breaks and rich text', () => {
+    const msg: ChatMessage = {
+      head: '000000000000000100000001',
+      seq: 1,
+      timestamp: 1700000001,
+      entropy: 'a'.repeat(32),
+      userId: '1'.repeat(32),
+      speaker: '探索者',
+      content: '1行目\n2行目',
+      ast: [],
+      renderedHtml: '1行目\n<span class="alht-boten">2行目</span>',
+      attachments: [],
+      deleted: false,
+      edited: false,
+    };
+
+    const chatTarget = document.createElement('div');
+    document.body.appendChild(chatTarget);
+    const chatInstance = mount(LogMessageItem, {
+      target: chatTarget,
+      props: { msg },
+    });
+
+    const novelTarget = document.createElement('div');
+    document.body.appendChild(novelTarget);
+    const mockStore = {
+      activeTabMessages: [msg],
+      activeScene: undefined,
+      characters: [],
+    } as unknown as RoomStore;
+    const novelInstance = mount(NovelLayer, {
+      target: novelTarget,
+      props: { store: mockStore },
+    });
+    flushSync();
+
+    const chatBody = chatTarget.querySelector<HTMLElement>('.message-body');
+    const novelBody = novelTarget.querySelector<HTMLElement>('.novel-body > .message-body');
+    expect(chatBody).not.toBeNull();
+    expect(novelBody).not.toBeNull();
+    expect(novelBody!.innerHTML).toBe(chatBody!.innerHTML);
+    expect(novelBody!.innerHTML).toContain('1行目\n<span class="alht-boten">2行目</span>');
+    const logContentCss = readFileSync(
+      resolve(process.cwd(), 'src/styles/log-content.css'),
+      'utf8',
+    );
+    expect(logContentCss).toMatch(/\.message-body\s*\{[^}]*white-space:\s*pre-wrap;/s);
+
+    unmount(chatInstance);
+    unmount(novelInstance);
+    chatTarget.remove();
+    novelTarget.remove();
   });
 });

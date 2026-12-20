@@ -107,6 +107,7 @@
   import type { CharacterView, ChatMessage, UserProfile } from '../../lib/types';
   import { createLongPress } from '../../utils/longPress';
   import EntityAvatar from '../ui/EntityAvatar.svelte';
+  import MessageBody from './MessageBody.svelte';
 
   interface Props {
     msg: ChatMessage;
@@ -295,13 +296,7 @@
           </div>
         </div>
       {:else}
-        <div class="message-body">
-          {#if msg.renderedHtml}
-            {@html msg.renderedHtml}
-          {:else}
-            {msg.content}
-          {/if}
-        </div>
+        <MessageBody {msg} />
       {/if}
 
       {#if msg.attachments.length > 0}

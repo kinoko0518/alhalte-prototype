@@ -6,6 +6,7 @@
   import { getScenePieceCharacterIds } from '../../lib/roomParsers';
   import type { RoomStore } from '../../lib/roomStore.svelte';
   import type { CharacterView, ChatMessage } from '../../lib/types';
+  import MessageBody from './MessageBody.svelte';
 
   interface Props {
     store: RoomStore;
@@ -111,11 +112,7 @@
           </div>
 
           <div class="novel-body">
-            {#if latestMessage.renderedHtml}
-              {@html latestMessage.renderedHtml}
-            {:else}
-              {latestMessage.content}
-            {/if}
+            <MessageBody msg={latestMessage} />
           </div>
         </div>
       {/key}
@@ -241,11 +238,7 @@
   }
 
   .novel-body {
-    font-size: 0.95rem;
-    line-height: 1.6;
-    color: var(--np-color-on-surface);
     max-height: 8.5rem;
     overflow-y: auto;
-    word-break: break-word;
   }
 </style>
