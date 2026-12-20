@@ -1,2355 +1,289 @@
-import { stringify as stringifyToml } from 'smol-toml';
 import type { AlhalteApi } from './api';
-import {
-  declareJargon,
-  executeJargon,
-  loadJargonEntry,
-  type JargonScript,
-} from './jargon';
-import {
-  buildWorldFromLocks,
-  resolveChannelTimeline,
-  resolveCharacterStatusSnapshotKeys,
-  type ChannelCacheEntry,
-  type JargonTimelineContext,
-} from './jargonTimeline';
-import { recordRecentRoom } from './localCache';
-import { applyMaterialYouFromImageUrl } from './materialYou';
-import { serializeRoomMeta } from './resolvers';
-import { convertCcfoliaCharacter, initOrfevreWasm } from './orfevre';
-import { exportRoomOrSceneLog, type ExportLogOptions } from './roomExport';
-import {
-  BINDING_CHARACTER_PROFILE,
-  BINDING_CHARACTER_SECRET,
-  BINDING_CHARACTER_STATUS,
-  BINDING_LOBBY_LOG_PREFIX,
-  BINDING_LOBBY_ROOMDATA,
-  BINDING_SCENE_LOG_PREFIX,
-  BINDING_SCENE_TABLETOP,
-  PERM_ALL,
-  PERM_NONE,
-  PERM_OWNERSHIP,
-  PERM_READ,
-  PERM_READ_WRITE,
-  PERM_WRITE,
-  POSTMASK_PASSTHROUGH,
-  ROOT_MANIFEST_ID,
-  SCHEME_CHARACTER,
-  SCHEME_SCENE,
-  SCHEME_TEMPLATE,
-  SCHEME_TOMBSTONE,
-  detectRolePreset,
-  evalCAuth,
-  evalPostmask,
-  evalRAuth,
-  formatAddress64,
-  formatManifestId,
-  parseAddress64,
-  parseHead96,
-  parseManifestRecord,
-  rolePresetToAuth,
-  serializeManifestBody,
-  type AuthMap,
-  type ManifestSerializeInput,
-} from './roomAuth';
-import {
-  PANEL_MUTATE_THROTTLE_MS,
-  asString,
-  buildCharacterStatusMutation,
-  buildPanelEntries,
-  buildPieceEntries,
-  buildTabletopReplaceDiff,
-  createThrottle,
-  decodeEntriesForMutate,
-  encodeStateLeaf,
-  extractTabletopDataEntries,
-  isTabletopDataKey,
-  panelDeleteKeys,
-  parseCharacterProfile,
-  parseCharacterStatus,
-  parseSceneDag,
-  parseStateLeaf,
-  parseTabletopItems,
-  pieceDeleteKeys,
-  randomHex32,
-  randomHex8,
-  sortCharactersByInitiative,
-  toCanonicalProfileEntries,
-  unquoteTomlSegment,
-} from './roomParsers';
-import type {
-  BackdropImage,
-  BackgroundImage,
-  BanquetteNotifyEvent,
-  BgmTrack,
-  CatchupMessageItem,
-  ChannelAppendResult,
-  CharacterEmotionEntry,
-  CharacterParameterEntry,
-  CharacterStatusEntry,
-  CharacterView,
-  ChatMessage,
-  FieldPanelItem,
-  FieldPieceItem,
-  LogTabRef,
-  ManifestResourceEntry,
-  MessageAttachment,
-  ParsedManifest,
-  RoomMember,
-  RoomRolePreset,
-  SceneView,
-  SessionInfo,
-  TabletopTemplateView,
-  UserProfile,
-  Vec2,
-  Vec3,
-} from './types';
+import type { ExportLogOptions } from './roomExport';
+import { createCharactersStore } from './stores/characters.svelte';
+import { createChannelsStore } from './stores/channels.svelte';
+import { createRoomSessionStore } from './stores/roomSession.svelte';
+import { createScenesStore } from './stores/scenes.svelte';
+import { createTabletopStore } from './stores/tabletop.svelte';
 
-// ============================================================================
-// Room Store Types
-// ============================================================================
-
-export interface SendMessageOptions {
-  speaker?: string;
-  characterId?: string;
-  emotion?: string;
-  replyTo?: string;
-  attachments?: MessageAttachment[];
-  staging?: string;
-  scripts?: JargonScript[];
-}
-
-export interface CreateSceneOptions {
-  parents?: string[];
-  copyTabletopFrom?: string;
-  tabs?: string[];
-  isSecret?: boolean;
-  allowedUserIds?: string[];
-  assignedUserIds?: string[];
-  initialPieces?: FieldPieceItem[];
-}
-
-export interface SplitSceneTargetSpec {
-  name?: string;
-  isSecret?: boolean;
-  templateSceneId?: string | null;
-  userIds: string[];
-}
-
-export interface CreateCharacterInput {
-  name: string;
-  picture?: string;
-  icon?: string;
-  initiative?: number | null;
-  hideStatus?: boolean;
-  memo?: string;
-  refUrl?: string;
-  chatPalette?: string[];
-  statuses?: CharacterStatusEntry[];
-  parameters?: CharacterParameterEntry[];
-  emotions?: CharacterEmotionEntry[];
-}
-
-export interface UpdateCharacterStatusInput {
-  initiative?: number | null;
-  statuses?: CharacterStatusEntry[];
-  parameters?: CharacterParameterEntry[];
-}
-
-export interface UpdateRoomAuthInput {
-  rAuth?: AuthMap;
-  postmask?: AuthMap;
-}
-
-export interface CreateTabOptions {
-  defaultAuth?: number;
-  secret?: boolean;
-  allowedUsers?: string[];
-}
-
+export type {
+  CreateCharacterInput,
+  CreateSceneOptions,
+  CreateTabOptions,
+  SendMessageOptions,
+  SplitSceneTargetSpec,
+  UpdateCharacterStatusInput,
+  UpdateRoomAuthInput,
+} from './stores/types';
 export type { ExportLogOptions };
 
-interface StateCacheEntry {
-  incrn: string;
-  seq: number;
-  entries: Record<string, string>;
-  awaitingRead: boolean;
-  pendingDeltas: Array<{
-    incrn: string;
-    seq: number;
-    set: Record<string, string>;
-    delete: string[];
-  }>;
-}
-
-// ============================================================================
-// Room Store (Svelte 5 Runes)
-// ============================================================================
-
-/** Creates a Svelte 5 runes-based reactive room store for a given `roomId`. */
+/**
+ * Composes the 5 domain sub-stores (`roomSession`, `scenes`, `characters`,
+ * `tabletop`, `channels`) into a unified reactive Svelte 5 room store facade.
+ */
 export function createRoomStore(roomId: string, api: AlhalteApi) {
-  let loading = $state(false);
-  let sceneSwitching = $state(false);
-  let sceneSwitchToken = 0;
-  let loadingChannelAddrs = $state<Record<string, number>>({});
-  let error = $state<string | null>(null);
-  let currentUser = $state<SessionInfo | null>(null);
-  let manifests = $state<ParsedManifest[]>([]);
-  let stateCache = $state<Record<string, StateCacheEntry>>({});
-  let channelCache = $state<Record<string, ChannelCacheEntry>>({});
-  let userProfiles = $state<Record<string, UserProfile>>({});
-  let roomMembers = $state<RoomMember[]>([]);
-  let roomMembersLoaded = $state(false);
-  const snapshotCache = new Map<string, Record<string, string>>();
-  let activeSceneId = $state<string>(ROOT_MANIFEST_ID);
-  let activeTabAddr = $state<string>('');
-  let lastAppliedBgiTin: string | null = null;
+  let scenesStore!: ReturnType<typeof createScenesStore>;
+  let charactersStore!: ReturnType<typeof createCharactersStore>;
+  let tabletopStore!: ReturnType<typeof createTabletopStore>;
+  let channelsStore!: ReturnType<typeof createChannelsStore>;
 
-  let unsubscribeNotify: (() => void) | null = null;
-  let removeLifecycleListeners: (() => void) | null = null;
-  let disposed = false;
-  let sseNeedsReconnect = false;
-  let resyncPromise: Promise<void> | null = null;
-  let lastResyncAt = 0;
-  const panelThrottleMap = new Map<
-    string,
-    ReturnType<typeof createThrottle<[Record<string, unknown>, string[]]>>
-  >();
-
-  const currentUserId = $derived(currentUser?.user_id ?? null);
-  const canUseAssets = $derived(Boolean(currentUser));
-
-  const rootManifest = $derived(manifests.find((m) => m.manifestId === ROOT_MANIFEST_ID));
-  const rAuthTable = $derived(rootManifest?.roomAuth);
-  const postmaskTable = $derived(rootManifest?.postmask);
-
-  const userRAuthBits = $derived(evalRAuth(rAuthTable, currentUserId));
-  const userPostmaskBits = $derived(evalPostmask(postmaskTable, currentUserId));
-
-  const canReadRoom = $derived((userRAuthBits & PERM_READ) !== 0);
-  const canWriteRoom = $derived((userRAuthBits & PERM_WRITE) !== 0);
-  const isRoomOwner = $derived((userRAuthBits & PERM_OWNERSHIP) !== 0);
-  const effectiveRole = $derived(detectRolePreset(userRAuthBits, userPostmaskBits));
-
-  function canOwnManifest(manifestId: string): boolean {
-    const id = formatManifestId(manifestId);
-    if (id === ROOT_MANIFEST_ID) return isRoomOwner;
-    if (!canWriteRoom) return false;
-    const m = manifests.find((item) => item.manifestId === id);
-    if (!m?.metaAuth) return false;
-    return (evalCAuth(m.metaAuth, postmaskTable, currentUserId) & PERM_OWNERSHIP) !== 0;
-  }
-
-  function canWriteState(addrHex: string | undefined): boolean {
-    if (!addrHex || !canWriteRoom) return false;
-    const norm = addrHex.toLowerCase();
-    for (const m of manifests) {
-      const st = m.states.find((s) => s.addrHex === norm);
-      if (st) {
-        return (evalCAuth(st.auth, postmaskTable, currentUserId) & PERM_WRITE) !== 0;
-      }
-    }
-    return false;
-  }
-
-  function isExplicitCharacterOwner(char: CharacterView): boolean {
-    const uid = currentUserId?.trim().toLowerCase();
-    if (!uid) return false;
-    return char.ownerUserIds.some((ownerUid) => ownerUid.trim().toLowerCase() === uid);
-  }
-
-  function canEditCharacter(char: CharacterView): boolean {
-    return (
-      canWriteRoom &&
-      (canWriteState(char.profileStateAddr) || canOwnManifest(char.manifestId))
-    );
-  }
-
-  function canDeleteCharacter(char: CharacterView): boolean {
-    return canWriteRoom && canOwnManifest(char.manifestId);
-  }
-
-  const lobbyRoomDataAddr = $derived(
-    rootManifest?.states.find((s) => s.binding === BINDING_LOBBY_ROOMDATA)?.addrHex ?? '',
-  );
-  const roomData = $derived(
-    lobbyRoomDataAddr ? (stateCache[lobbyRoomDataAddr]?.entries ?? {}) : {},
-  );
-  const roomName = $derived(asString(roomData, 'name') ?? 'Alhalte Room');
-
-  const DEFAULT_JARGON_EXTENSIONS: string[] = ['coc6', 'cccl', 'aozora'];
-
-  const activeJargonExtensions = $derived.by<string[]>(() => {
-    const extRaw = parseStateLeaf(roomData.extensions);
-    if (!Array.isArray(extRaw)) {
-      return [...DEFAULT_JARGON_EXTENSIONS];
-    }
-    const seen = new Set<string>();
-    const out: string[] = [];
-    for (const item of extRaw) {
-      if (typeof item === 'string' && item.length > 0 && !seen.has(item)) {
-        seen.add(item);
-        out.push(item);
-      }
-    }
-    return out;
+  const session = createRoomSessionStore(roomId, api, {
+    getActiveSceneId: () => scenesStore.activeSceneId,
+    setActiveSceneId: (id) => {
+      scenesStore.activeSceneId = id;
+    },
+    getActiveSceneTabletopAddr: () => scenesStore.activeScene?.tabletopStateAddr ?? '',
+    getLobbyThumbnailTin: () =>
+      scenesStore.lobbyScene?.bgi?.tin ?? scenesStore.lobbyScene?.bg?.tin,
+    getSceneAssignedUserIds: () => scenesStore.scenes.flatMap((s) => s.userIds),
+    onActiveTabletopUpdated: () => {
+      scenesStore.applySceneMaterialYouIfNeeded(scenesStore.activeScene);
+    },
+    onChannelHeadEvent: (evt) => {
+      channelsStore.handleChannelHeadEvent(evt);
+    },
+    onManifestsReloaded: async () => {
+      await channelsStore.syncActiveTabOnManifestReload();
+      scenesStore.applySceneMaterialYouIfNeeded(scenesStore.activeScene);
+    },
+    onResyncOtherChannels: () => channelsStore.resyncOtherChannels(),
+    onDisposeSubStores: () => {
+      tabletopStore.dispose();
+    },
   });
 
-  function buildTabRef(
-    manifestId: string,
-    ch: ManifestResourceEntry,
-    isGlobal: boolean,
-  ): LogTabRef {
-    const cBits = evalCAuth(ch.auth, postmaskTable, currentUserId);
-    const prefix = isGlobal ? BINDING_LOBBY_LOG_PREFIX : BINDING_SCENE_LOG_PREFIX;
-    const rawName = ch.binding.startsWith(prefix) ? ch.binding.slice(prefix.length) : ch.binding;
-    return {
-      name: rawName || (isGlobal ? '雑談' : 'シーン'),
-      addrHex: ch.addrHex,
-      binding: ch.binding,
-      isGlobal,
-      manifestId,
-      channelPtr: ch.ptr,
-      canRead: canReadRoom && (cBits & PERM_READ) !== 0,
-      canWrite: canWriteRoom && (cBits & PERM_WRITE) !== 0,
-      isOwner: (cBits & PERM_OWNERSHIP) !== 0,
-    };
-  }
-
-  const globalTabs = $derived.by<LogTabRef[]>(() => {
-    if (!rootManifest) return [];
-    return rootManifest.channels
-      .filter((ch) => ch.binding.startsWith(BINDING_LOBBY_LOG_PREFIX))
-      .map((ch) => buildTabRef(rootManifest.manifestId, ch, true));
+  channelsStore = createChannelsStore({
+    session,
+    getScenes: () => scenesStore.scenes,
+    getActiveScene: () => scenesStore.activeScene,
+    getSceneSwitching: () => scenesStore.sceneSwitching,
+    getCharacters: () => charactersStore.characters,
+    ensureSceneTabletopsLoaded: () => scenesStore.ensureSceneTabletopsLoaded(),
+    ensureAllCharactersLoaded: () => charactersStore.ensureAllCharactersLoaded(),
+    ensureCharacterLoaded: (charId, includeSecret) =>
+      charactersStore.ensureCharacterLoaded(charId, includeSecret),
   });
 
-  const scenes = $derived.by<SceneView[]>(() =>
-    parseSceneDag(
-      manifests,
-      (addr) => stateCache[addr]?.entries ?? {},
-      (m) =>
-        m.channels
-          .filter((ch) => ch.binding.startsWith(BINDING_SCENE_LOG_PREFIX))
-          .map((ch) => buildTabRef(m.manifestId, ch, false)),
-    ),
-  );
-
-  const lobbyScene = $derived(scenes.find((s) => s.isLobby));
-  const activeScene = $derived(
-    scenes.find((s) => s.manifestId === activeSceneId) ?? scenes[0],
-  );
-
-  const templates = $derived.by<TabletopTemplateView[]>(() => {
-    const list: Array<{ manifestNum: number; view: TabletopTemplateView }> = [];
-    for (const m of manifests) {
-      if (m.scheme !== SCHEME_TEMPLATE) continue;
-      const tabletopEntry = m.states.find((s) => s.binding === BINDING_SCENE_TABLETOP);
-      const tabletopAddr = tabletopEntry?.addrHex ?? formatAddress64(m.manifestId, 1);
-      const ttEntries = stateCache[tabletopAddr]?.entries ?? {};
-      const parsedTt = parseTabletopItems(ttEntries);
-      const tplName = asString(ttEntries, 'name')?.trim() || `テンプレート ${m.manifestNum}`;
-      list.push({
-        manifestNum: m.manifestNum,
-        view: {
-          manifestId: m.manifestId,
-          name: tplName,
-          tabletopStateAddr: tabletopAddr,
-          panels: parsedTt.panels,
-          pieces: parsedTt.pieces,
-          bgms: parsedTt.bgms,
-          bgi: parsedTt.bgi,
-          bg: parsedTt.bg,
-          canWrite: canWriteState(tabletopAddr),
-          canDelete: canWriteRoom && canOwnManifest(m.manifestId),
-        },
-      });
-    }
-    list.sort((a, b) => a.manifestNum - b.manifestNum);
-    return list.map((item) => item.view);
+  scenesStore = createScenesStore({
+    session,
+    buildTabRef: (manifestId, ch, isGlobal) => channelsStore.buildTabRef(manifestId, ch, isGlobal),
+    getGlobalTabs: () => channelsStore.globalTabs,
+    getTemplates: () => tabletopStore.templates,
+    getCharacters: () => charactersStore.characters,
+    getActiveTabAddr: () => channelsStore.activeTabAddr,
+    setActiveTabAddr: (addr) => {
+      channelsStore.activeTabAddr = addr;
+    },
+    catchupChannel: (addr) => channelsStore.catchupChannel(addr),
   });
 
-  const characters = $derived.by<CharacterView[]>(() => {
-    const list: CharacterView[] = [];
-    for (const m of manifests) {
-      if (m.scheme !== SCHEME_CHARACTER) continue;
-      const profileEntry = m.states.find((s) => s.binding === BINDING_CHARACTER_PROFILE);
-      const statusEntry = m.states.find((s) => s.binding === BINDING_CHARACTER_STATUS);
-      const secretEntry = m.states.find((s) => s.binding === BINDING_CHARACTER_SECRET);
-
-      const profileAddr = profileEntry?.addrHex ?? formatAddress64(m.manifestId, 1);
-      const statusAddr = statusEntry?.addrHex ?? formatAddress64(m.manifestId, 2);
-      const secretAddr = secretEntry?.addrHex ?? formatAddress64(m.manifestId, 3);
-
-      const statusBits = statusEntry
-        ? evalCAuth(statusEntry.auth, postmaskTable, currentUserId)
-        : 0;
-      const canReadStatus = canReadRoom && (statusBits & PERM_READ) !== 0;
-      const canWriteStatus = canWriteRoom && (statusBits & PERM_WRITE) !== 0;
-
-      const pEntries = stateCache[profileAddr]?.entries ?? {};
-      const sEntries = canReadStatus ? (stateCache[statusAddr]?.entries ?? {}) : {};
-
-      const profile = parseCharacterProfile(pEntries, `Character ${m.manifestId}`);
-      const status = canReadStatus
-        ? parseCharacterStatus(sEntries)
-        : { initiative: null, statuses: [], parameters: [] };
-
-      const ownerUserIdSet = new Set<string>();
-      if (m.metaAuth?.users) {
-        for (const [uid, bits] of Object.entries(m.metaAuth.users)) {
-          if ((bits & PERM_OWNERSHIP) !== 0) {
-            const norm = uid.trim().toLowerCase();
-            if (norm) ownerUserIdSet.add(norm);
-          }
-        }
-      }
-
-      list.push({
-        manifestId: m.manifestId,
-        profileStateAddr: profileAddr,
-        statusStateAddr: statusAddr,
-        secretStateAddr: secretAddr,
-        ownerUserIds: [...ownerUserIdSet],
-        name: profile.name,
-        picture: profile.picture,
-        icon: profile.icon,
-        canReadStatus,
-        canWriteStatus,
-        initiative: status.initiative,
-        statuses: status.statuses,
-        parameters: status.parameters,
-        emotions: profile.emotions,
-        memo: profile.memo,
-        refUrl: profile.refUrl,
-        chatPalette: profile.chatPalette,
-      });
-    }
-    return sortCharactersByInitiative(list);
+  charactersStore = createCharactersStore({
+    session,
+    getScenes: () => scenesStore.scenes,
+    getActiveScene: () => scenesStore.activeScene,
+    ensureSceneTabletopsLoaded: (sceneIds) => scenesStore.ensureSceneTabletopsLoaded(sceneIds),
   });
 
-  const ownedCharacters = $derived(
-    characters.filter((char) => isExplicitCharacterOwner(char)),
-  );
-
-  const activeTabMessages = $derived(
-    activeTabAddr ? (channelCache[activeTabAddr]?.messages ?? []) : [],
-  );
-
-  const sceneLoading = $derived(
-    loading ||
-      sceneSwitching ||
-      (Boolean(activeTabAddr) &&
-        (loadingChannelAddrs[activeTabAddr] ?? 0) > 0 &&
-        !(activeTabAddr in channelCache)),
-  );
-
-  const activeBgms = $derived(activeScene?.bgms ?? []);
-  const activeBgi = $derived(activeScene?.bgi);
-  const activeBg = $derived(activeScene?.bg);
-
-  const roomMemberUserIds = $derived.by<string[]>(() => {
-    const ids = new Set<string>();
-    for (const member of roomMembers) {
-      const norm = member.user_id.trim().toLowerCase();
-      if (norm) ids.add(norm);
-    }
-    if (rootManifest?.roomAuth?.users) {
-      for (const uid of Object.keys(rootManifest.roomAuth.users)) {
-        const norm = uid.trim().toLowerCase();
-        if (norm) ids.add(norm);
-      }
-    }
-    for (const s of scenes) {
-      for (const uid of s.userIds) {
-        const norm = uid.trim().toLowerCase();
-        if (norm) ids.add(norm);
-      }
-    }
-    if (currentUserId) {
-      const norm = currentUserId.trim().toLowerCase();
-      if (norm) ids.add(norm);
-    }
-    return [...ids];
+  tabletopStore = createTabletopStore({
+    session,
+    getScenes: () => scenesStore.scenes,
+    getActiveScene: () => scenesStore.activeScene,
+    applySceneMaterialYouIfNeeded: (scene) => scenesStore.applySceneMaterialYouIfNeeded(scene),
   });
-
-  const activeRoomMemberUserIds = $derived.by<string[]>(() =>
-    roomMembers
-      .filter((m) => m.active)
-      .map((m) => m.user_id.trim().toLowerCase())
-      .filter((id) => id.length > 0),
-  );
-
-  // -------------------------------------------------------------------------
-  // Internal Helpers
-  // -------------------------------------------------------------------------
-
-  function recordCurrentRoomVisit(
-    overrideName?: string,
-    overrideThumbnail?: string | null,
-  ): void {
-    const thumbnail =
-      overrideThumbnail !== undefined
-        ? overrideThumbnail
-        : (lobbyScene?.bgi?.tin ?? lobbyScene?.bg?.tin ?? null);
-    recordRecentRoom({
-      roomId,
-      name: overrideName ?? roomName,
-      thumbnail,
-    });
-  }
-
-  function syncRoomMeta(overrideName?: string, overrideThumbnail?: string | null): void {
-    recordCurrentRoomVisit(overrideName, overrideThumbnail);
-    if (!isRoomOwner || !currentUser || typeof api.updateRoomMeta !== 'function') return;
-    const thumbnail =
-      overrideThumbnail !== undefined
-        ? (overrideThumbnail ?? undefined)
-        : (lobbyScene?.bgi?.tin ?? lobbyScene?.bg?.tin);
-    void api
-      .updateRoomMeta(
-        roomId,
-        serializeRoomMeta({
-          name: overrideName ?? roomName,
-          ...(thumbnail ? { thumbnail } : {}),
-        }),
-      )
-      .catch(() => {});
-  }
-
-  function applySceneMaterialYouIfNeeded(
-    scene: { bgi?: BackgroundImage; bg?: BackdropImage } | undefined,
-  ): void {
-    const tin = scene?.bg?.tin || scene?.bgi?.tin || '';
-    if (tin === lastAppliedBgiTin) return;
-    lastAppliedBgiTin = tin;
-    const url = tin ? api.downloadUrl(tin) : null;
-    void applyMaterialYouFromImageUrl(url);
-  }
-
-  async function resolveActiveJargonScripts(): Promise<JargonScript[]> {
-    const scripts: JargonScript[] = [];
-    for (const entry of activeJargonExtensions) {
-      try {
-        scripts.push(await loadJargonEntry(entry, api));
-      } catch {
-        // Ignore unavailable official preset or missing cellar tin
-      }
-    }
-    return scripts;
-  }
-
-  function createTimelineContext(): JargonTimelineContext {
-    return {
-      roomId,
-      api,
-      manifests,
-      postmaskTable,
-      isRoomOwner,
-      characters,
-      scenes,
-      activeScene,
-      snapshotCache,
-      userProfiles,
-      onUserProfilesUpdated: (nextProfiles) => {
-        userProfiles = nextProfiles;
-      },
-      resolveActiveJargonScripts,
-    };
-  }
-
-  async function loadAllReadableStates(): Promise<void> {
-    const tasks: Promise<void>[] = [];
-    for (const m of manifests) {
-      for (const st of m.states) {
-        const eff = evalCAuth(st.auth, postmaskTable, currentUserId);
-        if (canReadRoom && (eff & PERM_READ) !== 0) {
-          tasks.push(refreshState(st.addrHex));
-        }
-      }
-    }
-    await Promise.allSettled(tasks);
-  }
-
-  async function reloadManifests(): Promise<void> {
-    const records = await api.listManifests(roomId);
-    manifests = records.map(parseManifestRecord);
-
-    if (!manifests.some((m) => m.manifestId === activeSceneId)) {
-      const firstScene = manifests.find((m) => m.scheme === SCHEME_SCENE) ?? manifests[0];
-      if (firstScene) activeSceneId = firstScene.manifestId;
-    }
-
-    await loadAllReadableStates();
-
-    const candidateTabs = [
-      ...(activeScene?.localTabs ?? []),
-      ...globalTabs,
-    ].filter((t) => t.canRead);
-    if (
-      candidateTabs.length > 0 &&
-      (!activeTabAddr || !candidateTabs.some((t) => t.addrHex === activeTabAddr))
-    ) {
-      activeTabAddr = candidateTabs[0].addrHex;
-    }
-    if (activeTabAddr) {
-      await catchupChannel(activeTabAddr);
-    }
-    applySceneMaterialYouIfNeeded(activeScene);
-    recordCurrentRoomVisit();
-  }
-
-  function handleNotifyEvent(evt: BanquetteNotifyEvent): void {
-    if (evt.type === 'channel_head') {
-      const { channelAddr, seq } = parseHead96(evt.head);
-      const addr = (evt.channel || channelAddr).toLowerCase();
-      const curSeq = channelCache[addr]?.localHeadSeq ?? 0;
-      if (seq > curSeq || addr === activeTabAddr) {
-        void catchupChannel(addr);
-      }
-      return;
-    }
-
-    if (evt.type === 'state_delta') {
-      const addr = evt.state.toLowerCase();
-      const existing = stateCache[addr];
-      if (!existing) {
-        void refreshState(addr);
-        return;
-      }
-
-      if (existing.awaitingRead) {
-        existing.pendingDeltas.push({
-          incrn: evt.incrn,
-          seq: evt.seq,
-          set: evt.set,
-          delete: evt.delete,
-        });
-        return;
-      }
-
-      if (evt.incrn === existing.incrn && evt.seq === existing.seq + 1) {
-        const nextEntries = { ...existing.entries, ...evt.set };
-        for (const k of evt.delete) {
-          delete nextEntries[k];
-        }
-        stateCache = {
-          ...stateCache,
-          [addr]: {
-            ...existing,
-            seq: evt.seq,
-            entries: nextEntries,
-          },
-        };
-        if (addr === activeScene?.tabletopStateAddr) {
-          applySceneMaterialYouIfNeeded(activeScene);
-        }
-      } else if (evt.incrn === existing.incrn && evt.seq <= existing.seq) {
-        // Duplicate or already-applied delta
-      } else {
-        void refreshState(addr);
-      }
-      return;
-    }
-
-    if (evt.type === 'manifest_new' || evt.type === 'manifest_set') {
-      void reloadManifests();
-    }
-  }
-
-  // -------------------------------------------------------------------------
-  // Public Actions
-  // -------------------------------------------------------------------------
-
-  const canWriteTabletop = $derived(canWriteState(activeScene?.tabletopStateAddr));
-  const canCreateLocalTab = $derived(
-    Boolean(activeScene) && canOwnManifest(activeScene!.manifestId),
-  );
-  const canCreateGlobalTab = $derived(isRoomOwner);
-  const canSplitScene = $derived(
-    Boolean(activeScene) && canWriteRoom && (isRoomOwner || canOwnManifest(activeScene!.manifestId)),
-  );
-
-  function connectNotify(): void {
-    if (unsubscribeNotify) {
-      unsubscribeNotify();
-      unsubscribeNotify = null;
-    }
-    sseNeedsReconnect = false;
-    unsubscribeNotify = api.subscribeNotify(
-      roomId,
-      handleNotifyEvent,
-      () => {
-        sseNeedsReconnect = true;
-      },
-      () => {
-        sseNeedsReconnect = false;
-        void resyncAfterResume(false);
-      },
-    );
-  }
-
-  async function resyncAfterResume(forceReconnect = false): Promise<void> {
-    if (disposed) return;
-    if (resyncPromise) return resyncPromise;
-    const now = Date.now();
-    if (!forceReconnect && now - lastResyncAt < 500) return;
-
-    const run = (async () => {
-      lastResyncAt = Date.now();
-      if (forceReconnect || sseNeedsReconnect) {
-        connectNotify();
-      }
-      try {
-        await reloadManifests();
-      } catch {
-        // Ignore transient network errors during wake-up; next event/retry will recover
-      }
-      const otherChannels = Object.keys(channelCache).filter((addr) => addr !== activeTabAddr);
-      if (otherChannels.length > 0) {
-        await Promise.allSettled(otherChannels.map((addr) => catchupChannel(addr)));
-      }
-    })();
-
-    resyncPromise = run;
-    try {
-      await run;
-    } finally {
-      if (resyncPromise === run) {
-        resyncPromise = null;
-      }
-    }
-  }
-
-  function attachLifecycleListeners(): void {
-    if (removeLifecycleListeners) {
-      removeLifecycleListeners();
-      removeLifecycleListeners = null;
-    }
-    if (typeof document === 'undefined' || typeof window === 'undefined') return;
-
-    const onVisibilityChange = () => {
-      if (document.visibilityState === 'visible') {
-        void resyncAfterResume(sseNeedsReconnect);
-      }
-    };
-    const onResume = () => {
-      void resyncAfterResume(true);
-    };
-    const onPageShow = (event: PageTransitionEvent) => {
-      if (event.persisted || sseNeedsReconnect) {
-        void resyncAfterResume(true);
-      }
-    };
-    const onOnline = () => {
-      void resyncAfterResume(true);
-    };
-
-    document.addEventListener('visibilitychange', onVisibilityChange);
-    document.addEventListener('resume', onResume);
-    window.addEventListener('pageshow', onPageShow);
-    window.addEventListener('online', onOnline);
-
-    removeLifecycleListeners = () => {
-      document.removeEventListener('visibilitychange', onVisibilityChange);
-      document.removeEventListener('resume', onResume);
-      window.removeEventListener('pageshow', onPageShow);
-      window.removeEventListener('online', onOnline);
-    };
-  }
-
-  async function initialize(): Promise<void> {
-    disposed = false;
-    loading = true;
-    error = null;
-    try {
-      await initOrfevreWasm();
-      try {
-        currentUser = await api.current();
-      } catch {
-        currentUser = null;
-      }
-      await reloadManifests();
-      void refreshRoomMembers();
-
-      connectNotify();
-      attachLifecycleListeners();
-    } catch (err) {
-      error = err instanceof Error ? err.message : String(err);
-      throw err;
-    } finally {
-      loading = false;
-    }
-  }
-
-  function dispose(): void {
-    disposed = true;
-    if (removeLifecycleListeners) {
-      removeLifecycleListeners();
-      removeLifecycleListeners = null;
-    }
-    if (unsubscribeNotify) {
-      unsubscribeNotify();
-      unsubscribeNotify = null;
-    }
-    for (const throttled of panelThrottleMap.values()) {
-      throttled.flush();
-    }
-    panelThrottleMap.clear();
-  }
-
-  async function resolveUserProfiles(userIds: string[]): Promise<void> {
-    if (typeof api.resolveUsers !== 'function') return;
-    const missingIds = [
-      ...new Set(
-        userIds
-          .map((uid) => uid.trim().toLowerCase())
-          .filter((uid) => uid && !(uid in userProfiles)),
-      ),
-    ];
-    if (missingIds.length === 0) return;
-    try {
-      const profiles = await api.resolveUsers(missingIds);
-      if (profiles.length > 0) {
-        const next = { ...userProfiles };
-        for (const p of profiles) {
-          next[p.user_id.toLowerCase()] = p;
-        }
-        userProfiles = next;
-      }
-    } catch {
-      // Non-fatal if profile batch resolution fails
-    }
-  }
-
-  function rememberUserProfile(profile: UserProfile): void {
-    const uid = profile.user_id.toLowerCase();
-    userProfiles = { ...userProfiles, [uid]: profile };
-  }
-
-  async function refreshRoomMembers(): Promise<RoomMember[]> {
-    if (typeof api.listRoomMembers !== 'function') {
-      return roomMembers;
-    }
-    try {
-      const list = await api.listRoomMembers(roomId);
-      roomMembers = list;
-      roomMembersLoaded = true;
-      await resolveUserProfiles(list.map((m) => m.user_id));
-      return list;
-    } catch {
-      return roomMembers;
-    }
-  }
-
-  async function refreshState(addrHex: string): Promise<void> {
-    const addr = addrHex.toLowerCase();
-    const prev = stateCache[addr];
-    const entry: StateCacheEntry = prev
-      ? { ...prev, awaitingRead: true, pendingDeltas: [] }
-      : { incrn: '', seq: 0, entries: {}, awaitingRead: true, pendingDeltas: [] };
-    stateCache = { ...stateCache, [addr]: entry };
-
-    try {
-      const res = await api.readState(roomId, addr);
-      const merged = { ...res.entries };
-      let latestSeq = res.seq;
-
-      const cur = stateCache[addr];
-      const pending = (cur?.pendingDeltas ?? [])
-        .filter((d) => d.incrn === res.incrn && d.seq > res.seq)
-        .sort((a, b) => a.seq - b.seq);
-
-      for (const delta of pending) {
-        if (delta.seq === latestSeq + 1) {
-          Object.assign(merged, delta.set);
-          for (const delKey of delta.delete) {
-            delete merged[delKey];
-          }
-          latestSeq = delta.seq;
-        }
-      }
-
-      stateCache = {
-        ...stateCache,
-        [addr]: {
-          incrn: res.incrn,
-          seq: latestSeq,
-          entries: merged,
-          awaitingRead: false,
-          pendingDeltas: [],
-        },
-      };
-      if (addr === activeScene?.tabletopStateAddr) {
-        applySceneMaterialYouIfNeeded(activeScene);
-      }
-    } catch (err) {
-      const current = stateCache[addr];
-      if (current) {
-        stateCache = {
-          ...stateCache,
-          [addr]: { ...current, awaitingRead: false, pendingDeltas: [] },
-        };
-      }
-      throw err;
-    }
-  }
-
-  async function catchupChannel(channelAddrHex: string): Promise<ChatMessage[]> {
-    const addr = channelAddrHex.toLowerCase();
-    loadingChannelAddrs = {
-      ...loadingChannelAddrs,
-      [addr]: (loadingChannelAddrs[addr] ?? 0) + 1,
-    };
-    try {
-      const existing = channelCache[addr] ?? {
-        localHeadSeq: 0,
-        rawItems: new Map<number, CatchupMessageItem>(),
-        messages: [],
-      };
-      const items = await api.catchupChannel(roomId, addr, existing.localHeadSeq);
-      if (items.length === 0 && addr in channelCache) {
-        return existing.messages;
-      }
-
-      const nextRaw = new Map(existing.rawItems);
-      let maxSeq = existing.localHeadSeq;
-      for (const item of items) {
-        nextRaw.set(item.seq, item);
-        if (item.seq > maxSeq) maxSeq = item.seq;
-      }
-
-      const updatedEntry: ChannelCacheEntry = {
-        localHeadSeq: maxSeq,
-        rawItems: nextRaw,
-        messages: existing.messages,
-      };
-      const messages = await resolveChannelTimeline(createTimelineContext(), addr, updatedEntry);
-      updatedEntry.messages = messages;
-
-      channelCache = {
-        ...channelCache,
-        [addr]: updatedEntry,
-      };
-      return messages;
-    } finally {
-      const nextCount = (loadingChannelAddrs[addr] ?? 1) - 1;
-      if (nextCount <= 0) {
-        const nextMap = { ...loadingChannelAddrs };
-        delete nextMap[addr];
-        loadingChannelAddrs = nextMap;
-      } else {
-        loadingChannelAddrs = { ...loadingChannelAddrs, [addr]: nextCount };
-      }
-    }
-  }
-
-  async function setActiveScene(sceneManifestId: string): Promise<void> {
-    const id = formatManifestId(sceneManifestId);
-    const token = ++sceneSwitchToken;
-    activeSceneId = id;
-    const scene = scenes.find((s) => s.manifestId === id);
-    if (!scene) return;
-
-    applySceneMaterialYouIfNeeded(scene);
-    const readableLocal = scene.localTabs.find((t) => t.canRead);
-    if (!readableLocal) return;
-
-    sceneSwitching = true;
-    try {
-      await setActiveTab(readableLocal.addrHex);
-    } finally {
-      if (sceneSwitchToken === token) {
-        sceneSwitching = false;
-      }
-    }
-  }
-
-  async function setActiveTab(channelAddrHex: string): Promise<void> {
-    const addr = channelAddrHex.toLowerCase();
-    activeTabAddr = addr;
-    await catchupChannel(addr);
-  }
-
-  async function mutateState(
-    addrHex: string,
-    setMap: Record<string, unknown>,
-    deleteKeys: string[] = [],
-  ): Promise<void> {
-    const addr = addrHex.toLowerCase();
-    const res = await api.mutateState(roomId, addr, setMap, deleteKeys);
-    const existing = stateCache[addr];
-    const nextEntries: Record<string, string> = { ...(existing?.entries ?? {}) };
-    for (const [k, v] of Object.entries(setMap)) {
-      if (v !== undefined) {
-        nextEntries[k] = encodeStateLeaf(v);
-      }
-    }
-    for (const k of deleteKeys) {
-      delete nextEntries[k];
-    }
-    stateCache = {
-      ...stateCache,
-      [addr]: {
-        incrn: res.incrn,
-        seq: res.seq,
-        entries: nextEntries,
-        awaitingRead: false,
-        pendingDeltas: [],
-      },
-    };
-    if (addr === lobbyRoomDataAddr && typeof setMap.name === 'string') {
-      syncRoomMeta(setMap.name);
-    }
-  }
-
-  async function sendMessage(
-    channelAddrHex: string,
-    content: string,
-    options: SendMessageOptions = {},
-  ): Promise<ChannelAppendResult> {
-    const addr = channelAddrHex.toLowerCase();
-    const { manifestId } = parseAddress64(addr);
-    const msgScene = scenes.find((s) => s.manifestId === manifestId) ?? activeScene;
-    const speakerChar = options.characterId
-      ? characters.find((c) => c.manifestId === formatManifestId(options.characterId!))
-      : undefined;
-
-    const scripts = options.scripts ?? (await resolveActiveJargonScripts());
-    const snapMap: Record<string, number> = {};
-    let declaredKeys: string[] = [];
-
-    if (scripts.length > 0 && content.length > 0) {
-      try {
-        declaredKeys = await declareJargon(scripts, content, {
-          speaker_state_prefix: speakerChar?.manifestId,
-          scene_state_prefix: msgScene?.manifestId,
-        });
-      } catch {
-        declaredKeys = [];
-      }
-    }
-
-    if (declaredKeys.length > 0) {
-      if (speakerChar) {
-        const statusKeys: string[] = [];
-        const secretKeys: string[] = [];
-        for (const k of declaredKeys) {
-          if (k.startsWith('me.secret.') || k.startsWith(`${speakerChar.manifestId}.secret.`)) {
-            secretKeys.push(k);
-          } else if (
-            k.startsWith('me.status.') ||
-            k.startsWith('me.parameter.') ||
-            k.startsWith(`${speakerChar.manifestId}.status.`) ||
-            k.startsWith(`${speakerChar.manifestId}.parameter.`)
-          ) {
-            statusKeys.push(k);
-          }
-        }
-        if (statusKeys.length > 0 && speakerChar.canReadStatus) {
-          const allStatusKeys = Object.keys(stateCache[speakerChar.statusStateAddr]?.entries ?? {});
-          const takeKeys = resolveCharacterStatusSnapshotKeys(
-            statusKeys,
-            speakerChar.manifestId,
-            allStatusKeys,
-          );
-          if (takeKeys.length > 0) {
-            const snap = await api.takeSnapshot(roomId, speakerChar.statusStateAddr, takeKeys);
-            snapMap[speakerChar.statusStateAddr] = snap.snap;
-          }
-        }
-        if (secretKeys.length > 0) {
-          try {
-            const secretSnapKeys = Object.keys(
-              stateCache[speakerChar.secretStateAddr]?.entries ?? { pepper: '' },
-            );
-            const snap = await api.takeSnapshot(
-              roomId,
-              speakerChar.secretStateAddr,
-              secretSnapKeys.length > 0 ? secretSnapKeys : ['pepper'],
-            );
-            snapMap[speakerChar.secretStateAddr] = snap.snap;
-          } catch {
-            // Viewer/sender lacks secret read permission; omit snap so Jargon sees 'denied'
-          }
-        }
-      }
-
-      if (msgScene && declaredKeys.some((k) => k.startsWith('here.'))) {
-        const ttKeys = Object.keys(stateCache[msgScene.tabletopStateAddr]?.entries ?? {});
-        if (ttKeys.length > 0) {
-          const snap = await api.takeSnapshot(roomId, msgScene.tabletopStateAddr, ttKeys);
-          snapMap[msgScene.tabletopStateAddr] = snap.snap;
-        }
-      }
-    }
-
-    // Lock speaker icon at send time so historical logs keep their original icon
-    let lockedIcon = '';
-    if (speakerChar) {
-      const matchedEmo = options.emotion
-        ? speakerChar.emotions.find((e) => e.label === options.emotion)
-        : undefined;
-      if (matchedEmo?.icon?.trim()) {
-        lockedIcon = matchedEmo.icon.trim();
-      } else if (speakerChar.icon?.trim()) {
-        lockedIcon = speakerChar.icon.trim();
-      } else if (speakerChar.picture?.trim()) {
-        lockedIcon = speakerChar.picture.trim();
-      }
-    } else if (currentUser?.icon?.trim()) {
-      lockedIcon = currentUser.icon.trim();
-    }
-
-    const msgTable: Record<string, unknown> = {
-      content,
-      ...(options.speaker ? { speaker: options.speaker } : {}),
-      ...(speakerChar ? { character_id: speakerChar.manifestId } : {}),
-      icon: lockedIcon,
-      ...(options.emotion ? { emotion: options.emotion } : {}),
-      ...(options.replyTo ? { reply_to: options.replyTo } : {}),
-      ...(options.attachments && options.attachments.length > 0
-        ? { attachments: options.attachments }
-        : {}),
-      ...(options.staging ? { staging: options.staging } : {}),
-    };
-    if (Object.keys(snapMap).length > 0) {
-      msgTable.lock = { snap: snapMap };
-    }
-
-    const payloadToml = stringifyToml({ message: msgTable });
-    const appendRes = await api.appendChannel(roomId, addr, payloadToml);
-
-    // Sender writes back Jargon deltas (e.g. cccl :HP-3)
-    if (scripts.length > 0 && speakerChar && speakerChar.canWriteStatus && content.length > 0) {
-      try {
-        const locksForRun: Record<string, Record<string, string>> = {};
-        for (const [stAddr, snapNum] of Object.entries(snapMap)) {
-          if (stateCache[stAddr]?.entries) {
-            locksForRun[stAddr] = stateCache[stAddr].entries;
-          } else {
-            const fetched = await api.getSnapshots(roomId, stAddr, [snapNum]);
-            if (fetched[0]) locksForRun[stAddr] = fetched[0].entries;
-          }
-        }
-        const { world, deniedKeys, deniedPrefixes } = buildWorldFromLocks(
-          locksForRun,
-          speakerChar,
-        );
-        const execOut = await executeJargon(scripts, {
-          input: content,
-          entropy: appendRes.entropy,
-          speaker_state_prefix: speakerChar.manifestId,
-          scene_state_prefix: msgScene?.manifestId,
-          world,
-          denied_keys: deniedKeys,
-          denied_prefixes: deniedPrefixes,
-        });
-
-        const statusMutateSet: Record<string, unknown> = {};
-        const prefix = `${speakerChar.manifestId}.status.`;
-        for (const [k, v] of Object.entries(execOut.deltas)) {
-          if (k.startsWith(prefix)) {
-            const rawStatusKey = k.slice(prefix.length);
-            const label = rawStatusKey.endsWith('-current')
-              ? rawStatusKey.slice(0, -'-current'.length)
-              : rawStatusKey;
-            statusMutateSet[`argenterie.status.${label}.value`] = v;
-          }
-        }
-        if (Object.keys(statusMutateSet).length > 0) {
-          await mutateState(speakerChar.statusStateAddr, statusMutateSet);
-        }
-      } catch {
-        // Ignore Jargon delta writeback error after append succeeded
-      }
-    }
-
-    await catchupChannel(addr);
-    return appendRes;
-  }
-
-  async function editMessage(
-    channelAddrHex: string,
-    targetHeadHex: string,
-    newContent: string,
-  ): Promise<ChannelAppendResult> {
-    const addr = channelAddrHex.toLowerCase();
-    const payload = stringifyToml({
-      message: {
-        op: 'edit',
-        target: targetHeadHex.toLowerCase(),
-        content: newContent,
-      },
-    });
-    const res = await api.appendChannel(roomId, addr, payload);
-    await catchupChannel(addr);
-    return res;
-  }
-
-  async function deleteMessage(
-    channelAddrHex: string,
-    targetHeadHex: string,
-  ): Promise<ChannelAppendResult> {
-    const addr = channelAddrHex.toLowerCase();
-    const payload = stringifyToml({
-      message: {
-        op: 'delete',
-        target: targetHeadHex.toLowerCase(),
-      },
-    });
-    const res = await api.appendChannel(roomId, addr, payload);
-    await catchupChannel(addr);
-    return res;
-  }
-
-  async function createScene(
-    name: string,
-    options: CreateSceneOptions = {},
-  ): Promise<string> {
-    const creatorUid = currentUserId ? currentUserId.toLowerCase() : null;
-    const isSecret = Boolean(options.isSecret);
-    const allowedSet = new Set(
-      (options.allowedUserIds ?? [])
-        .map((u) => u.trim().toLowerCase())
-        .filter((u) => u.length > 0),
-    );
-
-    const creatorUsers: Record<string, number> = creatorUid ? { [creatorUid]: PERM_ALL } : {};
-    let metaAuth: AuthMap = { default: PERM_READ_WRITE, users: { ...creatorUsers } };
-    let rwAuth: AuthMap = { default: PERM_READ_WRITE, users: { ...creatorUsers } };
-
-    if (isSecret) {
-      const metaUsers = { ...creatorUsers };
-      const rwUsers = { ...creatorUsers };
-      for (const allowedUid of allowedSet) {
-        if (allowedUid !== creatorUid) {
-          metaUsers[allowedUid] = PERM_READ;
-          rwUsers[allowedUid] = PERM_READ_WRITE;
-        }
-      }
-      metaAuth = { default: PERM_NONE, users: metaUsers };
-      rwAuth = { default: PERM_NONE, users: rwUsers };
-    }
-    const stateAuth: AuthMap = { default: rwAuth.default, users: { ...rwAuth.users } };
-    const channelAuth: AuthMap = { default: rwAuth.default, users: { ...rwAuth.users } };
-
-    const trimmedName = name.trim();
-    const hasName = trimmedName.length > 0;
-    const tabs = options.tabs && options.tabs.length > 0 ? options.tabs : ['シーン'];
-    const parents = (options.parents ?? []).map(formatManifestId);
-
-    const manifestBody = serializeManifestBody({
-      meta: {
-        scheme: SCHEME_SCENE,
-        parents,
-        auth: metaAuth,
-      },
-      states: [
-        {
-          binding: BINDING_SCENE_TABLETOP,
-          ptr: 1,
-          auth: stateAuth,
-        },
-      ],
-      channels: tabs.map((tab, idx) => ({
-        binding: `${BINDING_SCENE_LOG_PREFIX}${tab}`,
-        ptr: idx + 1,
-        auth: { default: channelAuth.default, users: { ...channelAuth.users } },
-      })),
-    });
-
-    const { manifest_id } = await api.newManifest(roomId, manifestBody);
-    const newId = formatManifestId(manifest_id);
-    const tabletopAddr = formatAddress64(newId, 1);
-
-    const initialSet: Record<string, unknown> = {};
-    if (options.copyTabletopFrom) {
-      const copyId = formatManifestId(options.copyTabletopFrom);
-      const src =
-        scenes.find((s) => s.manifestId === copyId) ??
-        templates.find((t) => t.manifestId === copyId);
-      if (src && stateCache[src.tabletopStateAddr]) {
-        for (const [k, v] of Object.entries(stateCache[src.tabletopStateAddr].entries)) {
-          if (!isTabletopDataKey(k)) {
-            continue;
-          }
-          if (options.initialPieces !== undefined && k.startsWith('pieces.')) {
-            continue;
-          }
-          const decoded = parseStateLeaf(v);
-          if (decoded !== undefined) {
-            initialSet[k] = decoded;
-          }
-        }
-      }
-    }
-    if (hasName) {
-      initialSet.name = trimmedName;
-    }
-    for (const rawUid of options.assignedUserIds ?? []) {
-      const assignedUid = rawUid.trim().toLowerCase();
-      if (assignedUid) {
-        initialSet[`argenterie.meta.users.${assignedUid}`] = true;
-      }
-    }
-    for (const piece of options.initialPieces ?? []) {
-      const pid = piece.id || randomHex8();
-      Object.assign(
-        initialSet,
-        buildPieceEntries(pid, piece.linkedTo, {
-          locked: piece.locked,
-          size: piece.size,
-          pos: piece.pos,
-        }),
-      );
-    }
-    if (Object.keys(initialSet).length > 0) {
-      await api.mutateState(roomId, tabletopAddr, initialSet);
-    }
-    await reloadManifests();
-    return newId;
-  }
-
-  async function splitScenes(
-    sourceSceneManifestId: string,
-    targets: SplitSceneTargetSpec[],
-    options: { remainingUsersByExistingScene?: Record<string, string[]> } = {},
-  ): Promise<string[]> {
-    const parentId = formatManifestId(sourceSceneManifestId);
-    const sourceScene = scenes.find((s) => s.manifestId === parentId);
-    const sourcePieces = sourceScene?.pieces ?? [];
-
-    const createdIds: string[] = [];
-    for (const target of targets) {
-      const targetUserIds = [
-        ...new Set(
-          target.userIds.map((u) => u.trim().toLowerCase()).filter((u) => u.length > 0),
-        ),
-      ];
-      const targetUserSet = new Set(targetUserIds);
-      const piecesToCopy = sourcePieces.filter((p) => {
-        if (!p.linkedTo) return false;
-        const linkedCharId = formatManifestId(p.linkedTo);
-        const ch = characters.find((c) => c.manifestId === linkedCharId);
-        if (!ch) return false;
-        return ch.ownerUserIds.some((uid) => targetUserSet.has(uid.toLowerCase()));
-      });
-
-      const id = await createScene(target.name ?? '', {
-        parents: [parentId],
-        isSecret: target.isSecret,
-        allowedUserIds: targetUserIds,
-        assignedUserIds: targetUserIds,
-        copyTabletopFrom: target.templateSceneId ?? undefined,
-        initialPieces: piecesToCopy,
-      });
-      createdIds.push(id);
-    }
-
-    if (options.remainingUsersByExistingScene) {
-      for (const [rawSceneId, remainingList] of Object.entries(
-        options.remainingUsersByExistingScene,
-      )) {
-        const sceneId = formatManifestId(rawSceneId);
-        const existingScene = scenes.find((s) => s.manifestId === sceneId);
-        if (!existingScene || !existingScene.tabletopStateAddr) continue;
-
-        const remainingSet = new Set(
-          remainingList.map((u) => u.trim().toLowerCase()).filter((u) => u.length > 0),
-        );
-        const existingEntries = stateCache[existingScene.tabletopStateAddr]?.entries ?? {};
-        const deleteKeys: string[] = [];
-        for (const k of Object.keys(existingEntries)) {
-          const match = /^argenterie\.meta\.users\.(.+)$/.exec(k);
-          if (match) {
-            const uid = unquoteTomlSegment(match[1]).trim().toLowerCase();
-            if (!remainingSet.has(uid)) {
-              deleteKeys.push(k);
-            }
-          }
-        }
-        const setMap: Record<string, unknown> = {};
-        for (const uid of remainingSet) {
-          setMap[`argenterie.meta.users.${uid}`] = true;
-        }
-        if (Object.keys(setMap).length > 0 || deleteKeys.length > 0) {
-          await mutateState(existingScene.tabletopStateAddr, setMap, deleteKeys);
-        }
-      }
-    }
-
-    return createdIds;
-  }
-
-  function buildCharacterManifestBody(hideStatus: boolean): string {
-    const uid = currentUserId;
-    const ownerMap: Record<string, number> = uid ? { [uid]: PERM_ALL } : {};
-    return serializeManifestBody({
-      meta: {
-        scheme: SCHEME_CHARACTER,
-        auth: { default: PERM_READ, users: { ...ownerMap } },
-      },
-      states: [
-        {
-          binding: BINDING_CHARACTER_PROFILE,
-          ptr: 1,
-          auth: { default: PERM_READ, users: { ...ownerMap } },
-        },
-        {
-          binding: BINDING_CHARACTER_STATUS,
-          ptr: 2,
-          auth: {
-            default: hideStatus ? PERM_NONE : PERM_READ_WRITE,
-            users: { ...ownerMap },
-          },
-        },
-        {
-          binding: BINDING_CHARACTER_SECRET,
-          ptr: 3,
-          auth: { default: PERM_NONE, users: { ...ownerMap } },
-        },
-      ],
-    });
-  }
-
-  async function createCharacter(input: CreateCharacterInput): Promise<string> {
-    const manifestBody = buildCharacterManifestBody(Boolean(input.hideStatus));
-    const { manifest_id } = await api.newManifest(roomId, manifestBody);
-    const charId = formatManifestId(manifest_id);
-
-    const profileSet = toCanonicalProfileEntries({
-      name: input.name,
-      picture: input.picture,
-      icon: input.icon,
-      memo: input.memo,
-      externalUrl: input.refUrl,
-      chatPalette: input.chatPalette,
-      faces: input.emotions,
-    });
-    await api.mutateState(roomId, formatAddress64(charId, 1), profileSet);
-
-    const { set: statusSet } = buildCharacterStatusMutation({
-      initiative: input.initiative,
-      statuses: input.statuses,
-      parameters: input.parameters,
-    });
-    if (Object.keys(statusSet).length > 0) {
-      await api.mutateState(roomId, formatAddress64(charId, 2), statusSet);
-    }
-
-    await api.mutateState(roomId, formatAddress64(charId, 3), { pepper: randomHex32() });
-
-    if (activeScene?.tabletopStateAddr) {
-      await api.mutateState(
-        roomId,
-        activeScene.tabletopStateAddr,
-        buildPieceEntries(randomHex8(), charId),
-      );
-    }
-
-    await reloadManifests();
-    return charId;
-  }
-
-  async function persistManifestFrom(
-    manifest: ParsedManifest,
-    overrides: Partial<ManifestSerializeInput> = {},
-  ): Promise<void> {
-    const isRoot = manifest.manifestId === ROOT_MANIFEST_ID;
-    const base: ManifestSerializeInput = {
-      ...(isRoot
-        ? {
-            roomAuth: manifest.roomAuth ?? { default: PERM_READ_WRITE, users: {} },
-            postmask: manifest.postmask ?? { default: POSTMASK_PASSTHROUGH, users: {} },
-          }
-        : {
-            meta: {
-              scheme: manifest.scheme ?? SCHEME_SCENE,
-              parents: manifest.parents,
-              extra: manifest.extraMeta,
-              auth: manifest.metaAuth ?? { default: PERM_READ_WRITE, users: {} },
-            },
-          }),
-      states: manifest.states.map(({ binding, ptr, auth }) => ({ binding, ptr, auth })),
-      channels: manifest.channels.map(({ binding, ptr, auth }) => ({ binding, ptr, auth })),
-    };
-    const body = serializeManifestBody({ ...base, ...overrides });
-    await api.setManifest(roomId, manifest.manifestId, body);
-    await reloadManifests();
-  }
-
-  async function tombstoneManifest(manifestId: string): Promise<void> {
-    const id = formatManifestId(manifestId);
-    const existing = manifests.find((m) => m.manifestId === id);
-    const ownerUsers: Record<string, number> = {};
-    if (existing?.metaAuth?.users) {
-      for (const [uid, bits] of Object.entries(existing.metaAuth.users)) {
-        if ((bits & PERM_OWNERSHIP) !== 0) {
-          const norm = uid.trim().toLowerCase();
-          if (norm) ownerUsers[norm] = bits;
-        }
-      }
-    }
-    if (currentUserId) {
-      const normSelf = currentUserId.trim().toLowerCase();
-      if (normSelf) ownerUsers[normSelf] = PERM_ALL;
-    }
-
-    const tombstoneBody = serializeManifestBody({
-      meta: {
-        scheme: SCHEME_TOMBSTONE,
-        auth: { default: PERM_READ, users: ownerUsers },
-      },
-      states: [],
-      channels: [],
-    });
-
-    await api.setManifest(roomId, id, tombstoneBody);
-  }
-
-  async function updateCharacter(
-    ch: CharacterView,
-    input: CreateCharacterInput,
-  ): Promise<void> {
-    const profileSet = toCanonicalProfileEntries({
-      name: input.name,
-      picture: input.picture,
-      icon: input.icon,
-      memo: input.memo ?? '',
-      externalUrl: input.refUrl ?? '',
-      chatPalette: input.chatPalette ?? [],
-      faces: (input.emotions ?? []).map((e) => ({
-        label: e.label,
-        ...(e.icon ? { icon: e.icon } : {}),
-      })),
-    });
-    const profileDeletes: string[] = [];
-    if (!input.picture) profileDeletes.push('picture');
-    if (!input.icon) profileDeletes.push('icon');
-    await mutateState(ch.profileStateAddr, profileSet, profileDeletes);
-
-    const { set: statusSet, deleteKeys: statusDeletes } = buildCharacterStatusMutation(
-      {
-        initiative: input.initiative ?? null,
-        statuses: input.statuses ?? [],
-        parameters: input.parameters ?? [],
-      },
-      { statuses: ch.statuses, parameters: ch.parameters },
-    );
-
-    if (ch.canWriteStatus && (Object.keys(statusSet).length > 0 || statusDeletes.length > 0)) {
-      await mutateState(ch.statusStateAddr, statusSet, statusDeletes);
-    }
-
-    const manifest = manifests.find((m) => m.manifestId === ch.manifestId);
-    const statusState = manifest?.states.find((s) => s.binding === BINDING_CHARACTER_STATUS);
-    const targetDefaultStatusAuth = input.hideStatus ? PERM_NONE : PERM_READ_WRITE;
-    if (manifest && statusState && statusState.auth.default !== targetDefaultStatusAuth) {
-      const uid = currentUserId?.toLowerCase();
-      await persistManifestFrom(manifest, {
-        states: manifest.states.map((s) => {
-          if (s.binding !== BINDING_CHARACTER_STATUS) {
-            return { binding: s.binding, ptr: s.ptr, auth: s.auth };
-          }
-          const nextUsers = { ...s.auth.users };
-          if (uid && !(uid in nextUsers)) nextUsers[uid] = PERM_ALL;
-          return {
-            binding: s.binding,
-            ptr: s.ptr,
-            auth: { default: targetDefaultStatusAuth, users: nextUsers },
-          };
-        }),
-      });
-    }
-  }
-
-  async function importCcfoliaCharacter(
-    ccfoliaJson: string | Record<string, unknown>,
-  ): Promise<string> {
-    const converted = await convertCcfoliaCharacter(ccfoliaJson);
-    const manifestBody = buildCharacterManifestBody(converted.hide_status);
-    const { manifest_id } = await api.newManifest(roomId, manifestBody);
-    const charId = formatManifestId(manifest_id);
-
-    const profileSet = toCanonicalProfileEntries({
-      name: converted.name,
-      icon: converted.icon_url,
-      memo: converted.memo,
-      externalUrl: converted.external_url,
-      chatPalette: converted.chat_palette,
-      faces: converted.faces.map((f) => ({ label: f.label, icon: f.icon_url })),
-    });
-    const { set: statusSet } = buildCharacterStatusMutation({
-      initiative: converted.initiative,
-      statuses: converted.statuses.map((s) => {
-        const valNum = Number(s.value);
-        const maxNum = s.max !== undefined && s.max !== '' ? Number(s.max) : Number.NaN;
-        return {
-          label: s.label,
-          value: Number.isFinite(valNum) ? valNum : 0,
-          ...(Number.isFinite(maxNum) ? { max: maxNum } : {}),
-        };
-      }),
-      parameters: converted.params,
-    });
-    await api.mutateState(roomId, formatAddress64(charId, 1), profileSet);
-    if (Object.keys(statusSet).length > 0) {
-      await api.mutateState(roomId, formatAddress64(charId, 2), statusSet);
-    }
-    await api.mutateState(roomId, formatAddress64(charId, 3), { pepper: randomHex32() });
-
-    if (activeScene?.tabletopStateAddr) {
-      await api.mutateState(
-        roomId,
-        activeScene.tabletopStateAddr,
-        buildPieceEntries(randomHex8(), charId),
-      );
-    }
-
-    await reloadManifests();
-    return charId;
-  }
-
-  async function updateCharacterStatus(
-    characterManifestId: string,
-    updates: UpdateCharacterStatusInput,
-  ): Promise<void> {
-    const charId = formatManifestId(characterManifestId);
-    const ch = characters.find((c) => c.manifestId === charId);
-    const statusAddr = ch?.statusStateAddr ?? formatAddress64(charId, 2);
-    const { set, deleteKeys } = buildCharacterStatusMutation(updates);
-    await mutateState(statusAddr, set, deleteKeys);
-  }
-
-  async function deleteCharacter(characterManifestId: string): Promise<void> {
-    const charId = formatManifestId(characterManifestId);
-    await tombstoneManifest(charId);
-
-    for (const scene of scenes) {
-      if (!scene.tabletopStateAddr) continue;
-      const linkedPieces = scene.pieces.filter(
-        (piece) => piece.linkedTo && formatManifestId(piece.linkedTo) === charId,
-      );
-      if (linkedPieces.length === 0) continue;
-      if (!canWriteState(scene.tabletopStateAddr)) continue;
-
-      const curEntries = stateCache[scene.tabletopStateAddr]?.entries ?? {};
-      const deleteKeys = new Set<string>();
-      for (const piece of linkedPieces) {
-        const prefix = `pieces.${piece.id}`;
-        for (const k of Object.keys(curEntries)) {
-          if (k.startsWith(`${prefix}.`)) deleteKeys.add(k);
-        }
-        for (const dk of pieceDeleteKeys(piece.id)) {
-          deleteKeys.add(dk);
-        }
-      }
-
-      if (deleteKeys.size > 0) {
-        try {
-          await mutateState(scene.tabletopStateAddr, {}, [...deleteKeys]);
-        } catch {
-          // Best-effort cleanup if caller lacks write permission on that scene
-        }
-      }
-    }
-
-    await reloadManifests();
-  }
-
-  async function transferCharacterOwnership(
-    characterManifestId: string,
-    targetUserId: string,
-  ): Promise<void> {
-    const charId = formatManifestId(characterManifestId);
-    const normUid = targetUserId.trim().toLowerCase();
-    if (!normUid) throw new Error('移管先ユーザが指定されていません');
-    const manifest = manifests.find((m) => m.manifestId === charId);
-    if (!manifest || manifest.scheme !== SCHEME_CHARACTER) {
-      throw new Error(`Character manifest ${charId} not found`);
-    }
-
-    const nextOwnerUsers: Record<string, number> = { [normUid]: PERM_ALL };
-    const nextStates = manifest.states.map((s) => {
-      let defaultBits = s.auth.default;
-      if (s.binding === BINDING_CHARACTER_PROFILE) {
-        defaultBits = PERM_READ;
-      } else if (s.binding === BINDING_CHARACTER_SECRET) {
-        defaultBits = PERM_NONE;
-      }
-      return {
-        binding: s.binding,
-        ptr: s.ptr,
-        auth: { default: defaultBits, users: { ...nextOwnerUsers } },
-      };
-    });
-
-    await persistManifestFrom(manifest, {
-      meta: {
-        scheme: SCHEME_CHARACTER,
-        parents: manifest.parents,
-        extra: manifest.extraMeta,
-        auth: { default: PERM_READ, users: { ...nextOwnerUsers } },
-      },
-      states: nextStates,
-    });
-  }
-
-  async function updateRoomAuth(updates: UpdateRoomAuthInput): Promise<void> {
-    const root = rootManifest;
-    if (!root) throw new Error('Root manifest 0 is not loaded');
-    await persistManifestFrom(root, {
-      ...(updates.rAuth ? { roomAuth: updates.rAuth } : {}),
-      ...(updates.postmask ? { postmask: updates.postmask } : {}),
-    });
-  }
-
-  async function updateSceneAuth(sceneManifestId: string, nextAuth: AuthMap): Promise<void> {
-    const targetId = formatManifestId(sceneManifestId);
-    const manifest = manifests.find((m) => m.manifestId === targetId);
-    if (!manifest) throw new Error(`Manifest ${targetId} not found`);
-
-    const normalizedUsers: Record<string, number> = {};
-    for (const [uid, bits] of Object.entries(nextAuth.users)) {
-      const norm = uid.trim().toLowerCase();
-      if (norm) normalizedUsers[norm] = bits & PERM_ALL;
-    }
-    const cleanAuth: AuthMap = {
-      default: nextAuth.default & PERM_ALL,
-      users: normalizedUsers,
-    };
-
-    const isRoot = targetId === ROOT_MANIFEST_ID;
-    const prevTabletop = manifest.states.find((s) => s.binding === BINDING_SCENE_TABLETOP);
-    const prevSceneDefault = isRoot
-      ? (prevTabletop?.auth.default ?? PERM_READ_WRITE)
-      : (manifest.metaAuth?.default ?? prevTabletop?.auth.default ?? PERM_READ_WRITE);
-
-    const cloneAuth = (): AuthMap => ({
-      default: cleanAuth.default,
-      users: { ...cleanAuth.users },
-    });
-
-    const nextStates = manifest.states.map((s) =>
-      s.binding === BINDING_SCENE_TABLETOP
-        ? { binding: s.binding, ptr: s.ptr, auth: cloneAuth() }
-        : { binding: s.binding, ptr: s.ptr, auth: s.auth },
-    );
-
-    const nextChannels = manifest.channels.map((c) => {
-      if (!c.binding.startsWith(BINDING_SCENE_LOG_PREFIX)) {
-        return { binding: c.binding, ptr: c.ptr, auth: c.auth };
-      }
-      // Keep separately restricted secret local tabs untouched except when revoking a user's access
-      if (c.auth.default !== prevSceneDefault) {
-        const patchedUsers = { ...c.auth.users };
-        for (const [uid, bits] of Object.entries(cleanAuth.users)) {
-          if (bits === PERM_NONE) {
-            patchedUsers[uid] = PERM_NONE;
-          }
-        }
-        return {
-          binding: c.binding,
-          ptr: c.ptr,
-          auth: { default: c.auth.default, users: patchedUsers },
-        };
-      }
-      return { binding: c.binding, ptr: c.ptr, auth: cloneAuth() };
-    });
-
-    if (isRoot) {
-      await persistManifestFrom(manifest, {
-        states: nextStates,
-        channels: nextChannels,
-      });
-      return;
-    }
-
-    await persistManifestFrom(manifest, {
-      meta: {
-        scheme: manifest.scheme ?? SCHEME_SCENE,
-        parents: manifest.parents,
-        extra: manifest.extraMeta,
-        auth: cloneAuth(),
-      },
-      states: nextStates,
-      channels: nextChannels,
-    });
-  }
-
-  async function setUserRole(userId: string, preset: RoomRolePreset): Promise<void> {
-    const root = rootManifest;
-    if (!root) throw new Error('Root manifest 0 is not loaded');
-    const uid = userId.toLowerCase();
-    const { rAuth, postmask } = rolePresetToAuth(preset);
-    const curRAuth: AuthMap = {
-      default: root.roomAuth?.default ?? PERM_READ_WRITE,
-      users: { ...(root.roomAuth?.users ?? {}), [uid]: rAuth },
-    };
-    const curPostmask: AuthMap = {
-      default: root.postmask?.default ?? POSTMASK_PASSTHROUGH,
-      users: { ...(root.postmask?.users ?? {}), [uid]: postmask },
-    };
-    await updateRoomAuth({ rAuth: curRAuth, postmask: curPostmask });
-  }
-
-  async function createTab(
-    sceneManifestId: string | null,
-    tabName: string,
-    options: CreateTabOptions = {},
-  ): Promise<string> {
-    const isGlobal = sceneManifestId === null;
-    const targetId = isGlobal ? ROOT_MANIFEST_ID : formatManifestId(sceneManifestId);
-    const target = manifests.find((m) => m.manifestId === targetId);
-    if (!target) throw new Error(`Manifest ${targetId} not found`);
-
-    const nextPtr =
-      target.channels.reduce((max, c) => (c.ptr > max ? c.ptr : max), 0) + 1;
-    const uid = currentUserId?.toLowerCase();
-    const bindingPrefix = isGlobal ? BINDING_LOBBY_LOG_PREFIX : BINDING_SCENE_LOG_PREFIX;
-    const tabUsers: Record<string, number> = uid ? { [uid]: PERM_ALL } : {};
-    if (options.secret) {
-      for (const rawUid of options.allowedUsers ?? []) {
-        const norm = rawUid.trim().toLowerCase();
-        if (norm && norm !== uid) tabUsers[norm] = PERM_READ_WRITE;
-      }
-    }
-    await persistManifestFrom(target, {
-      channels: [
-        ...target.channels.map(({ binding, ptr, auth }) => ({ binding, ptr, auth })),
-        {
-          binding: `${bindingPrefix}${tabName}`,
-          ptr: nextPtr,
-          auth: {
-            default: options.secret ? PERM_NONE : (options.defaultAuth ?? PERM_READ_WRITE),
-            users: tabUsers,
-          },
-        },
-      ],
-    });
-    return formatAddress64(targetId, nextPtr);
-  }
-
-  async function addPanel(
-    sceneManifestId: string,
-    panel: Omit<FieldPanelItem, 'id'> & { id?: string },
-  ): Promise<string> {
-    const scene = scenes.find((s) => s.manifestId === formatManifestId(sceneManifestId));
-    if (!scene) throw new Error(`Scene ${sceneManifestId} not found`);
-    const id = panel.id ?? `panel_${Date.now().toString(36)}`;
-    await mutateState(scene.tabletopStateAddr, buildPanelEntries(id, panel));
-    return id;
-  }
-
-  async function renameScene(sceneManifestId: string, nextName: string): Promise<void> {
-    const id = formatManifestId(sceneManifestId);
-    const scene = scenes.find((s) => s.manifestId === id);
-    if (!scene || !scene.tabletopStateAddr) return;
-    const trimmed = nextName.trim();
-    if (trimmed) {
-      await mutateState(scene.tabletopStateAddr, { name: trimmed }, []);
-    } else {
-      await mutateState(scene.tabletopStateAddr, {}, ['name']);
-    }
-  }
-
-  function updatePanelOrPiece(
-    sceneManifestId: string,
-    kind: 'panel' | 'piece',
-    itemId: string,
-    patch: Partial<FieldPanelItem & FieldPieceItem>,
-    immediate = false,
-  ): void {
-    const sceneId = formatManifestId(sceneManifestId);
-    const scene = scenes.find((s) => s.manifestId === sceneId);
-    if (!scene || !scene.tabletopStateAddr) return;
-
-    const prefix = kind === 'panel' ? `panels.${itemId}` : `pieces.${itemId}`;
-    const setMap: Record<string, unknown> = {};
-    if (patch.mimetype !== undefined) setMap[`${prefix}.mimetype`] = patch.mimetype;
-    if (patch.tin !== undefined) setMap[`${prefix}.tin`] = patch.tin;
-    if (patch.linkedTo !== undefined) setMap[`${prefix}.linkedTo`] = patch.linkedTo;
-    if (patch.locked !== undefined) setMap[`${prefix}.locked`] = patch.locked;
-    if (patch.size) {
-      setMap[`${prefix}.size.x`] = patch.size.x;
-      setMap[`${prefix}.size.y`] = patch.size.y;
-    }
-    if (patch.pos) {
-      setMap[`${prefix}.pos.x`] = patch.pos.x;
-      setMap[`${prefix}.pos.y`] = patch.pos.y;
-      setMap[`${prefix}.pos.z`] = patch.pos.z;
-    }
-
-    const curState = stateCache[scene.tabletopStateAddr];
-    if (curState) {
-      const nextEntries = { ...curState.entries };
-      for (const [k, v] of Object.entries(setMap)) {
-        nextEntries[k] = typeof v === 'string' ? v : JSON.stringify(v);
-      }
-      stateCache = {
-        ...stateCache,
-        [scene.tabletopStateAddr]: {
-          ...curState,
-          entries: nextEntries,
-        },
-      };
-    }
-
-    const throttleKey = `${scene.tabletopStateAddr}:${prefix}`;
-    let throttled = panelThrottleMap.get(throttleKey);
-    if (!throttled) {
-      throttled = createThrottle((sMap: Record<string, unknown>, dKeys: string[]) => {
-        void mutateState(scene.tabletopStateAddr, sMap, dKeys);
-      }, PANEL_MUTATE_THROTTLE_MS);
-      panelThrottleMap.set(throttleKey, throttled);
-    }
-
-    throttled(setMap, []);
-    if (immediate) {
-      throttled.flush();
-    }
-  }
-
-  async function deletePanelOrPiece(
-    sceneManifestId: string,
-    kind: 'panel' | 'piece',
-    itemId: string,
-  ): Promise<void> {
-    const sceneId = formatManifestId(sceneManifestId);
-    const scene = scenes.find((s) => s.manifestId === sceneId);
-    if (!scene || !scene.tabletopStateAddr) return;
-
-    const prefix = kind === 'panel' ? `panels.${itemId}` : `pieces.${itemId}`;
-    const throttleKey = `${scene.tabletopStateAddr}:${prefix}`;
-    panelThrottleMap.get(throttleKey)?.cancel();
-    panelThrottleMap.delete(throttleKey);
-
-    const curEntries = stateCache[scene.tabletopStateAddr]?.entries ?? {};
-    const baseKeys = kind === 'panel' ? panelDeleteKeys(itemId) : pieceDeleteKeys(itemId);
-    const extraKeys = Object.keys(curEntries).filter((k) => k.startsWith(`${prefix}.`));
-    const deleteKeys = [...new Set([...baseKeys, ...extraKeys])];
-    await mutateState(scene.tabletopStateAddr, {}, deleteKeys);
-  }
-
-  async function placeCharacterPiece(
-    sceneManifestId: string,
-    characterManifestId: string,
-    pos: Partial<Vec3> = {},
-    size: Partial<Vec2> = {},
-  ): Promise<string> {
-    const scene = scenes.find((s) => s.manifestId === formatManifestId(sceneManifestId));
-    if (!scene) throw new Error(`Scene ${sceneManifestId} not found`);
-    const pieceId = randomHex8();
-    await mutateState(
-      scene.tabletopStateAddr,
-      buildPieceEntries(pieceId, characterManifestId, {
-        locked: false,
-        size: { x: size.x ?? 128, y: size.y ?? 128 },
-        pos: { x: pos.x ?? 120, y: pos.y ?? 120, z: pos.z ?? 1 },
-      }),
-    );
-    return pieceId;
-  }
-
-  async function setBgi(sceneManifestId: string, bgi: BackgroundImage | null): Promise<void> {
-    const scene = scenes.find((s) => s.manifestId === formatManifestId(sceneManifestId));
-    if (!scene) throw new Error(`Scene ${sceneManifestId} not found`);
-
-    if (bgi === null) {
-      await mutateState(scene.tabletopStateAddr, {}, [
-        'bgi.mimetype',
-        'bgi.tin',
-        'bgi.size.x',
-        'bgi.size.y',
-      ]);
-      if (scene.manifestId === activeScene?.manifestId) {
-        applySceneMaterialYouIfNeeded({ bgi: undefined, bg: scene.bg });
-      }
-      if (scene.isLobby) {
-        syncRoomMeta(undefined, scene.bg?.tin ?? null);
-      }
-      return;
-    }
-
-    await mutateState(scene.tabletopStateAddr, {
-      'bgi.mimetype': bgi.mimetype,
-      'bgi.tin': bgi.tin,
-      'bgi.size.x': bgi.size.x,
-      'bgi.size.y': bgi.size.y,
-    });
-    if (scene.manifestId === activeScene?.manifestId) {
-      applySceneMaterialYouIfNeeded({ bgi, bg: scene.bg });
-    }
-    if (scene.isLobby) {
-      syncRoomMeta(undefined, bgi.tin);
-    }
-  }
-
-  async function setBg(sceneManifestId: string, bg: BackdropImage | null): Promise<void> {
-    const scene = scenes.find((s) => s.manifestId === formatManifestId(sceneManifestId));
-    if (!scene) throw new Error(`Scene ${sceneManifestId} not found`);
-
-    if (bg === null) {
-      await mutateState(scene.tabletopStateAddr, {}, ['bg.mimetype', 'bg.tin']);
-      if (scene.manifestId === activeScene?.manifestId) {
-        applySceneMaterialYouIfNeeded({ bgi: scene.bgi, bg: undefined });
-      }
-      if (scene.isLobby) {
-        syncRoomMeta(undefined, scene.bgi?.tin ?? null);
-      }
-      return;
-    }
-
-    await mutateState(scene.tabletopStateAddr, {
-      'bg.mimetype': bg.mimetype,
-      'bg.tin': bg.tin,
-    });
-    if (scene.manifestId === activeScene?.manifestId) {
-      applySceneMaterialYouIfNeeded({ bgi: scene.bgi, bg });
-    }
-    if (scene.isLobby && !scene.bgi) {
-      syncRoomMeta(undefined, bg.tin);
-    }
-  }
-
-  async function setBgm(sceneManifestId: string, bgms: BgmTrack[]): Promise<void> {
-    const scene = scenes.find((s) => s.manifestId === formatManifestId(sceneManifestId));
-    if (!scene) throw new Error(`Scene ${sceneManifestId} not found`);
-
-    const existingEntries = stateCache[scene.tabletopStateAddr]?.entries ?? {};
-    const deleteKeys = Object.keys(existingEntries).filter((k) => k.startsWith('bgms.'));
-    const setMap: Record<string, unknown> = {};
-    for (const track of bgms) {
-      setMap[`bgms.${track.id}.mimetype`] = track.mimetype;
-      setMap[`bgms.${track.id}.tin`] = track.tin;
-      if (track.name) setMap[`bgms.${track.id}.name`] = track.name;
-    }
-    const filteredDeletes = deleteKeys.filter((k) => !(k in setMap));
-    await mutateState(scene.tabletopStateAddr, setMap, filteredDeletes);
-  }
-
-  function flushTabletopThrottles(tabletopAddr: string): void {
-    const prefix = `${tabletopAddr}:`;
-    for (const [key, throttled] of panelThrottleMap.entries()) {
-      if (key.startsWith(prefix)) {
-        throttled.flush();
-      }
-    }
-  }
-
-  function cancelTabletopThrottles(tabletopAddr: string): void {
-    const prefix = `${tabletopAddr}:`;
-    for (const [key, throttled] of [...panelThrottleMap.entries()]) {
-      if (key.startsWith(prefix)) {
-        throttled.cancel();
-        panelThrottleMap.delete(key);
-      }
-    }
-  }
-
-  async function saveTabletopTemplate(
-    name?: string,
-    sourceSceneManifestId?: string,
-  ): Promise<string> {
-    const sourceScene = sourceSceneManifestId
-      ? scenes.find((s) => s.manifestId === formatManifestId(sourceSceneManifestId))
-      : activeScene;
-    if (!sourceScene || !sourceScene.tabletopStateAddr) {
-      throw new Error('Active scene tabletop is not available');
-    }
-    flushTabletopThrottles(sourceScene.tabletopStateAddr);
-
-    const trimmedInput = name?.trim() ?? '';
-    const resolvedName = trimmedInput || '新しいテンプレート';
-    const creatorUid = currentUserId ? currentUserId.toLowerCase() : null;
-    const ownerUsers: Record<string, number> = creatorUid ? { [creatorUid]: PERM_ALL } : {};
-
-    const manifestBody = serializeManifestBody({
-      meta: {
-        scheme: SCHEME_TEMPLATE,
-        auth: { default: PERM_READ_WRITE, users: { ...ownerUsers } },
-      },
-      states: [
-        {
-          binding: BINDING_SCENE_TABLETOP,
-          ptr: 1,
-          auth: { default: PERM_READ_WRITE, users: { ...ownerUsers } },
-        },
-      ],
-    });
-
-    const { manifest_id } = await api.newManifest(roomId, manifestBody);
-    const newId = formatManifestId(manifest_id);
-    const tplTabletopAddr = formatAddress64(newId, 1);
-
-    const srcEntries = stateCache[sourceScene.tabletopStateAddr]?.entries ?? {};
-    const initialSet: Record<string, unknown> = {
-      ...decodeEntriesForMutate(extractTabletopDataEntries(srcEntries)),
-      name: resolvedName,
-    };
-    await api.mutateState(roomId, tplTabletopAddr, initialSet);
-    await reloadManifests();
-    return newId;
-  }
-
-  async function overwriteTabletopTemplate(
-    templateManifestId: string,
-    sourceSceneManifestId?: string,
-  ): Promise<void> {
-    const tplId = formatManifestId(templateManifestId);
-    const tpl = templates.find((t) => t.manifestId === tplId);
-    if (!tpl || !tpl.tabletopStateAddr) {
-      throw new Error(`Template ${templateManifestId} not found`);
-    }
-    const sourceScene = sourceSceneManifestId
-      ? scenes.find((s) => s.manifestId === formatManifestId(sourceSceneManifestId))
-      : activeScene;
-    if (!sourceScene || !sourceScene.tabletopStateAddr) {
-      throw new Error('Active scene tabletop is not available');
-    }
-    flushTabletopThrottles(sourceScene.tabletopStateAddr);
-
-    const tplEntries = stateCache[tpl.tabletopStateAddr]?.entries ?? {};
-    const srcEntries = stateCache[sourceScene.tabletopStateAddr]?.entries ?? {};
-    const { set, deleteKeys } = buildTabletopReplaceDiff(tplEntries, srcEntries);
-    if (Object.keys(set).length > 0 || deleteKeys.length > 0) {
-      await mutateState(tpl.tabletopStateAddr, decodeEntriesForMutate(set), deleteKeys);
-    }
-  }
-
-  async function applyTabletopTemplate(
-    templateManifestId: string,
-    targetSceneManifestId?: string,
-  ): Promise<void> {
-    const tplId = formatManifestId(templateManifestId);
-    const tpl = templates.find((t) => t.manifestId === tplId);
-    if (!tpl || !tpl.tabletopStateAddr) {
-      throw new Error(`Template ${templateManifestId} not found`);
-    }
-    const targetScene = targetSceneManifestId
-      ? scenes.find((s) => s.manifestId === formatManifestId(targetSceneManifestId))
-      : activeScene;
-    if (!targetScene || !targetScene.tabletopStateAddr) {
-      throw new Error('Active scene tabletop is not available');
-    }
-
-    cancelTabletopThrottles(targetScene.tabletopStateAddr);
-    const targetEntries = stateCache[targetScene.tabletopStateAddr]?.entries ?? {};
-    const tplEntries = stateCache[tpl.tabletopStateAddr]?.entries ?? {};
-    const { set, deleteKeys } = buildTabletopReplaceDiff(targetEntries, tplEntries);
-    if (Object.keys(set).length > 0 || deleteKeys.length > 0) {
-      await mutateState(targetScene.tabletopStateAddr, decodeEntriesForMutate(set), deleteKeys);
-    }
-
-    if (targetScene.manifestId === activeScene?.manifestId) {
-      applySceneMaterialYouIfNeeded(tpl);
-    }
-    if (targetScene.isLobby) {
-      syncRoomMeta(undefined, tpl.bgi?.tin ?? tpl.bg?.tin ?? null);
-    }
-  }
-
-  async function deleteTabletopTemplate(templateManifestId: string): Promise<void> {
-    await tombstoneManifest(templateManifestId);
-    await reloadManifests();
-  }
-
-  async function renameTabletopTemplate(
-    templateManifestId: string,
-    nextName: string,
-  ): Promise<void> {
-    const tplId = formatManifestId(templateManifestId);
-    const trimmed = nextName.trim();
-    if (!trimmed) return;
-    const tpl = templates.find((t) => t.manifestId === tplId);
-    if (!tpl || !tpl.tabletopStateAddr) {
-      throw new Error(`Template ${templateManifestId} not found`);
-    }
-    if (tpl.name === trimmed) return;
-    await mutateState(tpl.tabletopStateAddr, { name: trimmed }, []);
-  }
-
-  async function setRoomJargonExtensions(extensions: string[]): Promise<void> {
-    if (!lobbyRoomDataAddr) throw new Error('Lobby roomdata state is not declared');
-    const seen = new Set<string>();
-    const normalized: string[] = [];
-    for (const entry of extensions) {
-      const trimmed = entry.trim();
-      if (trimmed && !seen.has(trimmed)) {
-        seen.add(trimmed);
-        normalized.push(trimmed);
-      }
-    }
-    await mutateState(lobbyRoomDataAddr, { extensions: normalized });
-  }
-
-  async function exportLog(
-    options: ExportLogOptions = {},
-  ): Promise<{ filename: string; mimeType: string; content: string }> {
-    return exportRoomOrSceneLog(
-      {
-        roomId,
-        roomName,
-        api,
-        scenes,
-        activeScene,
-        globalTabs,
-        characters,
-        catchupChannel,
-      },
-      options,
-    );
-  }
 
   return {
+    // Session, auth & room metadata
     get roomId() {
-      return roomId;
+      return session.roomId;
     },
     get loading() {
-      return loading;
+      return session.loading;
     },
     get sceneLoading() {
-      return sceneLoading;
+      return channelsStore.sceneLoading;
     },
     get error() {
-      return error;
+      return session.error;
     },
     get currentUser() {
-      return currentUser;
+      return session.currentUser;
     },
     get currentUserId() {
-      return currentUserId;
-    },
-    get manifests() {
-      return manifests;
-    },
-    get rootManifest() {
-      return rootManifest;
-    },
-    get roomName() {
-      return roomName;
-    },
-    get activeJargonExtensions() {
-      return activeJargonExtensions;
-    },
-    get scenes() {
-      return scenes;
-    },
-    get activeSceneId() {
-      return activeSceneId;
-    },
-    get activeScene() {
-      return activeScene;
-    },
-    get templates() {
-      return templates;
-    },
-    get characters() {
-      return characters;
-    },
-    get ownedCharacters() {
-      return ownedCharacters;
-    },
-    get globalTabs() {
-      return globalTabs;
-    },
-    get activeTabAddr() {
-      return activeTabAddr;
-    },
-    get activeTabMessages() {
-      return activeTabMessages;
-    },
-    get userProfiles() {
-      return userProfiles;
-    },
-    get roomMemberUserIds() {
-      return roomMemberUserIds;
-    },
-    get roomMembers() {
-      return roomMembers;
-    },
-    get roomMembersLoaded() {
-      return roomMembersLoaded;
-    },
-    get activeRoomMemberUserIds() {
-      return activeRoomMemberUserIds;
-    },
-    get activeBgms() {
-      return activeBgms;
-    },
-    get activeBgi() {
-      return activeBgi;
-    },
-    get activeBg() {
-      return activeBg;
+      return session.currentUserId;
     },
     get canUseAssets() {
-      return canUseAssets;
+      return session.canUseAssets;
+    },
+    get manifests() {
+      return session.manifests;
+    },
+    get rootManifest() {
+      return session.rootManifest;
+    },
+    get roomName() {
+      return session.roomName;
+    },
+    get activeJargonExtensions() {
+      return session.activeJargonExtensions;
+    },
+    get canReadRoom() {
+      return session.canReadRoom;
     },
     get canWriteRoom() {
-      return canWriteRoom;
-    },
-    get canWriteTabletop() {
-      return canWriteTabletop;
-    },
-    get canCreateLocalTab() {
-      return canCreateLocalTab;
-    },
-    get canCreateGlobalTab() {
-      return canCreateGlobalTab;
-    },
-    get canSplitScene() {
-      return canSplitScene;
+      return session.canWriteRoom;
     },
     get isRoomOwner() {
-      return isRoomOwner;
+      return session.isRoomOwner;
     },
     get effectiveRole() {
-      return effectiveRole;
+      return session.effectiveRole;
     },
-    canOwnManifest,
-    isExplicitCharacterOwner,
-    canEditCharacter,
-    canDeleteCharacter,
-    initialize,
-    dispose,
-    setActiveScene,
-    setActiveTab,
-    catchupChannel,
-    refreshRoomMembers,
-    resolveUserProfiles,
-    rememberUserProfile,
-    sendMessage,
-    editMessage,
-    deleteMessage,
-    mutateState,
-    createScene,
-    renameScene,
-    splitScenes,
-    createCharacter,
-    updateCharacter,
-    importCcfoliaCharacter,
-    updateCharacterStatus,
-    deleteCharacter,
-    transferCharacterOwnership,
-    updateRoomAuth,
-    updateSceneAuth,
-    setUserRole,
-    createTab,
-    addPanel,
-    updatePanelOrPiece,
-    deletePanelOrPiece,
-    placeCharacterPiece,
-    setBgi,
-    setBg,
-    setBgm,
-    saveTabletopTemplate,
-    overwriteTabletopTemplate,
-    applyTabletopTemplate,
-    renameTabletopTemplate,
-    deleteTabletopTemplate,
-    setRoomJargonExtensions,
-    exportLog,
+    get rAuthTable() {
+      return session.rAuthTable;
+    },
+    get postmaskTable() {
+      return session.postmaskTable;
+    },
+    get userProfiles() {
+      return session.userProfiles;
+    },
+    get roomMembers() {
+      return session.roomMembers;
+    },
+    get roomMembersLoaded() {
+      return session.roomMembersLoaded;
+    },
+    get roomMemberUserIds() {
+      return session.roomMemberUserIds;
+    },
+    get activeRoomMemberUserIds() {
+      return session.activeRoomMemberUserIds;
+    },
+
+    // Scenes
+    get scenes() {
+      return scenesStore.scenes;
+    },
+    get lobbyScene() {
+      return scenesStore.lobbyScene;
+    },
+    get activeSceneId() {
+      return scenesStore.activeSceneId;
+    },
+    get activeScene() {
+      return scenesStore.activeScene;
+    },
+    get activeBgms() {
+      return scenesStore.activeBgms;
+    },
+    get activeBgi() {
+      return scenesStore.activeBgi;
+    },
+    get activeBg() {
+      return scenesStore.activeBg;
+    },
+    get canWriteTabletop() {
+      return scenesStore.canWriteTabletop;
+    },
+    get canCreateLocalTab() {
+      return scenesStore.canCreateLocalTab;
+    },
+    get canCreateGlobalTab() {
+      return scenesStore.canCreateGlobalTab;
+    },
+    get canSplitScene() {
+      return scenesStore.canSplitScene;
+    },
+
+    // Tabletop & templates
+    get templates() {
+      return tabletopStore.templates;
+    },
+
+    // Characters
+    get characters() {
+      return charactersStore.characters;
+    },
+    get ownedCharacters() {
+      return charactersStore.ownedCharacters;
+    },
+
+    // Channels & logs
+    get globalTabs() {
+      return channelsStore.globalTabs;
+    },
+    get activeTabAddr() {
+      return channelsStore.activeTabAddr;
+    },
+    get activeTabMessages() {
+      return channelsStore.activeTabMessages;
+    },
+
+    // Lifecycle & Lazy Load triggers
+    initialize: session.initialize,
+    dispose: session.dispose,
+    resyncAfterResume: session.resyncAfterResume,
+    reloadManifests: session.reloadManifests,
+    refreshState: session.refreshState,
+    ensureStatesLoaded: session.ensureStatesLoaded,
+    ensureSceneTabletopsLoaded: scenesStore.ensureSceneTabletopsLoaded,
+    ensureTemplatesLoaded: tabletopStore.ensureTemplatesLoaded,
+    ensureAllCharactersLoaded: charactersStore.ensureAllCharactersLoaded,
+    ensureCharacterLoaded: charactersStore.ensureCharacterLoaded,
+    refreshRoomMembers: session.refreshRoomMembers,
+    resolveUserProfiles: session.resolveUserProfiles,
+    rememberUserProfile: session.rememberUserProfile,
+
+    // Auth helpers
+    canOwnManifest: session.canOwnManifest,
+    canWriteState: session.canWriteState,
+    isExplicitCharacterOwner: charactersStore.isExplicitCharacterOwner,
+    canEditCharacter: charactersStore.canEditCharacter,
+    canDeleteCharacter: charactersStore.canDeleteCharacter,
+
+    // Channel actions
+    catchupChannel: channelsStore.catchupChannel,
+    setActiveTab: channelsStore.setActiveTab,
+    sendMessage: channelsStore.sendMessage,
+    editMessage: channelsStore.editMessage,
+    deleteMessage: channelsStore.deleteMessage,
+    createTab: channelsStore.createTab,
+    exportLog: channelsStore.exportLog,
+
+    // Scene actions
+    setActiveScene: scenesStore.setActiveScene,
+    createScene: scenesStore.createScene,
+    splitScenes: scenesStore.splitScenes,
+    renameScene: scenesStore.renameScene,
+    updateSceneAuth: scenesStore.updateSceneAuth,
+    setBgi: scenesStore.setBgi,
+    setBg: scenesStore.setBg,
+    setBgm: scenesStore.setBgm,
+
+    // Character actions
+    createCharacter: charactersStore.createCharacter,
+    updateCharacter: charactersStore.updateCharacter,
+    importCcfoliaCharacter: charactersStore.importCcfoliaCharacter,
+    updateCharacterStatus: charactersStore.updateCharacterStatus,
+    deleteCharacter: charactersStore.deleteCharacter,
+    transferCharacterOwnership: charactersStore.transferCharacterOwnership,
+
+    // Room settings actions
+    mutateState: session.mutateState,
+    updateRoomAuth: session.updateRoomAuth,
+    setUserRole: session.setUserRole,
+    setRoomJargonExtensions: session.setRoomJargonExtensions,
+
+    // Tabletop & template actions
+    addPanel: tabletopStore.addPanel,
+    updatePanelOrPiece: tabletopStore.updatePanelOrPiece,
+    deletePanelOrPiece: tabletopStore.deletePanelOrPiece,
+    placeCharacterPiece: tabletopStore.placeCharacterPiece,
+    saveTabletopTemplate: tabletopStore.saveTabletopTemplate,
+    overwriteTabletopTemplate: tabletopStore.overwriteTabletopTemplate,
+    applyTabletopTemplate: tabletopStore.applyTabletopTemplate,
+    deleteTabletopTemplate: tabletopStore.deleteTabletopTemplate,
+    renameTabletopTemplate: tabletopStore.renameTabletopTemplate,
   };
 }
 

@@ -974,6 +974,11 @@ default = 0b0000
 
     expect(store.roomName).toBe('テスト卓');
     expect(store.effectiveRole).toBe('gm');
+    // Lazy State Load: inactive scene 00000001 is not eagerly fetched on lobby load
+    expect(store.scenes.map((s) => s.name)).toEqual(['', '']);
+
+    // Switching to scene 00000001 lazily loads its tabletop + placed character's profile & status
+    await store.setActiveScene('00000001');
     expect(store.scenes.map((s) => s.name)).toEqual(['', '導入シーン']);
     expect(store.scenes[1].userIds).toEqual([plUid]);
     expect(store.roomMemberUserIds).toEqual(expect.arrayContaining([gmUid, plUid]));
@@ -982,16 +987,36 @@ default = 0b0000
     expect(store.characters[0].ownerUserIds).toEqual([plUid]);
     expect(store.characters[0].initiative).toBe(14);
     expect(store.characters[0].statuses[0]).toEqual({ label: 'HP', value: 10, max: 12 });
-
-    await store.setActiveScene('00000001');
     expect(getScenePieceCharacterIds(store.activeScene)).toEqual(['00000002']);
     expect(store.activeTabMessages).toHaveLength(2);
     expect(store.activeTabMessages[0].edited).toBe(true);
     expect(store.activeTabMessages[0].content).toBe('Edited!');
     expect(store.activeTabMessages[1].deleted).toBe(true);
 
-    // SSE state_delta with matching incrn & seq + 1 updates character HP cleanly
+    // SSE member_presence updates activeRoomMemberUserIds in real time
     const dispatch = sseListeners.get('__dispatch')!;
+    dispatch(
+      new MessageEvent('member_presence', {
+        data: JSON.stringify({
+          type: 'member_presence',
+          user_id: plUid,
+          active: true,
+        }),
+      }),
+    );
+    expect(store.activeRoomMemberUserIds).toContain(plUid);
+    dispatch(
+      new MessageEvent('member_presence', {
+        data: JSON.stringify({
+          type: 'member_presence',
+          user_id: plUid,
+          active: false,
+        }),
+      }),
+    );
+    expect(store.activeRoomMemberUserIds).not.toContain(plUid);
+
+    // SSE state_delta with matching incrn & seq + 1 updates character HP cleanly
     dispatch(
       new MessageEvent('state_delta', {
         data: JSON.stringify({

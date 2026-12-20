@@ -11,18 +11,13 @@
 <script lang="ts">
   import {
     Button,
-    Card,
     Dialog,
     Divider,
-    IconButton,
     LinearProgress,
-    Switch,
-    TextField,
   } from "noph-ui";
   import { Icon } from "noph-ui/icons";
   import type { AlhalteApi } from "../../lib/api";
   import { convertCcfoliaCharacter } from "../../lib/orfevre";
-  import { resolveAssetUrl } from "../../lib/resolvers";
   import { BINDING_CHARACTER_STATUS } from "../../lib/roomAuth";
   import type { RoomStore } from "../../lib/roomStore.svelte";
   import type {
@@ -32,7 +27,15 @@
     CharacterView,
   } from "../../lib/types";
   import AssetPickerModal from "./AssetPickerModal.svelte";
-  import CharacterTransferMenu from "./CharacterTransferMenu.svelte";
+  import CharacterAccessSection from "./CharacterAccessSection.svelte";
+  import CharacterPaletteSection, {
+    type EditableEmotionRow,
+  } from "./CharacterPaletteSection.svelte";
+  import CharacterProfileSection from "./CharacterProfileSection.svelte";
+  import CharacterStatusSection, {
+    type EditableParamRow,
+    type EditableStatusRow,
+  } from "./CharacterStatusSection.svelte";
 
   interface Props {
     open?: boolean;
@@ -42,25 +45,6 @@
     onSave?: (payload: CharacterEditSavePayload) => void | Promise<void>;
     onDelete?: (character: CharacterView) => void | Promise<void>;
     onCancel?: () => void;
-  }
-
-  interface EditableStatusRow {
-    id: number;
-    label: string;
-    value: string | number | null;
-    max: string | number | null;
-  }
-
-  interface EditableParamRow {
-    id: number;
-    label: string;
-    value: string | number | null;
-  }
-
-  interface EditableEmotionRow {
-    id: number;
-    label: string;
-    icon: string;
   }
 
   const trimStr = (v: unknown): string => String(v ?? "").trim();
@@ -451,358 +435,50 @@
       </div>
     {/if}
 
-    <!-- Hero 2-column profile layout (sketch right) -->
-    <div class="hero-profile-grid">
-      <!-- Left: Tall standing picture picker -->
-      <div class="standing-picker-wrap">
-        <Card
-          variant="outlined"
-          class="standing-picture-card alht-media-card"
-          aria-label="立ち絵を選択"
-          onclick={() => {
-            if (!busy && canUseAssets) openAssetPicker({ kind: "picture" });
-          }}
-        >
-          {#if pictureUrl}
-            <img
-              class="standing-preview-img"
-              src={pictureUrl}
-              alt="立ち絵プレビュー"
-            />
-          {:else}
-            <div class="standing-placeholder">
-              <Icon>person</Icon>
-              <span>立ち絵を選択</span>
-            </div>
-          {/if}
-        </Card>
-        {#if picture}
-          <button
-            type="button"
-            class="corner-clear-badge"
-            aria-label="立ち絵を削除"
-            disabled={busy}
-            onclick={(e) => {
-              e.stopPropagation();
-              picture = "";
-            }}
-          >
-            <Icon>close</Icon>
-          </button>
-        {/if}
-      </div>
-
-      <!-- Right: Name + Icon, Ref URL, Hide Status, Initiative, ccfolia import -->
-      <div class="hero-fields-col">
-        <div class="name-icon-row">
-          <div class="name-field-wrap">
-            <TextField
-              label="キャラ名"
-              variant="outlined"
-              bind:value={name}
-              required
-              disabled={busy}
-            />
-          </div>
-          <div class="icon-picker-wrap">
-            <Card
-              variant="outlined"
-              class="icon-image-picker-card alht-media-card"
-              aria-label="アイコン画像を選択"
-              onclick={() => {
-                if (!busy && canUseAssets) openAssetPicker({ kind: "icon" });
-              }}
-            >
-              {@const iconUrl = resolveAssetUrl(icon, api)}
-              {#if iconUrl}
-                <img
-                  class="icon-picker-img"
-                  src={iconUrl}
-                  alt="キャラクターアイコン"
-                />
-              {:else}
-                <div class="picker-placeholder">
-                  <span>アイコン</span>
-                </div>
-              {/if}
-            </Card>
-            {#if icon}
-              <button
-                type="button"
-                class="corner-clear-badge"
-                aria-label="アイコンを削除"
-                disabled={busy}
-                onclick={(e) => {
-                  e.stopPropagation();
-                  icon = "";
-                }}
-              >
-                <Icon>close</Icon>
-              </button>
-            {/if}
-          </div>
-        </div>
-
-        <TextField
-          label="参照URL"
-          type="url"
-          variant="outlined"
-          bind:value={refUrl}
-          placeholder="https://..."
-          disabled={busy}
-        />
-
-        <div class="hero-inline-row">
-          <span class="hero-row-label">ステータスを秘匿</span>
-          <Switch
-            bind:selected={hideStatus}
-            icons="both"
-            aria-label="ステータスを秘匿"
-            disabled={busy || (isEditMode && !canManageOwnership)}
-          />
-        </div>
-
-        <div class="hero-inline-row">
-          <span class="hero-row-label">イニシアチブ</span>
-          <div class="initiative-field-wrap">
-            <TextField
-              aria-label="イニシアチブ"
-              type="number"
-              variant="outlined"
-              bind:value={initiativeInput}
-              disabled={busy}
-            />
-          </div>
-        </div>
-
-        <div class="ccfolia-row">
-          {#if ccfoliaStatus}
-            <span class="ccfolia-ok">{ccfoliaStatus}</span>
-          {/if}
-          <Button
-            type="button"
-            variant="tonal"
-            size="s"
-            disabled={busy}
-            onclick={handleImportFromClipboard}
-          >
-            ccfolia駒取り込み
-          </Button>
-        </div>
-      </div>
-    </div>
-
-    {#if showCcfoliaPaste}
-      <div class="ccfolia-paste-panel">
-        <TextField
-          type="textarea"
-          label="ccfolia 駒 JSON"
-          variant="outlined"
-          minLines={3}
-          maxLines={6}
-          bind:value={ccfoliaJsonText}
-          placeholder={'{"kind":"character","data":{"name":"..."}}'}
-        />
-        <div class="paste-confirm-row">
-          <Button
-            type="button"
-            variant="text"
-            size="s"
-            onclick={() => (showCcfoliaPaste = false)}
-          >
-            閉じる
-          </Button>
-          <Button
-            type="button"
-            variant="filled"
-            size="s"
-            disabled={!ccfoliaJsonText.trim()}
-            onclick={() => applyCcfoliaJson(ccfoliaJsonText)}
-          >
-            JSON から取り込む
-          </Button>
-        </div>
-      </div>
-    {/if}
-
-    <!-- Memo -->
-    <TextField
-      label="メモ"
-      type="textarea"
-      variant="outlined"
-      minLines={3}
-      maxLines={6}
-      bind:value={memo}
-      disabled={busy}
+    <CharacterProfileSection
+      {api}
+      {busy}
+      {canUseAssets}
+      {isEditMode}
+      {canManageOwnership}
+      bind:name
+      bind:picture
+      bind:icon
+      bind:refUrl
+      bind:hideStatus
+      bind:initiativeInput
+      bind:memo
+      {ccfoliaStatus}
+      bind:showCcfoliaPaste
+      bind:ccfoliaJsonText
+      onPickPicture={() => openAssetPicker({ kind: "picture" })}
+      onPickIcon={() => openAssetPicker({ kind: "icon" })}
+      onImportClipboard={handleImportFromClipboard}
+      onApplyCcfoliaJson={applyCcfoliaJson}
     />
 
     <Divider />
 
-    <!-- Status, Parameters, Emotions & Chat Palette -->
     <section class="form-section">
-      <!-- Dynamic Status Rows -->
-      <div class="dynamic-group">
-        <div class="dynamic-group-header">
-          <span class="field-label">ステータス</span>
-          <Button
-            type="button"
-            variant="tonal"
-            size="s"
-            disabled={busy}
-            onclick={addStatusRow}
-          >
-            {#snippet start()}<Icon>add</Icon>{/snippet}
-            ステータス追加
-          </Button>
-        </div>
+      <CharacterStatusSection
+        {busy}
+        bind:statusRows
+        bind:paramRows
+        onAddStatusRow={addStatusRow}
+        onRemoveStatusRow={removeStatusRow}
+        onAddParamRow={addParamRow}
+        onRemoveParamRow={removeParamRow}
+      />
 
-        {#each statusRows as row (row.id)}
-          <div class="dynamic-row status-row">
-            <TextField
-              label="項目名"
-              variant="outlined"
-              bind:value={row.label}
-              disabled={busy}
-            />
-            <TextField
-              label="現在値"
-              type="number"
-              variant="outlined"
-              bind:value={row.value}
-              disabled={busy}
-            />
-            <TextField
-              label="最大値"
-              type="number"
-              variant="outlined"
-              bind:value={row.max}
-              disabled={busy}
-            />
-            <IconButton
-              type="button"
-              variant="text"
-              aria-label="ステータス行を削除"
-              disabled={busy}
-              onclick={() => removeStatusRow(row.id)}
-            >
-              <Icon>delete</Icon>
-            </IconButton>
-          </div>
-        {/each}
-      </div>
-
-      <!-- Dynamic Parameter Rows -->
-      <div class="dynamic-group">
-        <div class="dynamic-group-header">
-          <span class="field-label">パラメータ</span>
-          <Button
-            type="button"
-            variant="tonal"
-            size="s"
-            disabled={busy}
-            onclick={addParamRow}
-          >
-            {#snippet start()}<Icon>add</Icon>{/snippet}
-            パラメータ追加
-          </Button>
-        </div>
-
-        {#each paramRows as row (row.id)}
-          <div class="dynamic-row param-row">
-            <TextField
-              label="パラメータ名"
-              variant="outlined"
-              bind:value={row.label}
-              disabled={busy}
-            />
-            <TextField
-              label="値"
-              variant="outlined"
-              bind:value={row.value}
-              disabled={busy}
-            />
-            <IconButton
-              type="button"
-              variant="text"
-              aria-label="パラメータ行を削除"
-              disabled={busy}
-              onclick={() => removeParamRow(row.id)}
-            >
-              <Icon>delete</Icon>
-            </IconButton>
-          </div>
-        {/each}
-      </div>
-
-      <!-- Dynamic Emotions Rows -->
-      <div class="dynamic-group">
-        <div class="dynamic-group-header">
-          <span class="field-label">表情差分</span>
-          <Button
-            type="button"
-            variant="tonal"
-            size="s"
-            disabled={busy}
-            onclick={addEmotionRow}
-          >
-            {#snippet start()}<Icon>add</Icon>{/snippet}
-            表情追加
-          </Button>
-        </div>
-
-        {#each emotionRows as row (row.id)}
-          {@const emotionUrl = resolveAssetUrl(row.icon, api)}
-          <div class="dynamic-row emotion-row">
-            <TextField
-              label="表情名"
-              variant="outlined"
-              bind:value={row.label}
-              disabled={busy}
-            />
-            <div class="emotion-tin-cell">
-              {#if emotionUrl}
-                <img
-                  class="emotion-preview-img"
-                  src={emotionUrl}
-                  alt={row.label || "表情アイコン"}
-                />
-              {/if}
-              {#if canUseAssets}
-                <Button
-                  type="button"
-                  variant="outlined"
-                  size="s"
-                  disabled={busy}
-                  onclick={() =>
-                    openAssetPicker({ kind: "emotion", rowId: row.id })}
-                >
-                  {#snippet start()}<Icon>face</Icon>{/snippet}
-                  画像選択
-                </Button>
-              {/if}
-            </div>
-            <IconButton
-              type="button"
-              variant="text"
-              aria-label="表情行を削除"
-              disabled={busy}
-              onclick={() => removeEmotionRow(row.id)}
-            >
-              <Icon>delete</Icon>
-            </IconButton>
-          </div>
-        {/each}
-      </div>
-
-      <!-- Chat Palette -->
-      <TextField
-        label="チャットパレット"
-        type="textarea"
-        variant="outlined"
-        minLines={3}
-        maxLines={8}
-        bind:value={chatPaletteText}
-        disabled={busy}
+      <CharacterPaletteSection
+        {api}
+        {busy}
+        {canUseAssets}
+        bind:emotionRows
+        bind:chatPaletteText
+        onAddEmotionRow={addEmotionRow}
+        onRemoveEmotionRow={removeEmotionRow}
+        onPickEmotionAsset={(rowId) => openAssetPicker({ kind: "emotion", rowId })}
       />
     </section>
   </div>
@@ -854,17 +530,19 @@
     </Button>
   {/snippet}
 
-  {#if store && canManageOwnership && character}
-    <CharacterTransferMenu
-      bind:open={transferMenuOpen}
-      anchor={transferAnchorEl}
-      portrait={false}
-      placement="top-start"
+  {#if canManageOwnership && character}
+    <CharacterAccessSection
       {store}
       {api}
       {character}
+      {busy}
+      bind:deleteConfirmOpen
+      bind:transferMenuOpen
+      bind:transferAnchorEl
+      onConfirmDelete={handleConfirmDelete}
       onTransferred={(_targetName, targetUid) => {
         if (
+          store &&
           !store.isRoomOwner &&
           store.currentUserId &&
           store.currentUserId.toLowerCase() !== targetUid.toLowerCase()
@@ -878,35 +556,6 @@
       }}
     />
   {/if}
-</Dialog>
-
-<Dialog
-  bind:open={deleteConfirmOpen}
-  headline="キャラクターを削除"
-  supportingText={character ? `"${character.name}" を削除しますか？` : ""}
->
-  {#snippet icon()}
-    <Icon class="char-delete-dialog-icon">delete</Icon>
-  {/snippet}
-  {#snippet actions()}
-    <Button
-      type="button"
-      variant="text"
-      disabled={busy}
-      onclick={() => (deleteConfirmOpen = false)}
-    >
-      キャンセル
-    </Button>
-    <Button
-      type="button"
-      variant="filled"
-      class="alht-destructive-btn"
-      disabled={busy}
-      onclick={handleConfirmDelete}
-    >
-      削除
-    </Button>
-  {/snippet}
 </Dialog>
 
 <AssetPickerModal
@@ -963,240 +612,9 @@
     box-sizing: border-box;
   }
 
-  .hero-profile-grid {
-    display: grid;
-    grid-template-columns: minmax(7.5rem, 11rem) minmax(0, 1fr);
-    gap: 1rem;
-    align-items: stretch;
-    min-width: 0;
-  }
-
-  .standing-picker-wrap {
-    position: relative;
-    display: flex;
-    min-width: 0;
-  }
-
-  :global(.standing-picture-card) {
-    width: 100%;
-    height: 100%;
-    min-height: 14rem;
-    border-radius: var(--np-shape-corner-large, 16px);
-    --np-outlined-card-container-shape: var(--np-shape-corner-large, 16px);
-  }
-
-  .standing-preview-img {
-    width: 100%;
-    height: 100%;
-    max-height: 18rem;
-    object-fit: contain;
-    display: block;
-  }
-
-  .standing-placeholder {
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    justify-content: center;
-    gap: 0.375rem;
-    padding: 0.75rem;
-    color: var(--np-color-on-surface-variant);
-    font-size: 0.75rem;
-    font-weight: 500;
-    text-align: center;
-  }
-
-  .corner-clear-badge:disabled {
-    opacity: 0.5;
-    cursor: default;
-  }
-
-  .hero-fields-col {
-    display: flex;
-    flex-direction: column;
-    gap: 0.75rem;
-    min-width: 0;
-  }
-
-  .name-icon-row {
-    display: flex;
-    align-items: stretch;
-    gap: 0.625rem;
-    min-width: 0;
-  }
-
-  .name-field-wrap {
-    flex: 1 1 auto;
-    min-width: 0;
-  }
-
-  .icon-picker-wrap {
-    position: relative;
-    flex: none;
-    align-self: center;
-    width: 3.5rem;
-    height: 3.5rem;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-  }
-
-  :global(.icon-image-picker-card) {
-    width: 3.5rem;
-    height: 3.5rem;
-    border-radius: var(--np-shape-corner-medium);
-  }
-
-  .icon-picker-img {
-    width: 3.5rem;
-    height: 3.5rem;
-    object-fit: cover;
-    object-position: center top;
-    transition: transform var(--np-motion-expressive-fast-spatial, 200ms ease);
-  }
-
-  :global(.icon-image-picker-card:hover) .icon-picker-img {
-    transform: scale(1.08);
-  }
-
-  .picker-placeholder {
-    width: 100%;
-    height: 100%;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    color: var(--np-color-on-surface-variant);
-    font-size: 0.6875rem;
-    font-weight: 500;
-    text-align: center;
-    line-height: 1.15;
-    padding: 0.25rem;
-    box-sizing: border-box;
-  }
-
-  .hero-inline-row {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 0.75rem;
-    min-width: 0;
-  }
-
-  .hero-row-label {
-    font-size: 0.9375rem;
-    font-weight: 500;
-    color: var(--np-color-on-surface);
-  }
-
-  .initiative-field-wrap {
-    width: 6.5rem;
-    flex: none;
-  }
-
-  .ccfolia-row {
-    display: flex;
-    align-items: center;
-    justify-content: flex-end;
-    gap: 0.5rem;
-    flex-wrap: wrap;
-    margin-top: auto;
-  }
-
-  .ccfolia-ok {
-    font-size: 0.75rem;
-    color: var(--np-color-primary);
-    font-weight: 500;
-    margin-inline-end: auto;
-  }
-
-  .ccfolia-paste-panel {
-    display: flex;
-    flex-direction: column;
-    gap: 0.5rem;
-    padding: 0.75rem;
-    border-radius: var(--np-shape-corner-medium);
-    background: var(--np-color-surface-container-low);
-  }
-
-  .paste-confirm-row {
-    display: flex;
-    justify-content: flex-end;
-    gap: 0.5rem;
-  }
-
   .form-section {
     display: flex;
     flex-direction: column;
     gap: 0.875rem;
-  }
-
-  .field-label {
-    font-size: 0.8125rem;
-    font-weight: 600;
-    color: var(--np-color-on-surface-variant);
-  }
-
-  .dynamic-group {
-    display: flex;
-    flex-direction: column;
-    gap: 0.5rem;
-    min-width: 0;
-  }
-
-  .dynamic-group-header {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 0.5rem;
-  }
-
-  .dynamic-row {
-    display: grid;
-    gap: 0.5rem;
-    align-items: center;
-    min-width: 0;
-  }
-
-  .status-row {
-    grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr) minmax(0, 1fr) auto;
-  }
-
-  .param-row {
-    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto;
-  }
-
-  .emotion-row {
-    grid-template-columns: minmax(0, 1fr) auto auto;
-  }
-
-  .emotion-tin-cell {
-    display: flex;
-    align-items: center;
-    gap: 0.5rem;
-  }
-
-  .emotion-preview-img {
-    width: 2.25rem;
-    height: 2.25rem;
-    border-radius: var(--np-shape-corner-full);
-    object-fit: cover;
-  }
-
-  @media (width < 600px) {
-    .hero-profile-grid {
-      grid-template-columns: 1fr;
-    }
-    :global(.standing-picture-card) {
-      min-height: 9rem;
-      max-height: 12rem;
-    }
-    .standing-preview-img {
-      max-height: 11rem;
-    }
-    .status-row,
-    .param-row,
-    .emotion-row {
-      grid-template-columns: 1fr;
-    }
   }
 </style>

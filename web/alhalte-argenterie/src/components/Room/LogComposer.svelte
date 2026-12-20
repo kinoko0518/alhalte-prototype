@@ -1,6 +1,6 @@
 <script lang="ts">
   import { tick } from 'svelte';
-  import { Button, Divider, IconButton, InputChip, List, ListItem, MenuItem, TextField } from 'noph-ui';
+  import { Button, IconButton, InputChip, MenuItem, TextField } from 'noph-ui';
   import { Icon } from 'noph-ui/icons';
   import AdaptiveMenu from '../ui/AdaptiveMenu.svelte';
   import EntityAvatar from '../ui/EntityAvatar.svelte';
@@ -9,7 +9,9 @@
     resolveCharacterIconUrl,
     resolveUserDisplayName,
   } from '../../lib/resolvers';
+  import ComposerSuggestions from './ComposerSuggestions.svelte';
   import { parseAttachment } from './LogMessageItem.svelte';
+  import SpeakerSelector from './SpeakerSelector.svelte';
   import type { CharacterView, ChatMessage, MessageAttachment, UserProfile } from '../../lib/types';
   import type { LogPanelSendPayload } from './LogPanel.svelte';
 
@@ -547,47 +549,18 @@
   onfocusin={handleComposerFocusIn}
   onfocusout={handleComposerFocusOut}
 >
-  {#if mentionMatch}
-    <div class="mention-suggestions" role="listbox" aria-label="添付ファイル候補">
-      <List>
-        {#each mentionMatch.candidates as candidate (candidate.raw)}
-          <ListItem
-            type="button"
-            onmousedown={(e) => e.preventDefault()}
-            ontouchstart={handleSuggestionTouchStart}
-            ontouchmove={handleSuggestionTouchMove}
-            ontouchend={(e) =>
-              handleSuggestionTouchEnd(e, () => insertMentionFilename(candidate.name))}
-            ontouchcancel={handleSuggestionTouchCancel}
-            onclick={() => handleSuggestionClick(() => insertMentionFilename(candidate.name))}
-          >
-            {#snippet start()}<Icon>attach_file</Icon>{/snippet}
-            @{candidate.name}
-          </ListItem>
-        {/each}
-      </List>
-    </div>
-  {:else if paletteMatch}
-    <div class="mention-suggestions" role="listbox" aria-label="チャットパレット候補">
-      <List>
-        {#each paletteMatch.candidates as line, idx (line)}
-          <ListItem
-            type="button"
-            selected={idx === paletteActiveIdx}
-            onmousedown={(e) => e.preventDefault()}
-            ontouchstart={handleSuggestionTouchStart}
-            ontouchmove={handleSuggestionTouchMove}
-            ontouchend={(e) => handleSuggestionTouchEnd(e, () => applyPaletteLine(line))}
-            ontouchcancel={handleSuggestionTouchCancel}
-            onclick={() => handleSuggestionClick(() => applyPaletteLine(line))}
-          >
-            {#snippet start()}<Icon>casino</Icon>{/snippet}
-            {line}
-          </ListItem>
-        {/each}
-      </List>
-    </div>
-  {/if}
+  <ComposerSuggestions
+    mentionCandidates={mentionMatch?.candidates ?? null}
+    paletteCandidates={paletteMatch?.candidates ?? null}
+    {paletteActiveIdx}
+    onSelectMention={insertMentionFilename}
+    onSelectPalette={applyPaletteLine}
+    onTouchStart={handleSuggestionTouchStart}
+    onTouchMove={handleSuggestionTouchMove}
+    onTouchEnd={handleSuggestionTouchEnd}
+    onTouchCancel={handleSuggestionTouchCancel}
+    onSuggestionClick={handleSuggestionClick}
+  />
 
   {#if replyToHead}
     <div class="composer-reply-bar">
@@ -767,55 +740,18 @@
   </AdaptiveMenu>
 {/if}
 
-{#snippet speakerMenuItem(ch: CharacterView)}
-  {@const chAvatarUrl = resolveCharacterIconUrl(ch, undefined, downloadUrl)}
-  <MenuItem
-    role="menuitemradio"
-    selected={selectedCharacterId === ch.manifestId}
-    onclick={() => selectCharacter(ch.manifestId)}
-  >
-    {#snippet avatar()}
-      <span class="char-menu-avatar-slot">
-        <EntityAvatar src={chAvatarUrl} alt="" />
-      </span>
-    {/snippet}
-    {ch.name}
-  </MenuItem>
-{/snippet}
-
 <!-- Composer Character Selector Menu (explicitly owned characters ONLY; baseSpeakerName falls back to account name) -->
-<AdaptiveMenu
+<SpeakerSelector
   bind:open={charMenuOpen}
   anchor={charPillEl ?? null}
-  portrait={isPortrait}
-  headline="キャラクターを選択"
-  ariaLabel="キャラクターを選択"
-  placement="top-start"
-  class="composer-char-menu"
-  sheetClass="composer-char-sheet"
-  options={{
-    offset: 6,
-    estimatedWidth: 220,
-    estimatedHeight:
-      Math.min(SPEAKER_MENU_MAX_VISIBLE_ROWS, Math.max(1, characters.length)) *
-        SPEAKER_MENU_ROW_HEIGHT_PX +
-      16,
-  }}
->
-  {#if characters.length === 0}
-    <MenuItem disabled>所有しているキャラクターがいません</MenuItem>
-  {:else}
-    {#each prioritizedCharacters as ch (ch.manifestId)}
-      {@render speakerMenuItem(ch)}
-    {/each}
-    {#if prioritizedCharacters.length > 0 && otherCharacters.length > 0}
-      <Divider />
-    {/if}
-    {#each otherCharacters as ch (ch.manifestId)}
-      {@render speakerMenuItem(ch)}
-    {/each}
-  {/if}
-</AdaptiveMenu>
+  {isPortrait}
+  {characters}
+  {prioritizedCharacters}
+  {otherCharacters}
+  {selectedCharacterId}
+  {downloadUrl}
+  onSelect={selectCharacter}
+/>
 
 <style>
   .composer-wrapper {
@@ -827,19 +763,6 @@
     padding: 0.5rem 0.625rem 0.625rem;
     background-color: var(--np-color-surface-container-low);
     border-top: 1px solid var(--np-color-outline-variant);
-  }
-
-  .mention-suggestions {
-    position: absolute;
-    inset-inline: 0.625rem;
-    bottom: 100%;
-    margin-bottom: 0.25rem;
-    max-height: 11rem;
-    overflow-y: auto;
-    border-radius: var(--np-shape-corner-medium);
-    background-color: var(--np-color-surface-container-high);
-    box-shadow: var(--np-elevation-2);
-    z-index: 4;
   }
 
   .composer-reply-bar {
@@ -975,13 +898,6 @@
     display: inline-flex;
   }
 
-  .char-menu-avatar-slot {
-    width: 100%;
-    height: 100%;
-    border-radius: var(--np-shape-corner-full);
-    display: inline-flex;
-  }
-
   :global(.char-pill-name-btn) {
     min-width: 0;
     max-width: 11rem;
@@ -1051,16 +967,6 @@
     to {
       transform: scale(1);
     }
-  }
-
-  :global(.composer-char-menu > .np-menu) {
-    max-height: calc(12 * var(--np-menu-item-container-height, 3rem) + 1rem);
-    overflow-y: auto;
-    overscroll-behavior: contain;
-  }
-
-  :global(.composer-char-sheet > .np-sheet-content) {
-    max-height: calc(12 * var(--np-menu-item-container-height, 3rem) + 2.5rem);
   }
 
   @media (prefers-reduced-motion: reduce) {

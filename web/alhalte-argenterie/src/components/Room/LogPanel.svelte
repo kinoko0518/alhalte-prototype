@@ -78,7 +78,6 @@
     Button,
     Divider,
     IconButton,
-    LoadingIndicator,
     MenuItem,
     Sheet,
     TextField,
@@ -87,7 +86,10 @@
   import { serializeMessageToml } from '../../lib/roomExport';
   import AdaptiveMenu from '../ui/AdaptiveMenu.svelte';
   import LogComposer from './LogComposer.svelte';
-  import LogMessageItem, { type ContextMenuTarget } from './LogMessageItem.svelte';
+  import LogExportMenu from './LogExportMenu.svelte';
+  import { type ContextMenuTarget } from './LogMessageItem.svelte';
+  import LogMessageList from './LogMessageList.svelte';
+  import LogTabBar from './LogTabBar.svelte';
   import LogTabCreator from './LogTabCreator.svelte';
 
   let {
@@ -647,94 +649,39 @@
     <Divider />
 
     <!-- 3. Tab Bar (Unified horizontal scrollable strip: Local Tabs + | Global Tabs +) -->
-    {#snippet tabStrip(tabs: LogTabRef[])}
-      {#each tabs as tab (tab.addrHex)}
-        <Button
-          variant={tab.addrHex === activeTabAddr ? 'tonal' : 'text'}
-          size="s"
-          class="log-tab-btn"
-          aria-pressed={tab.addrHex === activeTabAddr}
-          onclick={() => selectTab(tab.addrHex)}
-        >
-          {tab.name}
-        </Button>
-      {/each}
-    {/snippet}
-
-    <div class="tab-bar tab-strip-scroll" role="region" aria-label="ログチャンネルタブ">
-      {@render tabStrip(visibleLocalTabs)}
-      {#if canCreateLocalTab}
-        <IconButton
-          bind:element={localAddBtnEl}
-          size="xs"
-          variant="text"
-          class="tab-add-btn"
-          aria-label="ローカルタブを追加"
-          onclick={() => openCreateTab('local')}
-        >
-          <Icon>add</Icon>
-        </IconButton>
-      {/if}
-
-      <span class="tab-scope-divider" aria-hidden="true"></span>
-
-      {@render tabStrip(visibleGlobalTabs)}
-      {#if canCreateGlobalTab}
-        <IconButton
-          bind:element={globalAddBtnEl}
-          size="xs"
-          variant="text"
-          class="tab-add-btn"
-          aria-label="グローバルタブを追加"
-          onclick={() => openCreateTab('global')}
-        >
-          <Icon>add</Icon>
-        </IconButton>
-      {/if}
-    </div>
+    <LogTabBar
+      localTabs={visibleLocalTabs}
+      globalTabs={visibleGlobalTabs}
+      {activeTabAddr}
+      {canCreateLocalTab}
+      {canCreateGlobalTab}
+      bind:localAddBtnEl
+      bind:globalAddBtnEl
+      onSelectTab={selectTab}
+      onOpenCreateTab={openCreateTab}
+    />
 
     <Divider />
 
     <!-- 4. Message List -->
-    <div
-      class="message-list"
-      bind:this={messageListEl}
-      role="log"
-      aria-live="polite"
-      aria-busy={loading}
-    >
-      {#if loading && visibleMessages.length === 0}
-        <div class="message-loading" role="status" aria-label="シーンを読み込み中">
-          <LoadingIndicator contained />
-        </div>
-      {:else if visibleMessages.length === 0}
-        <div class="message-empty">まだメッセージはありません</div>
-      {:else}
-        {#if loading}
-          <div class="message-loading-banner" role="status" aria-label="シーンを読み込み中">
-            <LoadingIndicator contained class="message-loading-compact" />
-          </div>
-        {/if}
-        {#each visibleMessages as msg (msg.head)}
-          <LogMessageItem
-            {msg}
-            replyTarget={msg.replyTo ? messageByHead.get(msg.replyTo) : undefined}
-            {characters}
-            {userProfiles}
-            {downloadUrl}
-            {attachmentNames}
-            canReply={canWriteActiveTab}
-            isEditing={editingHead === msg.head}
-            {savingEdit}
-            onReply={handleReplyAction}
-            onOpenContextMenu={handleOpenMessageContextMenu}
-            onScrollToMessage={scrollToMessage}
-            onSaveEdit={saveInlineEdit}
-            onCancelEdit={cancelInlineEdit}
-          />
-        {/each}
-      {/if}
-    </div>
+    <LogMessageList
+      bind:listEl={messageListEl}
+      {loading}
+      {visibleMessages}
+      {messageByHead}
+      {characters}
+      {userProfiles}
+      {downloadUrl}
+      {attachmentNames}
+      canReply={canWriteActiveTab}
+      {editingHead}
+      {savingEdit}
+      onReply={handleReplyAction}
+      onOpenContextMenu={handleOpenMessageContextMenu}
+      onScrollToMessage={scrollToMessage}
+      onSaveEdit={saveInlineEdit}
+      onCancelEdit={cancelInlineEdit}
+    />
 
     <!-- 5. 2-State Discord-Style Composer (hidden when active tab is read-only) -->
     {#if canWriteActiveTab}
@@ -807,47 +754,15 @@
 ></span>
 
 <!-- 3-dot Scene / Export Menu (Landscape) / Bottom Sheet (Portrait) -->
-<AdaptiveMenu
+<LogExportMenu
   bind:open={exportMenuOpen}
   anchor={exportAnchorEl ?? null}
-  portrait={isPortrait}
-  headline="メニュー"
-  ariaLabel="シーン・ログ出力メニュー"
-  placement="bottom-end"
->
-  <MenuItem onclick={handleShareClick}>
-    {#snippet start()}<Icon>share</Icon>{/snippet}
-    共有
-  </MenuItem>
-  {#if canManageScenePermissions && onOpenScenePermissions}
-    <MenuItem
-      onclick={() => {
-        exportMenuOpen = false;
-        onOpenScenePermissions();
-      }}
-    >
-      {#snippet start()}<Icon>admin_panel_settings</Icon>{/snippet}
-      権限設定
-    </MenuItem>
-  {/if}
-  <Divider />
-  <MenuItem onclick={() => triggerExport('scene', 'html')}>
-    {#snippet start()}<Icon>code</Icon>{/snippet}
-    シーンHTML出力
-  </MenuItem>
-  <MenuItem onclick={() => triggerExport('scene', 'toml')}>
-    {#snippet start()}<Icon>description</Icon>{/snippet}
-    シーンtoml出力
-  </MenuItem>
-  <MenuItem onclick={() => triggerExport('room', 'html')}>
-    {#snippet start()}<Icon>code</Icon>{/snippet}
-    全体HTML出力
-  </MenuItem>
-  <MenuItem onclick={() => triggerExport('room', 'zip')}>
-    {#snippet start()}<Icon>folder_zip</Icon>{/snippet}
-    部屋ZIP出力
-  </MenuItem>
-</AdaptiveMenu>
+  {isPortrait}
+  {canManageScenePermissions}
+  onShare={handleShareClick}
+  {onOpenScenePermissions}
+  onExport={triggerExport}
+/>
 
 <!-- Create Tab Popover / Bottom Sheet -->
 <LogTabCreator
@@ -1026,80 +941,6 @@
   .log-header-title-edit {
     flex: 1;
     min-width: 0;
-  }
-
-  /* Tab Bar */
-  .tab-bar {
-    flex: none;
-    background-color: var(--np-color-surface);
-    min-height: 3rem;
-  }
-
-  .tab-strip-scroll {
-    display: flex;
-    align-items: center;
-    overflow-x: auto;
-    overflow-y: hidden;
-    scrollbar-width: thin;
-    white-space: nowrap;
-    gap: 0.25rem;
-    padding: 0.25rem 0.5rem;
-  }
-
-  :global(.log-tab-btn),
-  :global(.tab-add-btn) {
-    flex: none;
-    white-space: nowrap;
-  }
-
-  .tab-scope-divider {
-    width: 1px;
-    height: 1.25rem;
-    background-color: var(--np-color-outline-variant);
-    flex: none;
-    margin-inline: 0.25rem;
-  }
-
-  /* Message List */
-  .message-list {
-    position: relative;
-    flex: 1;
-    min-height: 0;
-    overflow-y: auto;
-    padding: 0.75rem 0.625rem;
-    display: flex;
-    flex-direction: column;
-    gap: 0.5rem;
-    overscroll-behavior: contain;
-  }
-
-  .message-loading {
-    margin: auto;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    padding: 1rem;
-  }
-
-  .message-loading-banner {
-    position: sticky;
-    top: 0;
-    z-index: 2;
-    display: flex;
-    justify-content: center;
-    pointer-events: none;
-    padding-block: 0.25rem;
-  }
-
-  :global(.message-loading-compact) {
-    --np-loading-indicator-size: 2.25rem;
-    box-shadow: var(--np-elevation-1);
-  }
-
-  .message-empty {
-    margin: auto;
-    font-size: 0.875rem;
-    color: var(--np-color-on-surface-variant);
   }
 
   .virtual-point-anchor {
