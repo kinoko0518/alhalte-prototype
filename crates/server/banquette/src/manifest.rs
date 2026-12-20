@@ -18,6 +18,7 @@ use crate::types::{ManifestRecord, NotifyEvent};
 pub(crate) enum ResourceKind {
     Channel,
     State,
+    Ephemeral,
 }
 
 /// In-memory cache of parsed room manifests shared with SSE receivers for live permission filtering.
@@ -88,6 +89,11 @@ impl ManifestCache {
                     .ok_or_else(|| BanquetteError::NotFound(format!("state {addr} not found")))?
                     .auth
             }
+            ResourceKind::Ephemeral => {
+                &doc.find_ephemeral(addr.local_id())
+                    .ok_or_else(|| BanquetteError::NotFound(format!("ephemeral {addr} not found")))?
+                    .auth
+            }
         };
         let perms = room_auth.eval_c_auth(auth, user);
         let ok = if require_c_write {
@@ -120,6 +126,9 @@ impl ManifestCache {
                 .is_ok(),
             NotifyEvent::StateDelta { state, .. } => self
                 .require_resource_auth(user, *state, ResourceKind::State, false, false)
+                .is_ok(),
+            NotifyEvent::Ephemeral { ephemeral, .. } => self
+                .require_resource_auth(user, *ephemeral, ResourceKind::Ephemeral, false, false)
                 .is_ok(),
             NotifyEvent::ManifestNew { manifest_id, .. }
             | NotifyEvent::ManifestSet { manifest_id, .. } => self

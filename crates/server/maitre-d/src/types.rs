@@ -303,6 +303,9 @@ pub struct SnapshotGetResponse {
     pub snapshots: Vec<SnapshotItem>,
 }
 
+/// Response payload for `POST /banquette/{room}/ephemeral/{hex}/send`.
+pub type EphemeralSendResponse = banquette::EphemeralSendResult;
+
 /// Response payload for `GET /banquette/{room}/members`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MembersResponse {

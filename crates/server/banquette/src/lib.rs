@@ -1,10 +1,11 @@
 //! Per-room engine (`banquette`) split vertically by domain:
-//! `manifest`, `channel`, `state` (including snapshots), `sse`, `members`, and `backup`.
+//! `manifest`, `channel`, `state` (including snapshots), `ephemeral`, `sse`, `members`, and `backup`.
 
 #![forbid(unsafe_code)]
 
 mod backup;
 mod channel;
+mod ephemeral;
 mod error;
 mod manifest;
 mod members;
@@ -18,6 +19,6 @@ pub use error::BanquetteError;
 pub use room::BanquetteHandle;
 pub use sse::NotifyReceiver;
 pub use types::{
-    AppendResult, ChannelMessage, ImportRoomReport, ManifestRecord, NotifyEvent, RoomGcReport,
-    RoomMember, SnapshotRecord, StateMutateResult, StateReadResult,
+    AppendResult, ChannelMessage, EphemeralSendResult, ImportRoomReport, ManifestRecord,
+    NotifyEvent, RoomGcReport, RoomMember, SnapshotRecord, StateMutateResult, StateReadResult,
 };

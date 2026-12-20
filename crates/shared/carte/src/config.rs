@@ -164,6 +164,8 @@ pub struct BanquetteConfig {
     pub channel: ChannelConfig,
     /// State limits.
     pub state: StateConfig,
+    /// Ephemeral broadcast limits.
+    pub ephemeral: EphemeralConfig,
 }
 
 impl Default for BanquetteConfig {
@@ -173,6 +175,7 @@ impl Default for BanquetteConfig {
             manifest: ManifestConfig::default(),
             channel: ChannelConfig::default(),
             state: StateConfig::default(),
+            ephemeral: EphemeralConfig::default(),
         }
     }
 }
@@ -268,5 +271,29 @@ impl StateConfig {
     #[must_use]
     pub const fn delta_size_limit_bytes(&self) -> usize {
         self.delta_size_limit.saturating_mul(1024)
+    }
+}
+
+/// `[banquette.ephemeral]` section.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(default, rename_all = "kebab-case")]
+pub struct EphemeralConfig {
+    /// Maximum size of a single ephemeral TOML payload in KiB.
+    pub payload_size_limit: usize,
+}
+
+impl Default for EphemeralConfig {
+    fn default() -> Self {
+        Self {
+            payload_size_limit: 16,
+        }
+    }
+}
+
+impl EphemeralConfig {
+    /// Returns `payload_size_limit` in bytes.
+    #[must_use]
+    pub const fn payload_size_limit_bytes(&self) -> usize {
+        self.payload_size_limit.saturating_mul(1024)
     }
 }

@@ -76,6 +76,13 @@ pub struct SnapshotRecord {
     pub entries: BTreeMap<String, String>,
 }
 
+/// Result returned by `ephemeral_send`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct EphemeralSendResult {
+    /// Server-assigned UNIX timestamp (seconds).
+    pub timestamp: i64,
+}
+
 /// Real-time SSE notification event broadcast by a room actor.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
@@ -99,6 +106,18 @@ pub enum NotifyEvent {
         set: BTreeMap<String, String>,
         /// Keys deleted in this mutation.
         delete: Vec<String>,
+    },
+    /// An ephemeral TOML payload was broadcast on an `[[ephemeral]]` resource (not persisted).
+    Ephemeral {
+        /// 64-bit address of the ephemeral resource.
+        ephemeral: Address64,
+        /// Authenticated sender `UserId`, or `None` for unauthenticated sends.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        account_id: Option<UserId>,
+        /// Server-assigned UNIX timestamp (seconds).
+        timestamp: i64,
+        /// Validated UTF-8 TOML payload.
+        payload: String,
     },
     /// A new manifest was created.
     ManifestNew {
@@ -124,12 +143,13 @@ pub enum NotifyEvent {
 }
 
 impl NotifyEvent {
-    /// Returns the SSE event name (`"channel_head"`, `"state_delta"`, `"manifest_new"`, `"manifest_set"`, or `"member_presence"`).
+    /// Returns the SSE event name (`"channel_head"`, `"state_delta"`, `"ephemeral"`, `"manifest_new"`, `"manifest_set"`, or `"member_presence"`).
     #[must_use]
     pub const fn event_name(&self) -> &'static str {
         match self {
             Self::ChannelHead { .. } => "channel_head",
             Self::StateDelta { .. } => "state_delta",
+            Self::Ephemeral { .. } => "ephemeral",
             Self::ManifestNew { .. } => "manifest_new",
             Self::ManifestSet { .. } => "manifest_set",
             Self::MemberPresence { .. } => "member_presence",

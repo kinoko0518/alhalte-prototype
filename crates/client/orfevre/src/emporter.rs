@@ -4,8 +4,8 @@ use std::collections::BTreeMap;
 use std::io::{Cursor, Read, Write as IoWrite};
 
 use carte::{
-    BINDING_LOBBY_LOG_PREFIX, BINDING_LOBBY_ROOMDATA, BINDING_SCENE_LOG_PREFIX,
-    BINDING_SCENE_TABLETOP, UserId,
+    BINDING_LOBBY_LOG_PREFIX, BINDING_LOBBY_ROOMDATA, BINDING_SCENE_EPHEMERAL,
+    BINDING_SCENE_LOG_PREFIX, BINDING_SCENE_TABLETOP, UserId,
 };
 use serde::Serialize;
 use zip::write::SimpleFileOptions;
@@ -79,6 +79,13 @@ binding = "{BINDING_LOBBY_LOG_PREFIX}情報"
 ptr = 3
 
 [channel.auth]
+default = 0b0110
+
+[[ephemeral]]
+binding = "{BINDING_SCENE_EPHEMERAL}"
+ptr = 1
+
+[ephemeral.auth]
 default = 0b0110
 "#
     );

@@ -52,6 +52,10 @@ pub(crate) fn routes() -> Router<MaitreD> {
             "/banquette/{room}/state/{hex}/snapshot/get",
             post(handle_state_snapshot_get),
         )
+        .route(
+            "/banquette/{room}/ephemeral/{hex}/send",
+            post(handle_ephemeral_send),
+        )
         .route("/banquette/{room}/backup", get(handle_backup))
         .route("/banquette/{room}/notify", get(handle_notify))
         .route("/banquette/{room}/members", get(handle_members))
@@ -228,6 +232,23 @@ async fn handle_state_snapshot_get(
     toml_response(StatusCode::OK, &SnapshotGetResponse { snapshots })
 }
 
+async fn handle_ephemeral_send(
+    State(state): State<MaitreD>,
+    headers: HeaderMap,
+    Path((room, hex)): Path<(String, String)>,
+    body: Bytes,
+) -> ApiResult<Response> {
+    let (addr, user, handle) = resolve_room_addr(&state, &headers, &room, &hex).await?;
+    let payload = String::from_utf8(body.to_vec()).map_err(|e| {
+        MaitreDError::BadRequest(format!("ephemeral payload must be valid UTF-8: {e}"))
+    })?;
+    let res = handle
+        .ephemeral_send(user, addr, payload)
+        .await
+        .map_err(|e| MaitreDError::from_banquette(e, false))?;
+    toml_response(StatusCode::OK, &res)
+}
+
 async fn handle_members(
     State(state): State<MaitreD>,
     headers: HeaderMap,
@@ -326,6 +347,13 @@ enum SseNotifyPayload {
         #[serde(skip_serializing_if = "Vec::is_empty")]
         delete: Vec<String>,
     },
+    Ephemeral {
+        ephemeral: Address64,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        account_id: Option<UserId>,
+        timestamp: i64,
+        payload: String,
+    },
     ManifestNew {
         manifest_id: ManifestId,
         timestamp: i64,
@@ -356,6 +384,17 @@ impl SseNotifyPayload {
                 seq,
                 set,
                 delete,
+            },
+            NotifyEvent::Ephemeral {
+                ephemeral,
+                account_id,
+                timestamp,
+                payload,
+            } => Self::Ephemeral {
+                ephemeral,
+                account_id,
+                timestamp,
+                payload,
             },
             NotifyEvent::ManifestNew {
                 manifest_id,

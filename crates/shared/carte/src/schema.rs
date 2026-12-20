@@ -13,6 +13,12 @@ pub const BINDING_SCENE_TABLETOP: &str = "argenterie.scene.tabletop";
 /// Binding prefix for scene log channels (`argenterie.scene.log.<tab>`).
 pub const BINDING_SCENE_LOG_PREFIX: &str = "argenterie.scene.log.";
 
+/// Binding for a scene's ephemeral broadcast channel (`argenterie.scene.ephemeral`).
+pub const BINDING_SCENE_EPHEMERAL: &str = "argenterie.scene.ephemeral";
+
+/// Binding prefix for tab-scoped ephemeral broadcasts (`argenterie.log.ephemeral.<channel_ptr>`).
+pub const BINDING_LOG_EPHEMERAL_PREFIX: &str = "argenterie.log.ephemeral.";
+
 /// Binding for the lobby room metadata state (`argenterie.lobby.roomdata`).
 pub const BINDING_LOBBY_ROOMDATA: &str = "argenterie.lobby.roomdata";
 

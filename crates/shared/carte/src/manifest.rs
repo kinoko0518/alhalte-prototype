@@ -21,14 +21,14 @@ pub struct RoomSection {
     pub auth: RoomAuth,
 }
 
-/// A single `[[state]]` or `[[channel]]` entry inside a manifest.
+/// A single `[[state]]`, `[[channel]]`, or `[[ephemeral]]` entry inside a manifest.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ResourceEntry {
     /// Logical continuity identifier (e.g. `"argenterie.scene.tabletop"`).
     pub binding: String,
-    /// 32-bit local state or channel ID within this manifest.
+    /// 32-bit local state, channel, or ephemeral ID within this manifest.
     pub ptr: u32,
-    /// Content permissions (`c-auth`) for this state or channel.
+    /// Content permissions (`c-auth`) for this state, channel, or ephemeral resource.
     pub auth: AuthTable,
 }
 
@@ -43,6 +43,8 @@ pub struct ManifestDoc {
     pub states: Vec<ResourceEntry>,
     /// Declared channels (`[[channel]]`).
     pub channels: Vec<ResourceEntry>,
+    /// Declared ephemerals (`[[ephemeral]]`).
+    pub ephemerals: Vec<ResourceEntry>,
 }
 
 impl ManifestDoc {
@@ -95,11 +97,17 @@ impl ManifestDoc {
             None => Vec::new(),
         };
 
+        let ephemerals = match root_table.get("ephemeral") {
+            Some(v) => parse_resource_list("ephemeral", v)?,
+            None => Vec::new(),
+        };
+
         Ok(Self {
             meta,
             room,
             states,
             channels,
+            ephemerals,
         })
     }
 
@@ -113,6 +121,12 @@ impl ManifestDoc {
     #[must_use]
     pub fn find_channel(&self, local_id: u32) -> Option<&ResourceEntry> {
         self.channels.iter().find(|c| c.ptr == local_id)
+    }
+
+    /// Looks up a declared ephemeral entry by its 32-bit local `ptr`.
+    #[must_use]
+    pub fn find_ephemeral(&self, local_id: u32) -> Option<&ResourceEntry> {
+        self.ephemerals.iter().find(|e| e.ptr == local_id)
     }
 
     /// Returns the `[meta.auth]` table if present.

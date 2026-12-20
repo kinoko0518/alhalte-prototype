@@ -14,14 +14,15 @@ use tokio::sync::{mpsc, oneshot};
 
 use crate::backup::{BackupLimiter, op_backup};
 use crate::channel::{op_append, op_catchup};
+use crate::ephemeral::op_send as op_ephemeral_send;
 use crate::error::BanquetteError;
 use crate::manifest::{ManifestCache, init_and_load_manifests, op_list, op_new, op_set};
 use crate::members::MemberRegistry;
 use crate::sse::{NotifyHub, NotifyReceiver};
 use crate::state::{DirtyStates, StateStore, write_dirty_to_tx};
 use crate::types::{
-    AppendResult, ChannelMessage, ManifestRecord, NotifyEvent, RoomMember, SnapshotRecord,
-    StateMutateResult, StateReadResult,
+    AppendResult, ChannelMessage, EphemeralSendResult, ManifestRecord, NotifyEvent, RoomMember,
+    SnapshotRecord, StateMutateResult, StateReadResult,
 };
 
 const COMMAND_CHANNEL_CAPACITY: usize = 256;
@@ -148,6 +149,11 @@ enum CommandOp {
         addr: Address64,
         snaps: Vec<u64>,
         reply: oneshot::Sender<Result<Vec<SnapshotRecord>, BanquetteError>>,
+    },
+    EphemeralSend {
+        addr: Address64,
+        payload: String,
+        reply: oneshot::Sender<Result<EphemeralSendResult, BanquetteError>>,
     },
     Backup {
         account_names: BTreeMap<UserId, String>,
@@ -394,6 +400,22 @@ impl BanquetteHandle {
         .await
     }
 
+    /// Broadcasts a validated ephemeral TOML payload on `addr` to all readable SSE subscribers
+    /// without persisting to SQLite.
+    pub async fn ephemeral_send(
+        &self,
+        user: Option<UserId>,
+        addr: Address64,
+        payload: String,
+    ) -> Result<EphemeralSendResult, BanquetteError> {
+        self.call_op(user, |reply| CommandOp::EphemeralSend {
+            addr,
+            payload,
+            reply,
+        })
+        .await
+    }
+
     /// Exports an uncompressed (`Stored`) ZIP backup containing readable manifests, channels,
     /// states, snapshots, and `account.toml`, subject to `backup_request_per_hour`.
     pub async fn backup(
@@ -578,6 +600,20 @@ impl RoomActor {
                     user,
                     addr,
                     snaps,
+                ));
+            }
+            CommandOp::EphemeralSend {
+                addr,
+                payload,
+                reply,
+            } => {
+                let _ = reply.send(op_ephemeral_send(
+                    &self.config,
+                    &self.cache,
+                    &self.sse,
+                    user,
+                    addr,
+                    payload,
                 ));
             }
             CommandOp::Backup {

@@ -2458,3 +2458,148 @@ async fn cellar_download_sets_content_disposition_from_meta_and_query() {
 
     maitre.shutdown_all().await;
 }
+
+#[tokio::test]
+async fn ephemeral_http_send_and_sse_broadcast() {
+    // spec: ARCHITECTURE.md / banquette ephemeral HTTP + SSE
+    let dir = TempDir::new().unwrap();
+    let cfg = test_config(&dir);
+    let maitre = MaitreD::open(cfg, TEST_PEPPER.to_vec()).unwrap();
+    let app = bistrot::build_api_router(maitre.clone());
+
+    // Register & auth GM
+    let (st, _, _) = send(
+        &app,
+        Method::POST,
+        "/maitre-d/register",
+        vec![("Content-Type", "application/toml")],
+        "username = \"gm_eph\"\npassword = \"secret123\"\ndispname = \"GM\"\n",
+    )
+    .await;
+    assert_eq!(st, StatusCode::CREATED);
+    let (st, _, b) = send(
+        &app,
+        Method::POST,
+        "/maitre-d/auth",
+        vec![("Content-Type", "application/toml")],
+        "username = \"gm_eph\"\npassword = \"secret123\"\n",
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    let gm_auth: AuthResponse = parse_toml(&b);
+    let gm_bearer = format!("Bearer {}", gm_auth.session_id.to_hex());
+
+    // Create room and add an [[ephemeral]] to manifest 0
+    let (st, _, b) = send(
+        &app,
+        Method::POST,
+        "/maitre-d/new-room",
+        vec![
+            ("Authorization", &gm_bearer),
+            ("Content-Type", "application/toml"),
+        ],
+        "room_meta = \"name = \\\"Eph Room\\\"\"\n",
+    )
+    .await;
+    assert_eq!(st, StatusCode::CREATED);
+    let room: NewRoomResponse = parse_toml(&b);
+    let room_b64 = room.room_id.to_base64url();
+
+    let m0_body = format!(
+        r#"[room.auth]
+default = 0b0110
+"{uid}" = 0b0111
+
+[room.postmask]
+default = 0b00001111
+"{uid}" = 0b11111111
+
+[[ephemeral]]
+binding = "argenterie.scene.ephemeral"
+ptr = 1
+
+[ephemeral.auth]
+default = 0b0110
+"#,
+        uid = gm_auth.user_id.to_hex()
+    );
+    let (st, _, _) = send(
+        &app,
+        Method::PUT,
+        &format!("/banquette/{room_b64}/manifest/00000000/set"),
+        vec![
+            ("Authorization", &gm_bearer),
+            ("Content-Type", "application/toml"),
+        ],
+        m0_body,
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+
+    // Subscribe to SSE /notify
+    let sse_req = Request::builder()
+        .method(Method::GET)
+        .uri(format!("/banquette/{room_b64}/notify"))
+        .header("Authorization", &gm_bearer)
+        .body(Body::empty())
+        .unwrap();
+    let sse_resp = app.clone().oneshot(sse_req).await.unwrap();
+    assert_eq!(sse_resp.status(), StatusCode::OK);
+    let mut sse_stream = sse_resp.into_body().into_data_stream();
+
+    // Send valid TOML ephemeral payload
+    let payload = "[typing]\nchannel = \"0000000000000001\"\nactive = true\nspeaker = \"GM\"\n";
+    let (st, _, b) = send(
+        &app,
+        Method::POST,
+        &format!("/banquette/{room_b64}/ephemeral/0000000000000001/send"),
+        vec![
+            ("Authorization", &gm_bearer),
+            ("Content-Type", "application/toml"),
+        ],
+        payload,
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    let resp_toml: toml::Value = parse_toml(&b);
+    assert!(
+        resp_toml
+            .get("timestamp")
+            .and_then(toml::Value::as_integer)
+            .is_some()
+    );
+
+    // Read SSE frame and verify ephemeral event envelope
+    let chunk = tokio::time::timeout(Duration::from_secs(2), sse_stream.next())
+        .await
+        .expect("SSE timeout")
+        .expect("SSE stream ended")
+        .expect("SSE chunk error");
+    let text = String::from_utf8(chunk.to_vec()).unwrap();
+    assert!(text.contains("event: ephemeral"), "got: {text}");
+    assert!(
+        text.contains("\"ephemeral\":\"0000000000000001\""),
+        "got: {text}"
+    );
+    assert!(
+        text.contains(&format!("\"account_id\":\"{}\"", gm_auth.user_id.to_hex())),
+        "got: {text}"
+    );
+    assert!(text.contains("speaker = \\\"GM\\\""), "got: {text}");
+
+    // Invalid TOML -> 400 Bad Request
+    let (st, _, _) = send(
+        &app,
+        Method::POST,
+        &format!("/banquette/{room_b64}/ephemeral/0000000000000001/send"),
+        vec![
+            ("Authorization", &gm_bearer),
+            ("Content-Type", "application/toml"),
+        ],
+        "bad = [toml",
+    )
+    .await;
+    assert_eq!(st, StatusCode::BAD_REQUEST);
+
+    maitre.shutdown_all().await;
+}

@@ -1574,3 +1574,144 @@ default = 0b00001111
     assert!(!persisted.iter().any(|m| m.user_id == outsider));
     reopened.shutdown().await.unwrap();
 }
+
+#[tokio::test]
+async fn ephemeral_broadcasts_validated_toml_with_permission_filtering_and_zero_persistence() {
+    // spec: ARCHITECTURE.md / banquette ephemeral primitive
+    let dir = tempfile::tempdir().unwrap();
+    let db_path = dir.path().join("ephemeral.db");
+    let gm = uid(1);
+    let pl = uid(2);
+
+    let mut cfg = BanquetteConfig::default();
+    cfg.ephemeral.payload_size_limit = 1; // 1 KiB for limit check
+
+    let handle = BanquetteHandle::spawn(rid(100), db_path.clone(), cfg, Some(gm)).unwrap();
+
+    let m1 = handle
+        .manifest_new(
+            Some(gm),
+            format!(
+                r#"[meta]
+scheme = "argenterie.scene"
+[meta.auth]
+default = 0b0110
+"{gm}" = 0b0111
+
+[[ephemeral]]
+binding = "argenterie.scene.ephemeral"
+ptr = 1
+[ephemeral.auth]
+default = 0b0110
+
+[[ephemeral]]
+binding = "argenterie.log.ephemeral.2"
+ptr = 2
+[ephemeral.auth]
+default = 0b0000
+"{gm}" = 0b0111
+"#,
+                gm = gm.to_hex()
+            ),
+        )
+        .await
+        .unwrap();
+
+    let pub_addr = Address64::new(m1, 1);
+    let sec_addr = Address64::new(m1, 2);
+
+    let mut rx_gm = handle.subscribe_notify(Some(gm)).await.unwrap();
+    let mut rx_pl = handle.subscribe_notify(Some(pl)).await.unwrap();
+    // Drain PL's MemberPresence(active=true) on GM's receiver
+    let _ = rx_gm.recv().await.unwrap();
+
+    // 1. Secret ephemeral: PL cannot write (403); GM sends and only GM receives it.
+    let err = handle
+        .ephemeral_send(Some(pl), sec_addr, "[typing]\nactive = true\n".into())
+        .await
+        .unwrap_err();
+    assert!(matches!(err, BanquetteError::Forbidden));
+
+    handle
+        .ephemeral_send(Some(gm), sec_addr, "[secret]\nnote = \"gm-only\"\n".into())
+        .await
+        .unwrap();
+
+    // 2. Public ephemeral: PL sends and both GM and PL receive it.
+    let payload = "[typing]\nchannel = \"0000000100000001\"\nactive = true\nspeaker = \"Alice\"\n";
+    let res = handle
+        .ephemeral_send(Some(pl), pub_addr, payload.into())
+        .await
+        .unwrap();
+    assert!(res.timestamp > 0);
+
+    // GM receives secret event first, then public event
+    let ev_gm_1 = rx_gm.recv().await.unwrap();
+    assert!(matches!(
+        ev_gm_1,
+        NotifyEvent::Ephemeral {
+            ephemeral,
+            account_id: Some(sender),
+            ..
+        } if ephemeral == sec_addr && sender == gm
+    ));
+    let ev_gm_2 = rx_gm.recv().await.unwrap();
+    assert!(matches!(
+        ev_gm_2,
+        NotifyEvent::Ephemeral {
+            ephemeral,
+            account_id: Some(sender),
+            payload: ref p,
+            ..
+        } if ephemeral == pub_addr && sender == pl && p == payload
+    ));
+
+    // PL skipped the secret event and receives ONLY the public event
+    let ev_pl = rx_pl.recv().await.unwrap();
+    assert!(matches!(
+        ev_pl,
+        NotifyEvent::Ephemeral {
+            ephemeral,
+            account_id: Some(sender),
+            payload: ref p,
+            ..
+        } if ephemeral == pub_addr && sender == pl && p == payload
+    ));
+
+    // 3. Invalid TOML -> BadRequest, oversized -> LimitExceeded, unknown ptr -> NotFound
+    assert!(matches!(
+        handle
+            .ephemeral_send(Some(pl), pub_addr, "not = [valid toml".into())
+            .await
+            .unwrap_err(),
+        BanquetteError::BadRequest(_)
+    ));
+    let huge = format!("v = \"{}\"\n", "x".repeat(2048));
+    assert!(matches!(
+        handle
+            .ephemeral_send(Some(pl), pub_addr, huge)
+            .await
+            .unwrap_err(),
+        BanquetteError::LimitExceeded(_)
+    ));
+    assert!(matches!(
+        handle
+            .ephemeral_send(Some(pl), Address64::new(m1, 99), "ok = true\n".into())
+            .await
+            .unwrap_err(),
+        BanquetteError::NotFound(_)
+    ));
+
+    handle.shutdown().await.unwrap();
+
+    // 4. Verify zero persistence in SQLite tables (states/messages/snapshot untouched)
+    let conn = rusqlite::Connection::open(&db_path).unwrap();
+    let msg_count: i64 = conn
+        .query_row("SELECT COUNT(*) FROM messages", [], |r| r.get(0))
+        .unwrap();
+    let state_count: i64 = conn
+        .query_row("SELECT COUNT(*) FROM states", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(msg_count, 0);
+    assert_eq!(state_count, 0);
+}

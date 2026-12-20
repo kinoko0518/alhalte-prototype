@@ -38,3 +38,6 @@ kv-limit = 1024
 delta-size-limit = 16
 snapshot-limit = 8192
 dirty-buffer = 32
+
+[banquette.ephemeral]
+payload-size-limit = 16
