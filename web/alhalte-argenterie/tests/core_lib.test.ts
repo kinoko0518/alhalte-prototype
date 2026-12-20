@@ -2858,13 +2858,19 @@ default = 0b0110
     expect(htmlOut.content).toContain('id="alht-metro-popover"');
     expect(htmlOut.content).toContain('data-scene-target="scene-00000000"');
     expect(htmlOut.content).toContain('data-scene-target="scene-00000003"');
-    // Tab strip with local | global tabs
+    // Tab strip with local | global tabs (and global tab keeps theme class without "false" suffix)
     expect(htmlOut.content).toContain('class="alht-export-tab-bar"');
     expect(htmlOut.content).toContain('class="alht-export-tab-divider"');
-    expect(htmlOut.content).toContain('雑談');
-    // Icon statically baked as Base64 data URI and fetched only once
+    expect(htmlOut.content).not.toContain('alht-export-tab-btnfalse');
+    expect(htmlOut.content).toContain(
+      '<button type="button" class="alht-export-tab-btn" aria-pressed="false" data-tab-target="tab-0000000000000001">雑談</button>',
+    );
+    // Icon statically baked as Base64 data URI, fetched only once, and deduplicated once in <style>
     expect(downloadSpy).toHaveBeenCalledTimes(1);
-    expect(htmlOut.content).toContain('data:image/png;base64,iVBORw0KGgoBAg==');
+    const dataUri = 'data:image/png;base64,iVBORw0KGgoBAg==';
+    expect(htmlOut.content.split(dataUri).length - 1).toBe(1);
+    expect(htmlOut.content).toContain(`.alht-ico-0 { background-image: url("${dataUri}"); }`);
+    expect(htmlOut.content.split('alht-avatar-img alht-ico-0').length - 1).toBe(2);
     expect(htmlOut.content).not.toContain(`/cellar/${iconTin}/download`);
   });
 });

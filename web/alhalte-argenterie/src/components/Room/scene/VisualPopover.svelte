@@ -41,6 +41,14 @@
     bgiAspectRatio = w > 0 && h > 0 ? w / h : 16 / 9;
   }
 
+  let prevOpen = false;
+  $effect(() => {
+    if (open && !prevOpen) {
+      bgiKeepAspect = true;
+    }
+    prevOpen = open;
+  });
+
   $effect(() => {
     const bgi = store.activeBgi;
     if (open) {

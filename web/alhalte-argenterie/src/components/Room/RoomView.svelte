@@ -152,7 +152,13 @@
   });
   $effect(() => {
     if (rosterDialogOpen) {
-      void store.ensureAllCharactersLoaded();
+      if (store.isRoomOwner) {
+        void store.ensureAllCharactersLoaded();
+      } else {
+        for (const ch of store.ownedCharacters) {
+          void store.ensureCharacterLoaded(ch.manifestId, false);
+        }
+      }
     }
   });
   $effect(() => {
@@ -478,7 +484,8 @@
           }}
           onPasteCharacter={handlePasteCharacter}
           onOpenRoster={() => {
-            rosterFilter = store.ownedCharacters.length > 0 ? 'mine' : 'all';
+            rosterFilter =
+              store.isRoomOwner && store.ownedCharacters.length === 0 ? 'all' : 'mine';
             rosterDialogOpen = true;
           }}
         />

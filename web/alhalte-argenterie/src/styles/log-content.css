@@ -41,6 +41,12 @@
   display: block;
 }
 
+.message-avatar.alht-avatar-img {
+  background-size: cover;
+  background-position: center top;
+  background-repeat: no-repeat;
+}
+
 .message-avatar > svg.alht-avatar-mark {
   width: 66%;
   height: 66%;

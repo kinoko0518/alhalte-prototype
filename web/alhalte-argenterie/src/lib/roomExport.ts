@@ -234,6 +234,17 @@ export async function exportRoomOrSceneLog(
     : ctx.activeScene?.manifestId ?? ROOT_MANIFEST_ID;
 
   const bakeIcon = createIconBaker(ctx.api);
+  const iconTable: Record<string, string> = {};
+  const iconIdByUrl = new Map<string, string>();
+  const registerIcon = (bakedUrl: string): string | undefined => {
+    if (!bakedUrl) return undefined;
+    const existing = iconIdByUrl.get(bakedUrl);
+    if (existing) return existing;
+    const id = `i${iconIdByUrl.size}`;
+    iconIdByUrl.set(bakedUrl, id);
+    iconTable[id] = bakedUrl;
+    return id;
+  };
 
   const renderTabMessages = async (
     tab: LogTabRef,
@@ -257,12 +268,13 @@ export async function exportRoomOrSceneLog(
             ? resolveCharacterIconUrl(matchedChar, ctx.api)
             : '';
       const bakedIconUrl = rawIconUrl ? await bakeIcon(rawIconUrl) : '';
+      const iconId = registerIcon(bakedIconUrl);
       renderedMessages.push({
         speaker: m.speaker,
         ...(m.emotion ? { emotion: m.emotion } : {}),
         timeText: formatExportTimestamp(m.timestamp),
         edited: m.edited,
-        iconUrl: bakedIconUrl,
+        ...(iconId ? { iconId } : {}),
         ...(m.renderedHtml ? { bodyHtml: m.renderedHtml } : {}),
         ...(m.ast.length > 0 ? { ast: m.ast } : {}),
         content: m.content,
@@ -360,6 +372,7 @@ export async function exportRoomOrSceneLog(
       logContentCss,
       scenes: htmlScenes,
       globalTabs: globalHtmlTabs,
+      icons: iconTable,
     });
     return {
       filename: `${ctx.roomName}-room.html`,
@@ -396,6 +409,7 @@ export async function exportRoomOrSceneLog(
     logContentCss,
     scenes: [collected.htmlScene],
     globalTabs: globalHtmlTabs,
+    icons: iconTable,
   });
   return {
     filename: `${exportBaseName}.html`,

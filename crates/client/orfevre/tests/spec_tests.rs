@@ -571,22 +571,41 @@ fn emporter_exports_standalone_html_and_canonical_message_toml() {
             local_tabs: vec![ExportedHtmlTab {
                 id: "tab-scene-1".into(),
                 name: "シーン".into(),
-                messages: vec![ExportedHtmlMessage {
-                    speaker: "探索者".into(),
-                    emotion: Some("笑顔".into()),
-                    time_text: "2026/12/20 15:00".into(),
-                    edited: true,
-                    icon_url: "data:image/png;base64,AAAA".into(),
-                    body_html: None,
-                    ast: Some(vec![
-                        GenerastNode::text("1行目\n"),
-                        GenerastNode::boten(vec![GenerastNode::text("強調")]),
-                    ]),
-                    content: String::new(),
-                }],
+                messages: vec![
+                    ExportedHtmlMessage {
+                        speaker: "探索者".into(),
+                        emotion: Some("笑顔".into()),
+                        time_text: "2026/12/20 15:00".into(),
+                        edited: true,
+                        icon_id: Some("i0".into()),
+                        icon_url: String::new(),
+                        body_html: None,
+                        ast: Some(vec![
+                            GenerastNode::text("1行目\n"),
+                            GenerastNode::boten(vec![GenerastNode::text("強調")]),
+                        ]),
+                        content: String::new(),
+                    },
+                    ExportedHtmlMessage {
+                        speaker: "探索者".into(),
+                        emotion: None,
+                        time_text: "2026/12/20 15:01".into(),
+                        edited: false,
+                        icon_id: None,
+                        icon_url: "data:image/png;base64,AAAA".into(),
+                        body_html: None,
+                        ast: None,
+                        content: "2件目".into(),
+                    },
+                ],
             }],
         }],
-        global_tabs: vec![],
+        global_tabs: vec![ExportedHtmlTab {
+            id: "tab-global-1".into(),
+            name: "雑談".into(),
+            messages: vec![],
+        }],
+        icons: BTreeMap::from([("i0".into(), "data:image/png;base64,AAAA".into())]),
     };
 
     let html = export_standalone_html(&req);
@@ -594,7 +613,17 @@ fn emporter_exports_standalone_html_and_canonical_message_toml() {
     assert!(html.contains("class=\"message-body\""));
     assert!(html.contains("1行目\n<span class=\"alht-boten\">強調</span>"));
     assert!(html.contains("id=\"alht-metro-popover\""));
-    assert!(html.contains("data:image/png;base64,AAAA"));
+    // Deduplicated avatar icon appears once in <style>, referenced by class on both messages
+    assert_eq!(html.matches("data:image/png;base64,AAAA").count(), 1);
+    assert!(
+        html.contains(".alht-ico-0 { background-image: url(\"data:image/png;base64,AAAA\"); }")
+    );
+    assert_eq!(html.matches("alht-avatar-img alht-ico-0").count(), 2);
+    // Inactive global tab uses proper CSS class without trailing "false"
+    assert!(!html.contains("alht-export-tab-btnfalse"));
+    assert!(html.contains(
+        "<button type=\"button\" class=\"alht-export-tab-btn\" aria-pressed=\"false\" data-tab-target=\"tab-global-1\">雑談</button>"
+    ));
 
     let msg_toml = serialize_message_toml(&ExportMessageTomlInput {
         head: "000000000000000100000001".into(),

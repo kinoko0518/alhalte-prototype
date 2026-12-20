@@ -135,7 +135,8 @@ export interface ExportedHtmlMessageInput {
   emotion?: string;
   timeText: string;
   edited: boolean;
-  iconUrl: string;
+  iconId?: string;
+  iconUrl?: string;
   bodyHtml?: string;
   ast?: GenerastNode[];
   content: string;
@@ -169,6 +170,7 @@ export interface StandaloneHtmlExportRequest {
   logContentCss: string;
   scenes: ExportedHtmlSceneInput[];
   globalTabs: ExportedHtmlTabInput[];
+  icons?: Record<string, string>;
 }
 
 /** Input payload for `serializeMessageTomlSync` (`orfevre::emporter`). */

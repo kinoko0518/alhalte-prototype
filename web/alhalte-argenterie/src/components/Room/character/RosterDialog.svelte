@@ -31,26 +31,30 @@
     onCreateCharacter,
   }: Props = $props();
 
+  const canViewAll = $derived(store.isRoomOwner);
+  const effectiveFilter = $derived(canViewAll ? filter : 'mine');
   const rosterCharacters = $derived(
-    filter === 'mine' ? store.ownedCharacters : store.characters,
+    effectiveFilter === 'mine' ? store.ownedCharacters : store.characters,
   );
 </script>
 
 <Dialog bind:open headline="キャラクター一覧">
   <div class="roster-dialog-content">
-    <div class="roster-filter-bar">
-      <SegmentedButton
-        name="character-roster-filter"
-        class="roster-filter-segmented"
-        bind:group={filter}
-        options={[
-          { value: 'mine', label: '自分のキャラ' },
-          { value: 'all', label: 'すべてのキャラ' },
-        ]}
-      />
-    </div>
+    {#if canViewAll}
+      <div class="roster-filter-bar">
+        <SegmentedButton
+          name="character-roster-filter"
+          class="roster-filter-segmented"
+          bind:group={filter}
+          options={[
+            { value: 'mine', label: '自分のキャラ' },
+            { value: 'all', label: 'すべてのキャラ' },
+          ]}
+        />
+      </div>
+    {/if}
     <div class="piece-picker-body">
-      {#if store.characters.length === 0}
+      {#if canViewAll && store.characters.length === 0}
         <p class="empty-hint">まだキャラクターが登録されていません。</p>
       {:else if rosterCharacters.length === 0}
         <p class="empty-hint">自分が所有しているキャラクターはまだありません。</p>

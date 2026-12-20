@@ -18,6 +18,7 @@
   import { Icon } from "noph-ui/icons";
   import type { AlhalteApi } from "../../../lib/api";
   import { convertCcfoliaCharacter } from "../../../lib/orfevre";
+  import { resolveAssetUrl } from "../../../lib/resolvers";
   import { BINDING_CHARACTER_STATUS } from "../../../lib/roomAuth";
   import type { RoomStore } from "../../../lib/roomStore.svelte";
   import type {

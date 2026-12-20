@@ -937,6 +937,7 @@ describe('Argenterie App routing & UI smoke tests', () => {
       baseUrl: 'https://vtt.example',
       fetchImpl: fetchMock as unknown as typeof fetch,
     });
+    api.subscribeNotify = () => () => {};
     const instance = mount(App, {
       target,
       props: { initialPath: '/', api },
@@ -1237,6 +1238,177 @@ describe('Argenterie App routing & UI smoke tests', () => {
     flushSync();
 
     expect(typingEvents[typingEvents.length - 1]?.active).toBe(false);
+
+    unmount(instance);
+    target.remove();
+  });
+
+  it('hides all-characters tab from non-GM in RosterDialog and opens foreground/background popover from SceneIsland', async () => {
+    const gmUid = '11111111111111111111111111111111';
+    const plUid = '22222222222222222222222222222222';
+
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.endsWith('/maitre-d/current')) {
+        return new Response(
+          `user_id = "${plUid}"\nusername = "pl"\ndispname = "PL"\nexpired_at = 2000000000\n`,
+          { status: 200, headers: { 'Content-Type': 'application/toml' } },
+        );
+      }
+      if (url.includes('/manifest/list')) {
+        return new Response(
+          [
+            '[[manifests]]',
+            'manifest_id = "00000000"',
+            'timestamp = 100',
+            'body = """',
+            '[room.auth]',
+            'default = 0b0110',
+            `"${gmUid}" = 0b0111`,
+            '[room.postmask]',
+            'default = 0b00001111',
+            `"${gmUid}" = 0b11111111`,
+            '[[state]]',
+            'binding = "argenterie.lobby.roomdata"',
+            'ptr = 1',
+            '[state.auth]',
+            'default = 0b0110',
+            '[[state]]',
+            'binding = "argenterie.scene.tabletop"',
+            'ptr = 2',
+            '[state.auth]',
+            'default = 0b0110',
+            '[[channel]]',
+            'binding = "argenterie.scene.log.シーン"',
+            'ptr = 1',
+            '[channel.auth]',
+            'default = 0b0110',
+            '"""',
+            '',
+            '[[manifests]]',
+            'manifest_id = "00000001"',
+            'timestamp = 110',
+            'body = """',
+            '[meta]',
+            'scheme = "argenterie.character"',
+            '[meta.auth]',
+            'default = 0b0100',
+            `"${gmUid}" = 0b0111`,
+            '[[state]]',
+            'binding = "argenterie.character.profile"',
+            'ptr = 1',
+            '[state.auth]',
+            'default = 0b0100',
+            `"${gmUid}" = 0b0111`,
+            '"""',
+            '',
+            '[[manifests]]',
+            'manifest_id = "00000002"',
+            'timestamp = 120',
+            'body = """',
+            '[meta]',
+            'scheme = "argenterie.character"',
+            '[meta.auth]',
+            'default = 0b0100',
+            `"${plUid}" = 0b0111`,
+            '[[state]]',
+            'binding = "argenterie.character.profile"',
+            'ptr = 1',
+            '[state.auth]',
+            'default = 0b0100',
+            `"${plUid}" = 0b0111`,
+            '"""',
+          ].join('\n'),
+          { status: 200, headers: { 'Content-Type': 'application/toml' } },
+        );
+      }
+      if (url.includes('/state/0000000000000001/read')) {
+        return new Response('incrn = "1"\nseq = 1\n[entries]\nname = "\\"非GMテスト卓\\""\n', {
+          status: 200,
+          headers: { 'Content-Type': 'application/toml' },
+        });
+      }
+      if (url.includes('/state/0000000000000002/read')) {
+        return new Response('incrn = "1"\nseq = 1\n[entries]\nname = "\\"導入\\""\n', {
+          status: 200,
+          headers: { 'Content-Type': 'application/toml' },
+        });
+      }
+      if (url.includes('/state/0000000100000001/read')) {
+        return new Response('incrn = "1"\nseq = 1\n[entries]\nname = "\\"GMの秘密NPC\\""\n', {
+          status: 200,
+          headers: { 'Content-Type': 'application/toml' },
+        });
+      }
+      if (url.includes('/state/0000000200000001/read')) {
+        return new Response('incrn = "1"\nseq = 1\n[entries]\nname = "\\"PLの探索者\\""\n', {
+          status: 200,
+          headers: { 'Content-Type': 'application/toml' },
+        });
+      }
+      if (url.includes('/members')) {
+        return new Response(
+          `[[members]]\nuser_id = "${gmUid}"\nusername = "gm"\ndispname = "GM"\n[[members]]\nuser_id = "${plUid}"\nusername = "pl"\ndispname = "PL"\n`,
+          { status: 200, headers: { 'Content-Type': 'application/toml' } },
+        );
+      }
+      if (url.includes('/catchup')) {
+        return new Response('', { status: 200, headers: { 'Content-Type': 'application/toml' } });
+      }
+      return new Response('', { status: 200, headers: { 'Content-Type': 'application/toml' } });
+    });
+
+    const target = document.createElement('div');
+    document.body.appendChild(target);
+    const api = new AlhalteApi({
+      baseUrl: 'https://vtt.example',
+      fetchImpl: fetchMock as unknown as typeof fetch,
+    });
+    api.subscribeNotify = () => () => {};
+    const instance = mount(App, {
+      target,
+      props: { initialPath: '/banquette/NonGmTest', api },
+    });
+    flushSync();
+    await new Promise((r) => setTimeout(r, 80));
+    flushSync();
+
+    // 1. Non-GM opens Character Roster: SegmentedButton is hidden and GM's NPC is never listed
+    const rosterBtn = target.querySelector<HTMLButtonElement>(
+      'button[aria-label="キャラクター一覧"]',
+    );
+    expect(rosterBtn).not.toBeNull();
+    rosterBtn!.click();
+    await new Promise((r) => setTimeout(r, 20));
+    flushSync();
+
+    const rosterDialog = [...target.querySelectorAll<HTMLDialogElement>('dialog')].find((d) =>
+      d.textContent?.includes('キャラクター一覧'),
+    );
+    expect(rosterDialog).not.toBeNull();
+    expect(rosterDialog!.querySelector('.roster-filter-segmented')).toBeNull();
+    expect(rosterDialog!.textContent).not.toContain('すべてのキャラ');
+    expect(rosterDialog!.textContent).toContain('PLの探索者');
+    expect(rosterDialog!.textContent).not.toContain('GMの秘密NPC');
+
+    // Close dialog before clicking SceneIsland button
+    const closeBtn = [...rosterDialog!.querySelectorAll<HTMLButtonElement>('button')].find((b) =>
+      b.textContent?.includes('閉じる'),
+    );
+    closeBtn?.click();
+    flushSync();
+
+    // 2. Clicking foreground/background image button in SceneIsland opens VisualPopover cleanly
+    const bgiBtn = target.querySelector<HTMLButtonElement>('button[aria-label="前景・背景画像"]');
+    expect(bgiBtn).not.toBeNull();
+    expect(() => {
+      bgiBtn!.click();
+      flushSync();
+    }).not.toThrow();
+    await new Promise((r) => setTimeout(r, 20));
+    flushSync();
+    expect(target.textContent).toContain('前景画像');
+    expect(target.textContent).toContain('背景画像');
 
     unmount(instance);
     target.remove();

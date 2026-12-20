@@ -318,11 +318,7 @@
         size="s"
         aria-label="前景・背景画像"
         onpointerdown={() => handleAnchorPointerDown('bgi')}
-        onclick={() => {
-          bgiKeepAspect = true;
-          syncBgiInputsFromStore(store.activeBgi);
-          togglePanel('bgi');
-        }}
+        onclick={() => togglePanel('bgi')}
       >
         <Icon>image</Icon>
       </IconButton>

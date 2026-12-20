@@ -1,6 +1,6 @@
 //! Standalone HTML and resolved-message TOML export builders for `orfevre::emporter`.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::fmt::Write;
 
 use carte::{GenerastNode, ManifestId, MessageAttachment};
@@ -124,7 +124,10 @@ pub struct ExportedHtmlMessage {
     /// Whether the message was edited.
     #[serde(default)]
     pub edited: bool,
-    /// Static `data:image/...` or safe image URL for the speaker avatar.
+    /// Optional key into [`StandaloneHtmlExportRequest::icons`].
+    #[serde(default, rename = "iconId")]
+    pub icon_id: Option<String>,
+    /// Static `data:image/...` or safe image URL for the speaker avatar (used when `icon_id` is omitted).
     #[serde(default, rename = "iconUrl")]
     pub icon_url: String,
     /// Optional pre-rendered HTML produced by `orfevre::cuisinier`.
@@ -201,6 +204,9 @@ pub struct StandaloneHtmlExportRequest {
     /// Room-wide global tabs.
     #[serde(default, rename = "globalTabs")]
     pub global_tabs: Vec<ExportedHtmlTab>,
+    /// Optional deduplicated icon table (`iconId -> data:image/...` or safe image URL).
+    #[serde(default)]
+    pub icons: BTreeMap<String, String>,
 }
 
 fn is_safe_image_url(url: &str) -> bool {
@@ -220,11 +226,69 @@ fn is_safe_image_url(url: &str) -> bool {
         || (lower.starts_with('/') && !lower.starts_with("//"))
 }
 
-fn render_avatar_html(icon_url: &str) -> String {
-    if is_safe_image_url(icon_url) {
-        let escaped = html_escape::encode_double_quoted_attribute(icon_url.trim());
+#[derive(Default)]
+struct IconRegistry {
+    by_url: HashMap<String, usize>,
+    urls: Vec<String>,
+}
+
+impl IconRegistry {
+    fn register(&mut self, url: &str) -> Option<usize> {
+        let trimmed = url.trim();
+        if !is_safe_image_url(trimmed) {
+            return None;
+        }
+        if let Some(&idx) = self.by_url.get(trimmed) {
+            return Some(idx);
+        }
+        let idx = self.urls.len();
+        self.urls.push(trimmed.to_string());
+        self.by_url.insert(trimmed.to_string(), idx);
+        Some(idx)
+    }
+
+    fn render_css(&self) -> String {
+        let mut css = String::new();
+        for (idx, url) in self.urls.iter().enumerate() {
+            let escaped = escape_css_url_string(url);
+            let _ = writeln!(
+                css,
+                ".alht-ico-{idx} {{ background-image: url(\"{escaped}\"); }}"
+            );
+        }
+        css
+    }
+}
+
+fn escape_css_url_string(url: &str) -> String {
+    let mut out = String::with_capacity(url.len());
+    for ch in url.chars() {
+        match ch {
+            '\\' => out.push_str("\\\\"),
+            '"' => out.push_str("\\\""),
+            '\n' => out.push_str("\\a "),
+            '\r' => out.push_str("\\d "),
+            '\0' => {}
+            '<' => out.push_str("\\3c "),
+            _ => out.push(ch),
+        }
+    }
+    out
+}
+
+fn render_avatar_html(
+    icon_id: Option<&str>,
+    icon_url: &str,
+    icons: &BTreeMap<String, String>,
+    registry: &mut IconRegistry,
+) -> String {
+    let effective_url = icon_id
+        .and_then(|id| icons.get(id))
+        .map(String::as_str)
+        .unwrap_or(icon_url);
+    if let Some(idx) = registry.register(effective_url) {
         format!(
-            "<div class=\"message-avatar\" aria-hidden=\"true\"><img src=\"{escaped}\" alt=\"\"></div>"
+            "<div class=\"message-avatar alht-avatar-img alht-ico-{idx}\" aria-hidden=\"true\"></div>"
         )
     } else {
         "<div class=\"message-avatar\" aria-hidden=\"true\"><svg class=\"alht-avatar-mark\" aria-hidden=\"true\"><use href=\"#alht-mark\"/></svg></div>".to_string()
@@ -350,7 +414,12 @@ fn render_metro_popover_html(
     )
 }
 
-fn render_tab_panel_html(tab: &ExportedHtmlTab, hidden: bool) -> String {
+fn render_tab_panel_html(
+    tab: &ExportedHtmlTab,
+    hidden: bool,
+    icons: &BTreeMap<String, String>,
+    registry: &mut IconRegistry,
+) -> String {
     let hidden_cls = if hidden { " alht-hidden" } else { "" };
     let mut body = String::new();
     if tab.messages.is_empty() {
@@ -393,7 +462,7 @@ fn render_tab_panel_html(tab: &ExportedHtmlTab, hidden: bool) -> String {
             let _ = write!(
                 body,
                 "<article class=\"message-card\"><div class=\"message-row\">{}<div class=\"message-content-col\"><div class=\"message-meta\"><span class=\"message-speaker\">{}</span>{emotion_html}{time_html}{edited_html}</div><div class=\"message-body\">{body_html}</div></div></div></article>",
-                render_avatar_html(&m.icon_url),
+                render_avatar_html(m.icon_id.as_deref(), &m.icon_url, icons, registry),
                 html_escape::encode_text(&m.speaker),
             );
         }
@@ -455,7 +524,7 @@ fn build_tab_bar_html(
             let _ = write!(
                 global_group,
                 "<button type=\"button\" class=\"alht-export-tab-btn{}\" aria-pressed=\"{}\" data-tab-target=\"{}\">{}</button>",
-                if active { " active" } else { "false" },
+                if active { " active" } else { "" },
                 if active { "true" } else { "false" },
                 html_escape::encode_double_quoted_attribute(&t.id),
                 html_escape::encode_text(&t.name),
@@ -525,15 +594,27 @@ pub fn export_standalone_html(req: &StandaloneHtmlExportRequest) -> String {
         &req.initial_tab_id,
     );
 
+    let mut icon_registry = IconRegistry::default();
     let mut panels_html = String::new();
     for sc in &ordered_scenes {
         for t in &sc.local_tabs {
-            panels_html.push_str(&render_tab_panel_html(t, t.id != req.initial_tab_id));
+            panels_html.push_str(&render_tab_panel_html(
+                t,
+                t.id != req.initial_tab_id,
+                &req.icons,
+                &mut icon_registry,
+            ));
         }
     }
     for t in &req.global_tabs {
-        panels_html.push_str(&render_tab_panel_html(t, t.id != req.initial_tab_id));
+        panels_html.push_str(&render_tab_panel_html(
+            t,
+            t.id != req.initial_tab_id,
+            &req.icons,
+            &mut icon_registry,
+        ));
     }
+    let icons_css = icon_registry.render_css();
 
     let mut theme_css = String::from(":root {\n  color-scheme: light dark;\n");
     for (k, v) in &req.theme_tokens {
@@ -552,7 +633,7 @@ pub fn export_standalone_html(req: &StandaloneHtmlExportRequest) -> String {
     let safe_scene_title = html_escape::encode_text(&req.initial_scene_title);
 
     format!(
-        "<!DOCTYPE html>\n<html lang=\"ja\">\n<head>\n<meta charset=\"utf-8\">\n<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n<title>{safe_page_title}</title>\n<style>\n{theme_css}\n{}\n</style>\n</head>\n<body class=\"alht-export-body\">\n{ALHALTE_MARK_SYMBOL}\n<div class=\"alht-export-container\">\n<div class=\"alht-export-topbar\">\n<header class=\"alht-export-header\"><h1 id=\"alht-scene-title\" class=\"alht-export-header-title\">{safe_scene_title}</h1>{metro_control}</header>\n{tab_bar_html}\n</div>\n<main class=\"alht-export-messages\">\n{panels_html}\n</main>\n</div>\n<script>{STANDALONE_JS}</script>\n</body>\n</html>\n",
+        "<!DOCTYPE html>\n<html lang=\"ja\">\n<head>\n<meta charset=\"utf-8\">\n<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n<title>{safe_page_title}</title>\n<style>\n{theme_css}\n{}\n{icons_css}</style>\n</head>\n<body class=\"alht-export-body\">\n{ALHALTE_MARK_SYMBOL}\n<div class=\"alht-export-container\">\n<div class=\"alht-export-topbar\">\n<header class=\"alht-export-header\"><h1 id=\"alht-scene-title\" class=\"alht-export-header-title\">{safe_scene_title}</h1>{metro_control}</header>\n{tab_bar_html}\n</div>\n<main class=\"alht-export-messages\">\n{panels_html}\n</main>\n</div>\n<script>{STANDALONE_JS}</script>\n</body>\n</html>\n",
         req.log_content_css
     )
 }
