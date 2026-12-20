@@ -31,95 +31,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "alhalte-banquette"
-version = "0.1.0"
-dependencies = [
- "alhalte-core",
- "getrandom 0.3.4",
- "jiff",
- "rusqlite",
- "serde",
- "tempfile",
- "thiserror",
- "tokio",
- "toml",
- "zip",
-]
-
-[[package]]
-name = "alhalte-bistrot"
-version = "0.1.0"
-dependencies = [
- "alhalte-banquette",
- "alhalte-cellar",
- "alhalte-core",
- "alhalte-maitre-d",
- "axum",
- "clap",
- "tempfile",
- "thiserror",
- "tokio",
- "toml",
- "tower",
- "tower-http",
- "tracing",
- "tracing-subscriber",
-]
-
-[[package]]
-name = "alhalte-cellar"
-version = "0.1.0"
-dependencies = [
- "alhalte-core",
- "getrandom 0.3.4",
- "hex",
- "jiff",
- "rusqlite",
- "serde",
- "tempfile",
- "thiserror",
- "toml",
-]
-
-[[package]]
-name = "alhalte-core"
-version = "0.1.0"
-dependencies = [
- "blake3",
- "getrandom 0.3.4",
- "hex",
- "serde",
- "thiserror",
- "toml",
-]
-
-[[package]]
-name = "alhalte-maitre-d"
-version = "0.1.0"
-dependencies = [
- "alhalte-banquette",
- "alhalte-cellar",
- "alhalte-core",
- "argon2",
- "axum",
- "base64",
- "futures-util",
- "getrandom 0.3.4",
- "http",
- "jiff",
- "rusqlite",
- "serde",
- "serde_json",
- "tempfile",
- "thiserror",
- "tokio",
- "toml",
- "tower",
- "tracing",
- "zip",
-]
-
-[[package]]
 name = "anstream"
 version = "1.0.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -167,23 +78,6 @@ dependencies = [
  "anstyle",
  "once_cell_polyfill",
  "windows-sys",
-]
-
-[[package]]
-name = "apporter"
-version = "0.1.0"
-dependencies = [
- "alhalte-banquette",
- "alhalte-core",
- "base64",
- "blake3",
- "clap",
- "serde",
- "serde_json",
- "tempfile",
- "thiserror",
- "toml",
- "zip",
 ]
 
 [[package]]
@@ -284,6 +178,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "banquette"
+version = "0.1.0"
+dependencies = [
+ "carte",
+ "getrandom 0.3.4",
+ "jiff",
+ "rusqlite",
+ "serde",
+ "tempfile",
+ "thiserror",
+ "tokio",
+ "toml",
+ "zip",
+]
+
+[[package]]
 name = "base64"
 version = "0.22.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -294,6 +204,26 @@ name = "base64ct"
 version = "1.8.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "2af50177e190e07a26ab74f8b1efbfe2ef87da2116221318cb1c2e82baf7de06"
+
+[[package]]
+name = "bistrot"
+version = "0.1.0"
+dependencies = [
+ "axum",
+ "banquette",
+ "carte",
+ "cellar",
+ "clap",
+ "maitre-d",
+ "tempfile",
+ "thiserror",
+ "tokio",
+ "toml",
+ "tower",
+ "tower-http",
+ "tracing",
+ "tracing-subscriber",
+]
 
 [[package]]
 name = "bitflags"
@@ -345,6 +275,24 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "776dfebd015e2d8732c684a2c71003674ccb49457b539b9e82151ba38e96dd7c"
 
 [[package]]
+name = "carte"
+version = "0.1.0"
+dependencies = [
+ "banquette",
+ "base64",
+ "blake3",
+ "clap",
+ "getrandom 0.3.4",
+ "hex",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror",
+ "toml",
+ "zip",
+]
+
+[[package]]
 name = "cc"
 version = "1.9.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -352,6 +300,21 @@ checksum = "877bf67ac8e52449eb2f9e98a344ea163beb70dd1f9eebe3cc5357dcfeaee4df"
 dependencies = [
  "find-msvc-tools",
  "shlex",
+]
+
+[[package]]
+name = "cellar"
+version = "0.1.0"
+dependencies = [
+ "carte",
+ "getrandom 0.3.4",
+ "hex",
+ "jiff",
+ "rusqlite",
+ "serde",
+ "tempfile",
+ "thiserror",
+ "toml",
 ]
 
 [[package]]
@@ -821,6 +784,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "7883d941dae510fb2d978fc3fe018c71c9e2892fd38854de3e8b92c2e5ad9cc5"
 dependencies = [
  "cfg-if",
+ "futures-util",
  "wasm-bindgen",
 ]
 
@@ -858,6 +822,32 @@ name = "log"
 version = "0.4.35"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "5d15f86d12da44cd8d4ec3c73984537eb7f4cadcb9776a575a0a8a05ca11005c"
+
+[[package]]
+name = "maitre-d"
+version = "0.1.0"
+dependencies = [
+ "argon2",
+ "axum",
+ "banquette",
+ "base64",
+ "carte",
+ "cellar",
+ "futures-util",
+ "getrandom 0.3.4",
+ "http",
+ "jiff",
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror",
+ "tokio",
+ "toml",
+ "tower",
+ "tracing",
+ "zip",
+]
 
 [[package]]
 name = "matchers"
@@ -942,10 +932,10 @@ checksum = "384b8ab6d37215f3c5301a95a4accb5d64aa607f1fcb26a11b5303878451b4fe"
 name = "orfevre"
 version = "0.1.0"
 dependencies = [
- "alhalte-core",
- "apporter",
+ "carte",
  "html-escape",
  "serde",
+ "serde-wasm-bindgen",
  "serde_json",
  "thiserror",
  "toml",
@@ -1097,6 +1087,17 @@ checksum = "4148590afebada386688f18773da617792bf2ef03ffc1e4cbd2b1d45b023e0ba"
 dependencies = [
  "serde_core",
  "serde_derive",
+]
+
+[[package]]
+name = "serde-wasm-bindgen"
+version = "0.6.5"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "8302e169f0eddcc139c70f139d19d6467353af16f9fce27e8c30158036a1e16b"
+dependencies = [
+ "js-sys",
+ "serde",
+ "wasm-bindgen",
 ]
 
 [[package]]

@@ -1,0 +1,22 @@
+[package]
+name = "cellar"
+version = "0.1.0"
+edition.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+carte = { path = "../../shared/carte" }
+getrandom = "0.3"
+hex = "0.4"
+jiff = "0.2"
+rusqlite = { version = "0.32", features = ["bundled"] }
+serde = { version = "1.0", features = ["derive"] }
+thiserror = "2.0"
+toml = "0.8"
+
+[dev-dependencies]
+tempfile = "3"
+
+[lints]
+workspace = true

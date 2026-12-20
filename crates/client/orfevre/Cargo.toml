@@ -1,0 +1,30 @@
+[package]
+name = "orfevre"
+version = "0.1.0"
+edition.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[features]
+default = ["hotesse", "cuisinier", "emporter"]
+hotesse = []
+cuisinier = []
+emporter = ["hotesse", "cuisinier", "dep:zip"]
+wasm = ["hotesse", "cuisinier", "emporter", "dep:wasm-bindgen", "dep:serde-wasm-bindgen"]
+
+[dependencies]
+carte = { path = "../../shared/carte", default-features = false, features = ["apporter"] }
+html-escape = "0.2"
+serde = { version = "1.0", features = ["derive"] }
+serde-wasm-bindgen = { version = "0.6", optional = true }
+serde_json = "1.0"
+thiserror = "2.0"
+toml = "0.8"
+wasm-bindgen = { version = "=0.2.129", optional = true }
+zip = { version = "2", default-features = false, features = ["deflate"], optional = true }
+
+[lints]
+workspace = true

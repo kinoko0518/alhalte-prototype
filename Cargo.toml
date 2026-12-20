@@ -1,13 +1,12 @@
 [workspace]
 resolver = "3"
 members = [
-    "crates/alhalte-core",
-    "crates/alhalte-cellar",
-    "crates/alhalte-banquette",
-    "crates/alhalte-maitre-d",
-    "crates/alhalte-bistrot",
-    "crates/apporter",
-    "crates/orfevre",
+    "crates/shared/carte",
+    "crates/server/cellar",
+    "crates/server/banquette",
+    "crates/server/maitre-d",
+    "crates/server/bistrot",
+    "crates/client/orfevre",
 ]
 
 [workspace.package]

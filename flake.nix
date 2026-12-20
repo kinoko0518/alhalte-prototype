@@ -51,7 +51,7 @@
           alht = craneLib.buildPackage (commonRustArgs // {
             inherit cargoArtifacts;
             pname = "alht";
-            cargoExtraArgs = "-p alhalte-bistrot";
+            cargoExtraArgs = "-p bistrot";
             doCheck = false;
           });
 

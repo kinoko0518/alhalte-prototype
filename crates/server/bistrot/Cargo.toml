@@ -1,0 +1,31 @@
+[package]
+name = "bistrot"
+version = "0.1.0"
+edition.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+
+[[bin]]
+name = "alht"
+path = "src/main.rs"
+
+[dependencies]
+banquette = { path = "../banquette" }
+carte = { path = "../../shared/carte" }
+cellar = { path = "../cellar" }
+maitre-d = { path = "../maitre-d" }
+axum = "0.8"
+clap = { version = "4", features = ["derive"] }
+thiserror = "2.0"
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "signal", "net"] }
+tower-http = { version = "0.6", features = ["fs", "trace"] }
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+
+[dev-dependencies]
+tempfile = "3"
+toml = "0.8"
+tower = { version = "0.5", features = ["util"] }
+
+[lints]
+workspace = true
