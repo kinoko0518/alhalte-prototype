@@ -5,6 +5,7 @@ import { describe, expect, it, vi } from 'vitest';
 import App from '../src/App.svelte';
 import LogComposer from '../src/components/Room/log/Composer.svelte';
 import LogMessageItem from '../src/components/Room/log/MessageItem.svelte';
+import LogPanel from '../src/components/Room/log/Panel.svelte';
 import NovelLayer from '../src/components/Room/NovelLayer.svelte';
 import { AlhalteApi } from '../src/lib/api';
 import { RECENT_ROOMS_STORAGE_KEY, recordRecentRoom } from '../src/lib/localCache';
@@ -1181,5 +1182,63 @@ describe('Argenterie App routing & UI smoke tests', () => {
     unmount(novelInstance);
     chatTarget.remove();
     novelTarget.remove();
+  });
+
+  it('renders typing indicator in LogPanel and emits onTypingChange from LogComposer', async () => {
+    const typingEvents: Array<{ addr: string; active: boolean; speaker: string }> = [];
+    const target = document.createElement('div');
+    document.body.appendChild(target);
+    const instance = mount(LogPanel, {
+      target,
+      props: {
+        open: true,
+        sceneName: '導入',
+        activeTabAddr: '0000000000000001',
+        localTabs: [
+          {
+            name: 'シーン',
+            addrHex: '0000000000000001',
+            binding: 'argenterie.scene.log.シーン',
+            isGlobal: false,
+            manifestId: '00000000',
+            channelPtr: 1,
+            canRead: true,
+            canWrite: true,
+            isOwner: true,
+          },
+        ],
+        typingUsers: [
+          { key: 'u1', name: '椎菜 雨寧' },
+          { key: 'u2', name: '探索者B' },
+        ],
+        onTypingChange: (addr, active, speaker) => {
+          typingEvents.push({ addr, active, speaker });
+        },
+        onSendMessage: () => {},
+      },
+    });
+    flushSync();
+
+    const indicator = target.querySelector<HTMLElement>('.log-typing-indicator');
+    expect(indicator?.textContent).toContain('椎菜 雨寧、探索者B が入力中…');
+
+    const textarea = target.querySelector<HTMLTextAreaElement>('textarea.composer-textarea');
+    expect(textarea).not.toBeNull();
+    textarea!.value = '目星を振ります';
+    textarea!.dispatchEvent(new Event('input', { bubbles: true }));
+    flushSync();
+
+    expect(typingEvents.some((e) => e.addr === '0000000000000001' && e.active)).toBe(true);
+
+    const sendBtn = target.querySelector<HTMLButtonElement>('button[aria-label="送信"]');
+    expect(sendBtn).not.toBeNull();
+    sendBtn!.click();
+    await Promise.resolve();
+    flushSync();
+
+    expect(typingEvents[typingEvents.length - 1]?.active).toBe(false);
+
+    unmount(instance);
+    target.remove();
   });
 });

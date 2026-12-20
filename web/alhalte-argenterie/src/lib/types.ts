@@ -96,7 +96,7 @@ export interface AuthMap {
 /** Standard room role presets defined by `alhalte-core`. */
 export type RoomRolePreset = 'gm' | 'pl' | 'spectator' | 'omniscient';
 
-/** Declared `[[state]]` or `[[channel]]` entry inside a manifest. */
+/** Declared `[[state]]`, `[[channel]]`, or `[[ephemeral]]` entry inside a manifest. */
 export interface ManifestResourceEntry {
   binding: string;
   ptr: number;
@@ -117,6 +117,7 @@ export interface ParsedManifest {
   postmask?: AuthMap;
   states: ManifestResourceEntry[];
   channels: ManifestResourceEntry[];
+  ephemerals: ManifestResourceEntry[];
   extraMeta: Record<string, unknown>;
 }
 
@@ -341,6 +342,19 @@ export interface SnapshotItem {
   entries: Record<string, string>;
 }
 
+/** Response returned by `POST /banquette/{room}/ephemeral/{hex}/send`. */
+export interface EphemeralSendResponse {
+  timestamp: number;
+}
+
+/** Active typer indicator entry tracked per channel from `ephemeral` SSE events. */
+export interface TypingUserInfo {
+  key: string;
+  userId?: string;
+  name: string;
+  expiresAt: number;
+}
+
 /** Real-time SSE notification event emitted by `GET /banquette/{room}/notify`. */
 export type BanquetteNotifyEvent =
   | {
@@ -355,6 +369,13 @@ export type BanquetteNotifyEvent =
       seq: number;
       set: Record<string, string>;
       delete: string[];
+    }
+  | {
+      type: 'ephemeral';
+      ephemeral: string;
+      account_id?: string;
+      timestamp: number;
+      payload: string;
     }
   | {
       type: 'manifest_new';

@@ -42,6 +42,9 @@ export function createRoomStore(roomId: string, api: AlhalteApi) {
     onChannelHeadEvent: (evt) => {
       channelsStore.handleChannelHeadEvent(evt);
     },
+    onEphemeralEvent: (evt) => {
+      channelsStore.handleEphemeralEvent(evt);
+    },
     onManifestsReloaded: async () => {
       await channelsStore.syncActiveTabOnManifestReload();
       scenesStore.applySceneMaterialYouIfNeeded(scenesStore.activeScene);
@@ -49,6 +52,7 @@ export function createRoomStore(roomId: string, api: AlhalteApi) {
     onResyncOtherChannels: () => channelsStore.resyncOtherChannels(),
     onDisposeSubStores: () => {
       tabletopStore.dispose();
+      channelsStore.dispose();
     },
   });
 
@@ -218,6 +222,9 @@ export function createRoomStore(roomId: string, api: AlhalteApi) {
     get activeTabMessages() {
       return channelsStore.activeTabMessages;
     },
+    get activeTabTypers() {
+      return channelsStore.activeTabTypers;
+    },
 
     // Lifecycle & Lazy Load triggers
     initialize: session.initialize,
@@ -237,6 +244,7 @@ export function createRoomStore(roomId: string, api: AlhalteApi) {
     // Auth helpers
     canOwnManifest: session.canOwnManifest,
     canWriteState: session.canWriteState,
+    canWriteEphemeral: session.canWriteEphemeral,
     isExplicitCharacterOwner: charactersStore.isExplicitCharacterOwner,
     canEditCharacter: charactersStore.canEditCharacter,
     canDeleteCharacter: charactersStore.canDeleteCharacter,
@@ -244,6 +252,7 @@ export function createRoomStore(roomId: string, api: AlhalteApi) {
     // Channel actions
     catchupChannel: channelsStore.catchupChannel,
     setActiveTab: channelsStore.setActiveTab,
+    notifyTyping: channelsStore.notifyTyping,
     sendMessage: channelsStore.sendMessage,
     editMessage: channelsStore.editMessage,
     deleteMessage: channelsStore.deleteMessage,

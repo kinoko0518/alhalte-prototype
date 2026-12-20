@@ -2,6 +2,7 @@ import type {
   BanquetteNotifyEvent,
   CatchupMessageItem,
   ChannelAppendResult,
+  EphemeralSendResponse,
   ManifestRecord,
   RoomMember,
   SnapshotItem,
@@ -180,6 +181,22 @@ export function createBanquetteApi(client: AlhalteHttpClient) {
       });
     },
 
+    /** `POST {base}/banquette/{room}/ephemeral/{hex}/send` */
+    async sendEphemeral(
+      roomId: string,
+      addrHex: string,
+      payload: string | TomlRecord,
+    ): Promise<EphemeralSendResponse> {
+      const parsed = await client.sendToml(
+        'POST',
+        `/banquette/${encodeURIComponent(roomId)}/ephemeral/${encodeURIComponent(addrHex)}/send`,
+        typeof payload === 'string' ? payload : sanitizeTomlTable(payload),
+      );
+      return {
+        timestamp: toNumber(parsed.timestamp),
+      };
+    },
+
     /** `GET {base}/banquette/{room}/members` */
     async listRoomMembers(roomId: string): Promise<RoomMember[]> {
       const parsed = await client.getToml(`/banquette/${encodeURIComponent(roomId)}/members`);
@@ -256,6 +273,16 @@ export function createBanquetteApi(client: AlhalteHttpClient) {
           set: decodeStateDeltaSet(d.set),
           delete: Array.isArray(d.delete) ? d.delete.map(String) : [],
         })),
+        bindJson('ephemeral', (d) => {
+          const accountId = toOptionalString(d.account_id)?.trim().toLowerCase();
+          return {
+            type: 'ephemeral',
+            ephemeral: String(d.ephemeral ?? '').toLowerCase(),
+            ...(accountId ? { account_id: accountId } : {}),
+            timestamp: toNumber(d.timestamp),
+            payload: typeof d.payload === 'string' ? d.payload : '',
+          };
+        }),
         bindJson('manifest_new', (d) => ({
           type: 'manifest_new',
           manifest_id: String(d.manifest_id ?? ''),

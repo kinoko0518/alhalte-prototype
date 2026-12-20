@@ -33,6 +33,8 @@ export const BINDING_LOBBY_ROOMDATA = 'argenterie.lobby.roomdata';
 export const BINDING_LOBBY_LOG_PREFIX = 'argenterie.lobby.log.';
 export const BINDING_SCENE_TABLETOP = 'argenterie.scene.tabletop';
 export const BINDING_SCENE_LOG_PREFIX = 'argenterie.scene.log.';
+export const BINDING_SCENE_EPHEMERAL = 'argenterie.scene.ephemeral';
+export const BINDING_LOG_EPHEMERAL_PREFIX = 'argenterie.log.ephemeral.';
 export const BINDING_CHARACTER_PROFILE = 'argenterie.character.profile';
 export const BINDING_CHARACTER_STATUS = 'argenterie.character.status';
 export const BINDING_CHARACTER_SECRET = 'argenterie.character.secret';
@@ -56,6 +58,7 @@ export interface ManifestSerializeInput {
   };
   states?: Array<{ binding: string; ptr: number; auth: AuthMap }>;
   channels?: Array<{ binding: string; ptr: number; auth: AuthMap }>;
+  ephemerals?: Array<{ binding: string; ptr: number; auth: AuthMap }>;
 }
 
 // ============================================================================
@@ -261,6 +264,7 @@ export function parseManifestBody(
     postmask,
     states: parseResources(root.state),
     channels: parseResources(root.channel),
+    ephemerals: parseResources(root.ephemeral),
     extraMeta,
   };
 }
@@ -300,6 +304,13 @@ export function serializeManifestBody(doc: ManifestSerializeInput): string {
       binding: c.binding,
       ptr: c.ptr,
       auth: serializeAuthMap(c.auth),
+    }));
+  }
+  if (doc.ephemerals && doc.ephemerals.length > 0) {
+    root.ephemeral = doc.ephemerals.map((e) => ({
+      binding: e.binding,
+      ptr: e.ptr,
+      auth: serializeAuthMap(e.auth),
     }));
   }
   return stringifyToml(root);

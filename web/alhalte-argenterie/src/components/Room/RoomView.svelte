@@ -566,6 +566,7 @@
     bind:replyToHead
     bind:pendingAttachments
     {attachmentNames}
+    typingUsers={store.activeTabTypers}
     onClose={() => {
       logOpen = false;
     }}
@@ -577,6 +578,7 @@
     onCreateTab={handleCreateTab}
     onExport={handleExport}
     onSendMessage={handleSendMessage}
+    onTypingChange={(addr, active, speaker) => store.notifyTyping(addr, active, speaker)}
     onEditMessage={handleEditMessage}
     onDeleteMessage={handleDeleteMessage}
     onAttachFile={() => openAssetPicker('attachment', 'all')}

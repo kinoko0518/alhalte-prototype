@@ -31,6 +31,7 @@
     pendingAttachments?: MessageAttachment[];
     attachmentNames?: Record<string, string>;
     onSendMessage?: (payload: LogPanelSendPayload) => void | Promise<void>;
+    onTypingChange?: (channelAddrHex: string, active: boolean, speaker: string) => void;
     onAttachFile?: () =>
       | void
       | MessageAttachment
@@ -55,6 +56,7 @@
     pendingAttachments = $bindable<MessageAttachment[]>([]),
     attachmentNames = {},
     onSendMessage,
+    onTypingChange,
     onAttachFile,
     onOpenSceneSplit,
   }: Props = $props();
@@ -416,9 +418,29 @@
     }
   });
 
+  let prevTypingTabAddr = '';
+  $effect(() => {
+    const tab = activeTabAddr;
+    if (prevTypingTabAddr && prevTypingTabAddr !== tab) {
+      onTypingChange?.(prevTypingTabAddr, false, effectiveSpeakerName);
+    }
+    prevTypingTabAddr = tab;
+    return () => {
+      if (tab) {
+        onTypingChange?.(tab, false, effectiveSpeakerName);
+      }
+    };
+  });
+
+  function emitTypingState(text: string): void {
+    if (!canWriteActiveTab || !activeTabAddr) return;
+    onTypingChange?.(activeTabAddr, text.trim().length > 0, effectiveSpeakerName);
+  }
+
   function handleComposerInput(): void {
     paletteDismissedText = null;
     syncComposerCursor();
+    emitTypingState(composerText);
   }
 
   function applyPaletteLine(line: string): void {
@@ -428,6 +450,7 @@
     const rest = nl >= 0 ? composerText.slice(nl) : '';
     const nextText = `${line}${rest}`;
     composerText = nextText;
+    emitTypingState(nextText);
     composerCursor = line.length;
     paletteDismissedText = line.trim();
     composerFocused = true;
@@ -489,6 +512,7 @@
     const override = speakerOverride || undefined;
 
     sendingMessage = true;
+    onTypingChange?.(activeTabAddr, false, effectiveSpeakerName);
     try {
       await onSendMessage?.({
         channelAddrHex: activeTabAddr,

@@ -53,6 +53,7 @@ export interface RoomSessionHooks {
   getSceneAssignedUserIds: () => string[];
   onActiveTabletopUpdated: () => void;
   onChannelHeadEvent: (evt: Extract<BanquetteNotifyEvent, { type: 'channel_head' }>) => void;
+  onEphemeralEvent: (evt: Extract<BanquetteNotifyEvent, { type: 'ephemeral' }>) => void;
   onManifestsReloaded: () => Promise<void>;
   onResyncOtherChannels: () => Promise<void>;
   onDisposeSubStores: () => void;
@@ -187,6 +188,18 @@ export function createRoomSessionStore(
       const st = m.states.find((s) => s.addrHex === norm);
       if (st) {
         return (evalCAuth(st.auth, postmaskTable, currentUserId) & PERM_WRITE) !== 0;
+      }
+    }
+    return false;
+  }
+
+  function canWriteEphemeral(addrHex: string | undefined): boolean {
+    if (!addrHex || !canWriteRoom) return false;
+    const norm = addrHex.toLowerCase();
+    for (const m of manifests) {
+      const eph = m.ephemerals.find((e) => e.addrHex === norm);
+      if (eph) {
+        return (evalCAuth(eph.auth, postmaskTable, currentUserId) & PERM_WRITE) !== 0;
       }
     }
     return false;
@@ -467,6 +480,7 @@ export function createRoomSessionStore(
           }),
       states: manifest.states.map(({ binding, ptr, auth }) => ({ binding, ptr, auth })),
       channels: manifest.channels.map(({ binding, ptr, auth }) => ({ binding, ptr, auth })),
+      ephemerals: manifest.ephemerals.map(({ binding, ptr, auth }) => ({ binding, ptr, auth })),
     };
     const body = serializeManifestBody({ ...base, ...overrides });
     await api.setManifest(roomId, manifest.manifestId, body);
@@ -600,6 +614,11 @@ export function createRoomSessionStore(
   function handleNotifyEvent(evt: BanquetteNotifyEvent): void {
     if (evt.type === 'channel_head') {
       hooks.onChannelHeadEvent(evt);
+      return;
+    }
+
+    if (evt.type === 'ephemeral') {
+      hooks.onEphemeralEvent(evt);
       return;
     }
 
@@ -871,6 +890,7 @@ export function createRoomSessionStore(
     canOwnManifest,
     canReadState,
     canWriteState,
+    canWriteEphemeral,
     getStateEntries,
     patchStateCacheOptimistic,
     refreshState,

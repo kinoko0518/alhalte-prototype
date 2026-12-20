@@ -53,7 +53,7 @@ web/
 | `RoomId` | 64 bit | 9 Base64URL (`[A-Za-z0-9_-]{9}`) | 上位 10bit ゼロパディング + 54bit CSPRNG 乱数 |
 | `UserId` / `SessionId` / `Entropy` | 128 bit | 32 hex | CSPRNG 乱数 |
 | `ManifestId` | 32 bit | 8 hex | 部屋内連番（`0` = `/` ルートシーン） |
-| `Address64`（channel / state） | 64 bit | 16 hex | `(manifest_id << 32) \| local_id` |
+| `Address64`（channel / state / ephemeral） | 64 bit | 16 hex | `(manifest_id << 32) \| local_id` |
 | `Head96`（channel message） | 96 bit | 24 hex | `(manifest_id << 64) \| (channel_id << 32) \| seq` |
 
 ### 権限モデル（r-auth / c-auth / postmask）
@@ -144,6 +144,9 @@ kv-limit = 1024
 delta-size-limit = 16 # KiB
 snapshot-limit = 8192
 dirty-buffer = 32
+
+[banquette.ephemeral]
+payload-size-limit = 16 # KiB
 ```
 
 ### cellar（`crates/server/cellar`）
@@ -185,6 +188,8 @@ dirty-buffer = 32
     - `POST {base}/banquette/{room}/state/{hex}/mutate`（`r-auth: write`, `c-auth: write`）→ `set = { k = v }`, `delete = ["k"]`（`kv-limit`, `delta-size-limit` 検証、値は正規 TOML 値リテラルで保存）→ `incrn`, `seq` + SSE `state_delta` 配信
     - `POST {base}/banquette/{room}/state/{hex}/snapshot/take`（`r-auth: write`, `c-auth: read`）→ `keys = [...]`、対象 state を flush し直前 snapshot と完全一致すれば既存 `snap` を返却、異なれば新規 `snap` を即時保存（`snapshot-limit` 検証）
     - `POST {base}/banquette/{room}/state/{hex}/snapshot/get`（`r-auth: read`, `c-auth: read`）→ `snaps = [...]` → `[[snapshots]] snap, entries`
+  - `ephemeral.rs`: manifest の `[[ephemeral]]` に紐づく非永続ブロードキャストプリミティブ（SQLite 書き込み・dirty バッファ操作ゼロ）。
+    - `POST {base}/banquette/{room}/ephemeral/{hex}/send`（`r-auth: write`, `c-auth: write`）→ body = UTF-8 TOML（`payload-size-limit` KiB 上限・構文検証）→ `200` (`timestamp`) ＋ `c-auth: read` を持つ購読者へ SSE `ephemeral` イベント（`ephemeral`, `account_id`, `timestamp`, `payload`）を配信。
   - `members.rs`: `members` テーブル永続化と在室判定の正本。認証済みアクセス・ZIP インポート時の全チャンネル `account_id` を記録する。
     - `GET {base}/banquette/{room}/members`（`r-auth: read`）→ `[[members]] user_id, active`
   - `sse.rs`: `NotifyHub` と接続ごとの在室カウンタ管理（0→1 / 1→0 遷移で `member_presence` を発行し、`WeakUnboundedSender` 経由でアクター終了時に即時クローズ）。
@@ -237,7 +242,7 @@ dirty-buffer = 32
   - 5 つのドメインストア（`roomSession`, `scenes`, `characters`, `tabletop`, `channels`）＋薄いファサード（`roomStore.svelte.ts`）。
   - **Lazy State Load**: 入室時はロビー `roomdata`・アクティブシーン `tabletop`・盤面配置キャラの `profile`/`status`・自分明示所有キャラの `profile` のみ取得。非アクティブシーン・テンプレート・盤面外の他人キャラ・`secret` は各 UI 表示時やシーン切替時にオンデマンド取得し、`manifest_set` SSE 時はキャッシュ済み state を再取得しない。
   - **インクリメンタルタイムラインキャッシュ**: `(head, entropy, content, locks, jargonPipeline)` 指紋で未計算・編集メッセージのみを単一 `executeJargonBatch` 呼び出しで評価し、新規発言時の計算量を $O(N) \to O(1)$ に削減。
-  - **在室リアルタイム更新**: `member_presence` SSE でオンラインユーザー一覧を即時反映。
+  - **在室・入力中リアルタイム更新**: `member_presence` SSE でオンラインユーザー一覧を即時反映し、シーン／秘密タブの `[[ephemeral]]`（`argenterie.scene.ephemeral` / `argenterie.log.ephemeral.<ptr>`）経由で「〇〇が入力中…」インジケータをスロットル配信する。
 - ルート: `/`（ホーム画面）、`/banquette/{room}`（部屋画面）。
 - 部屋画面レイアウト:
   - フィールドパネル（初回自動フィット＋最小縮小 10%、パン・ズーム・ピンチ、パネル/駒の `contain` 表示、0.2s 間引き + tween、長押しメニュー）。

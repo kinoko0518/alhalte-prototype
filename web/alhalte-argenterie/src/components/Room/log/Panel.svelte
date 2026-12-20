@@ -52,11 +52,13 @@
     replyToHead?: string | undefined;
     pendingAttachments?: MessageAttachment[];
     attachmentNames?: Record<string, string>;
+    typingUsers?: Array<{ key: string; name: string }>;
     onClose?: () => void;
     onSelectTab?: (addrHex: string) => void;
     onCreateTab?: (payload: CreateTabPayload) => void | Promise<void>;
     onExport?: (scope: 'scene' | 'room', format: 'html' | 'toml' | 'zip') => void | Promise<void>;
     onSendMessage?: (payload: LogPanelSendPayload) => void | Promise<void>;
+    onTypingChange?: (channelAddrHex: string, active: boolean, speaker: string) => void;
     onEditMessage?: (head: string, newContent: string) => void | Promise<void>;
     onDeleteMessage?: (head: string) => void | Promise<void>;
     onAttachFile?: () =>
@@ -118,11 +120,13 @@
     replyToHead = $bindable<string | undefined>(undefined),
     pendingAttachments = $bindable<MessageAttachment[]>([]),
     attachmentNames = {},
+    typingUsers = [],
     onClose,
     onSelectTab,
     onCreateTab,
     onExport,
     onSendMessage,
+    onTypingChange,
     onEditMessage,
     onDeleteMessage,
     onAttachFile,
@@ -162,6 +166,15 @@
   const replyTargetMessage = $derived(
     replyToHead ? messageByHead.get(replyToHead) : undefined,
   );
+
+  const typingIndicatorText = $derived.by(() => {
+    if (typingUsers.length === 0) return '';
+    if (typingUsers.length === 1) return `${typingUsers[0].name} が入力中…`;
+    if (typingUsers.length === 2) {
+      return `${typingUsers[0].name}、${typingUsers[1].name} が入力中…`;
+    }
+    return `${typingUsers[0].name}、${typingUsers[1].name} ほか${typingUsers.length - 2}名が入力中…`;
+  });
 
   function showToast(msg: string): void {
     onFeedback?.(msg);
@@ -683,6 +696,16 @@
       onCancelEdit={cancelInlineEdit}
     />
 
+    <!-- 4.5. Typing Indicator -->
+    {#if typingIndicatorText}
+      <div class="log-typing-indicator" role="status" aria-live="polite">
+        <span class="log-typing-dots" aria-hidden="true">
+          <span></span><span></span><span></span>
+        </span>
+        <span class="log-typing-text">{typingIndicatorText}</span>
+      </div>
+    {/if}
+
     <!-- 5. 2-State Discord-Style Composer (hidden when active tab is read-only) -->
     {#if canWriteActiveTab}
       <LogComposer
@@ -702,6 +725,7 @@
         bind:pendingAttachments
         {attachmentNames}
         {onSendMessage}
+        {onTypingChange}
         {onAttachFile}
         {onOpenSceneSplit}
       />
@@ -943,6 +967,59 @@
     min-width: 0;
   }
 
+  .log-typing-indicator {
+    flex: none;
+    display: flex;
+    align-items: center;
+    gap: 0.375rem;
+    padding: 0.25rem 0.875rem;
+    font-size: 0.75rem;
+    line-height: 1.125rem;
+    color: var(--np-color-on-surface-variant);
+    background-color: var(--np-color-surface-container-low);
+  }
+
+  .log-typing-text {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .log-typing-dots {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.1875rem;
+    flex: none;
+  }
+
+  .log-typing-dots span {
+    width: 0.3125rem;
+    height: 0.3125rem;
+    border-radius: 9999px;
+    background-color: var(--np-color-primary);
+    opacity: 0.35;
+    animation: log-typing-pulse 1.2s ease-in-out infinite;
+  }
+
+  .log-typing-dots span:nth-child(2) {
+    animation-delay: 0.2s;
+  }
+
+  .log-typing-dots span:nth-child(3) {
+    animation-delay: 0.4s;
+  }
+
+  @keyframes log-typing-pulse {
+    0%, 80%, 100% {
+      opacity: 0.3;
+      transform: translateY(0);
+    }
+    40% {
+      opacity: 1;
+      transform: translateY(-2px);
+    }
+  }
+
   .virtual-point-anchor {
     position: fixed;
     width: 1px;
@@ -954,6 +1031,11 @@
     .log-panel-docked,
     .log-panel-docked-inner {
       transition: none;
+    }
+
+    .log-typing-dots span {
+      animation: none;
+      opacity: 0.75;
     }
   }
 </style>

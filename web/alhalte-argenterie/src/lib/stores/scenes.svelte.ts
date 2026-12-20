@@ -2,6 +2,7 @@ import { applyMaterialYouFromImageUrl } from '../materialYou';
 import {
   BINDING_CHARACTER_PROFILE,
   BINDING_CHARACTER_STATUS,
+  BINDING_SCENE_EPHEMERAL,
   BINDING_SCENE_LOG_PREFIX,
   BINDING_SCENE_TABLETOP,
   PERM_ALL,
@@ -217,6 +218,13 @@ export function createScenesStore(deps: ScenesStoreDeps) {
         ptr: idx + 1,
         auth: { default: channelAuth.default, users: { ...channelAuth.users } },
       })),
+      ephemerals: [
+        {
+          binding: BINDING_SCENE_EPHEMERAL,
+          ptr: 1,
+          auth: { default: channelAuth.default, users: { ...channelAuth.users } },
+        },
+      ],
     });
 
     const { manifest_id } = await session.api.newManifest(session.roomId, manifestBody);
@@ -407,10 +415,17 @@ export function createScenesStore(deps: ScenesStoreDeps) {
       return { binding: c.binding, ptr: c.ptr, auth: cloneAuth() };
     });
 
+    const nextEphemerals = manifest.ephemerals.map((e) =>
+      e.binding === BINDING_SCENE_EPHEMERAL
+        ? { binding: e.binding, ptr: e.ptr, auth: cloneAuth() }
+        : { binding: e.binding, ptr: e.ptr, auth: e.auth },
+    );
+
     if (isRoot) {
       await session.persistManifestFrom(manifest, {
         states: nextStates,
         channels: nextChannels,
+        ephemerals: nextEphemerals,
       });
       return;
     }
@@ -424,6 +439,7 @@ export function createScenesStore(deps: ScenesStoreDeps) {
       },
       states: nextStates,
       channels: nextChannels,
+      ephemerals: nextEphemerals,
     });
   }
 
