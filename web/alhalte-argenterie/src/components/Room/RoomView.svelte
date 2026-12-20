@@ -30,18 +30,18 @@
   import AccountSettingsDialog from '../Home/AccountSettingsDialog.svelte';
   import AdaptiveMenu from '../ui/AdaptiveMenu.svelte';
   import AssetPickerModal from './AssetPickerModal.svelte';
-  import CharacterEditModal from './CharacterEditModal.svelte';
-  import CharacterIsland from './CharacterIsland.svelte';
-  import CharacterRosterDialog from './CharacterRosterDialog.svelte';
-  import FieldPanel from './FieldPanel.svelte';
-  import LogPanel, { type CreateTabPayload, type LogPanelSendPayload } from './LogPanel.svelte';
+  import CharacterEditModal from './character/EditModal.svelte';
+  import CharacterIsland from './character/Island.svelte';
+  import CharacterRosterDialog from './character/RosterDialog.svelte';
+  import FieldPanel from './tabletop/FieldPanel.svelte';
+  import LogPanel, { type CreateTabPayload, type LogPanelSendPayload } from './log/Panel.svelte';
   import NovelLayer from './NovelLayer.svelte';
   import RoomSettingsModal from './RoomSettingsModal.svelte';
-  import SceneIsland from './SceneIsland.svelte';
-  import SceneMetroPopover from './SceneMetroPopover.svelte';
-  import ScenePermissionsModal from './ScenePermissionsModal.svelte';
-  import SceneSplitModal, { type SceneSplitConfirmPayload } from './SceneSplitModal.svelte';
-  import TabletopIsland from './TabletopIsland.svelte';
+  import SceneIsland from './scene/Island.svelte';
+  import SceneMetroPopover from './scene/MetroPopover.svelte';
+  import ScenePermissionsModal from './scene/PermissionsModal.svelte';
+  import SceneSplitModal, { type SceneSplitConfirmPayload } from './scene/SplitModal.svelte';
+  import TabletopIsland from './tabletop/Island.svelte';
 
   interface Props {
     roomId: string;

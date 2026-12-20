@@ -8,16 +8,16 @@
     MenuItem,
   } from 'noph-ui';
   import { Icon } from 'noph-ui/icons';
-  import type { AlhalteApi } from '../../lib/api';
-  import { resolveAssetUrl as resolveTinOrUrl } from '../../lib/resolvers';
-  import type { RoomStore } from '../../lib/roomStore.svelte';
-  import type { TabletopTemplateView } from '../../lib/types';
-  import { usePortrait } from '../../utils/viewport.svelte';
-  import AdaptiveMenu from '../ui/AdaptiveMenu.svelte';
-  import EntityAvatar from '../ui/EntityAvatar.svelte';
-  import SceneBgmPopover from './SceneBgmPopover.svelte';
-  import SceneMetroPopover from './SceneMetroPopover.svelte';
-  import SceneVisualPopover from './SceneVisualPopover.svelte';
+  import type { AlhalteApi } from '../../../lib/api';
+  import { resolveAssetUrl as resolveTinOrUrl } from '../../../lib/resolvers';
+  import type { RoomStore } from '../../../lib/roomStore.svelte';
+  import type { TabletopTemplateView } from '../../../lib/types';
+  import { usePortrait } from '../../../utils/viewport.svelte';
+  import AdaptiveMenu from '../../ui/AdaptiveMenu.svelte';
+  import EntityAvatar from '../../ui/EntityAvatar.svelte';
+  import SceneBgmPopover from './BgmPopover.svelte';
+  import SceneMetroPopover from './MetroPopover.svelte';
+  import SceneVisualPopover from './VisualPopover.svelte';
 
   type PanelKind = 'bgm' | 'bgi' | 'templates' | 'account';
 

@@ -1,7 +1,7 @@
 <script lang="ts">
   import { List, ListItem } from 'noph-ui';
   import { Icon } from 'noph-ui/icons';
-  import type { ParsedAttachment } from './LogMessageItem.svelte';
+  import type { ParsedAttachment } from './MessageItem.svelte';
 
   interface Props {
     mentionCandidates: ParsedAttachment[] | null;

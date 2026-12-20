@@ -9,8 +9,8 @@
 <script lang="ts">
   import { Button, IconButton, TextField } from "noph-ui";
   import { Icon } from "noph-ui/icons";
-  import type { AlhalteApi } from "../../lib/api";
-  import { resolveAssetUrl } from "../../lib/resolvers";
+  import type { AlhalteApi } from "../../../lib/api";
+  import { resolveAssetUrl } from "../../../lib/resolvers";
 
   interface Props {
     api: AlhalteApi;

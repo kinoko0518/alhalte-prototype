@@ -1,8 +1,8 @@
 <script lang="ts">
   import { ButtonGroup, IconButton, Slider } from 'noph-ui';
   import { Icon } from 'noph-ui/icons';
-  import type { RoomStore } from '../../lib/roomStore.svelte';
-  import AdaptiveMenu from '../ui/AdaptiveMenu.svelte';
+  import type { RoomStore } from '../../../lib/roomStore.svelte';
+  import AdaptiveMenu from '../../ui/AdaptiveMenu.svelte';
 
   interface Props {
     open?: boolean;

@@ -1,5 +1,5 @@
 <script lang="ts" module>
-  import type { CreateCharacterInput } from "../../lib/roomStore.svelte";
+  import type { CreateCharacterInput } from "../../../lib/roomStore.svelte";
 
   export interface CharacterEditSavePayload {
     mode: "create" | "edit";
@@ -16,26 +16,26 @@
     LinearProgress,
   } from "noph-ui";
   import { Icon } from "noph-ui/icons";
-  import type { AlhalteApi } from "../../lib/api";
-  import { convertCcfoliaCharacter } from "../../lib/orfevre";
-  import { BINDING_CHARACTER_STATUS } from "../../lib/roomAuth";
-  import type { RoomStore } from "../../lib/roomStore.svelte";
+  import type { AlhalteApi } from "../../../lib/api";
+  import { convertCcfoliaCharacter } from "../../../lib/orfevre";
+  import { BINDING_CHARACTER_STATUS } from "../../../lib/roomAuth";
+  import type { RoomStore } from "../../../lib/roomStore.svelte";
   import type {
     CharacterEmotionEntry,
     CharacterParameterEntry,
     CharacterStatusEntry,
     CharacterView,
-  } from "../../lib/types";
-  import AssetPickerModal from "./AssetPickerModal.svelte";
-  import CharacterAccessSection from "./CharacterAccessSection.svelte";
+  } from "../../../lib/types";
+  import AssetPickerModal from "../AssetPickerModal.svelte";
+  import CharacterAccessSection from "./AccessSection.svelte";
   import CharacterPaletteSection, {
     type EditableEmotionRow,
-  } from "./CharacterPaletteSection.svelte";
-  import CharacterProfileSection from "./CharacterProfileSection.svelte";
+  } from "./PaletteSection.svelte";
+  import CharacterProfileSection from "./ProfileSection.svelte";
   import CharacterStatusSection, {
     type EditableParamRow,
     type EditableStatusRow,
-  } from "./CharacterStatusSection.svelte";
+  } from "./StatusSection.svelte";
 
   interface Props {
     open?: boolean;

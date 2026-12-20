@@ -5,12 +5,12 @@
     METRO_ROW_HEIGHT,
     buildSceneMetroGraph,
     computeMetroGeometry,
-  } from '../../lib/metroRender';
-  import type { MetroGraph } from '../../lib/orfevre';
-  import type { RoomStore } from '../../lib/roomStore.svelte';
-  import type { MenuPlacement } from '../../utils/menuPosition';
-  import { usePortrait } from '../../utils/viewport.svelte';
-  import AdaptiveMenu from '../ui/AdaptiveMenu.svelte';
+  } from '../../../lib/metroRender';
+  import type { MetroGraph } from '../../../lib/orfevre';
+  import type { RoomStore } from '../../../lib/roomStore.svelte';
+  import type { MenuPlacement } from '../../../utils/menuPosition';
+  import { usePortrait } from '../../../utils/viewport.svelte';
+  import AdaptiveMenu from '../../ui/AdaptiveMenu.svelte';
 
   interface Props {
     open?: boolean;

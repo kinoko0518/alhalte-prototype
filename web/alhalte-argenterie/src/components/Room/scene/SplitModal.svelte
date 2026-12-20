@@ -26,15 +26,15 @@
     Switch,
   } from 'noph-ui';
   import { Icon } from 'noph-ui/icons';
-  import { resolveAssetUrl } from '../../lib/resolvers';
-  import EntityAvatar from '../ui/EntityAvatar.svelte';
-  import { formatManifestId } from '../../lib/roomAuth';
-  import { getHeadScenes } from '../../lib/roomParsers';
-  import type { RoomStore } from '../../lib/roomStore.svelte';
-  import type { SceneView, UserProfile } from '../../lib/types';
-  import { createLongPress } from '../../utils/longPress';
-  import { usePortrait } from '../../utils/viewport.svelte';
-  import AdaptiveMenu from '../ui/AdaptiveMenu.svelte';
+  import { resolveAssetUrl } from '../../../lib/resolvers';
+  import EntityAvatar from '../../ui/EntityAvatar.svelte';
+  import { formatManifestId } from '../../../lib/roomAuth';
+  import { getHeadScenes } from '../../../lib/roomParsers';
+  import type { RoomStore } from '../../../lib/roomStore.svelte';
+  import type { SceneView, UserProfile } from '../../../lib/types';
+  import { createLongPress } from '../../../utils/longPress';
+  import { usePortrait } from '../../../utils/viewport.svelte';
+  import AdaptiveMenu from '../../ui/AdaptiveMenu.svelte';
 
   interface Props {
     open?: boolean;

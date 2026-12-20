@@ -1,7 +1,7 @@
 <script lang="ts">
   import { Button, IconButton } from 'noph-ui';
   import { Icon } from 'noph-ui/icons';
-  import type { LogTabRef } from '../../lib/types';
+  import type { LogTabRef } from '../../../lib/types';
 
   interface Props {
     localTabs: LogTabRef[];

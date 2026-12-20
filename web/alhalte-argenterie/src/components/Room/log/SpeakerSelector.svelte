@@ -1,9 +1,9 @@
 <script lang="ts">
   import { Divider, MenuItem } from 'noph-ui';
-  import { resolveCharacterIconUrl } from '../../lib/resolvers';
-  import type { CharacterView } from '../../lib/types';
-  import AdaptiveMenu from '../ui/AdaptiveMenu.svelte';
-  import EntityAvatar from '../ui/EntityAvatar.svelte';
+  import { resolveCharacterIconUrl } from '../../../lib/resolvers';
+  import type { CharacterView } from '../../../lib/types';
+  import AdaptiveMenu from '../../ui/AdaptiveMenu.svelte';
+  import EntityAvatar from '../../ui/EntityAvatar.svelte';
 
   const SPEAKER_MENU_MAX_VISIBLE_ROWS = 12;
   const SPEAKER_MENU_ROW_HEIGHT_PX = 48;

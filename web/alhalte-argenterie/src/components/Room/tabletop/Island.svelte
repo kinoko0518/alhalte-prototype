@@ -1,9 +1,9 @@
 <script lang="ts">
   import { IconButton, MenuItem } from 'noph-ui';
   import { Icon } from 'noph-ui/icons';
-  import { createPopoverToggle } from '../../utils/menuPosition';
-  import { usePortrait } from '../../utils/viewport.svelte';
-  import AdaptiveMenu from '../ui/AdaptiveMenu.svelte';
+  import { createPopoverToggle } from '../../../utils/menuPosition';
+  import { usePortrait } from '../../../utils/viewport.svelte';
+  import AdaptiveMenu from '../../ui/AdaptiveMenu.svelte';
 
   interface Props {
     logOpen?: boolean;

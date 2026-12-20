@@ -1,6 +1,6 @@
 <script module lang="ts">
-  import { resolveAssetUrl } from '../../lib/resolvers';
-  import type { MessageAttachment } from '../../lib/types';
+  import { resolveAssetUrl } from '../../../lib/resolvers';
+  import type { MessageAttachment } from '../../../lib/types';
 
   export interface ParsedAttachment {
     key: string;
@@ -101,11 +101,11 @@
 <script lang="ts">
   import { AssistChip, Button, IconButton, TextField } from 'noph-ui';
   import { Icon } from 'noph-ui/icons';
-  import { resolveCharacterIconUrl } from '../../lib/resolvers';
-  import type { CharacterView, ChatMessage, UserProfile } from '../../lib/types';
-  import { createLongPress } from '../../utils/longPress';
-  import EntityAvatar from '../ui/EntityAvatar.svelte';
-  import MessageBody from './MessageBody.svelte';
+  import { resolveCharacterIconUrl } from '../../../lib/resolvers';
+  import type { CharacterView, ChatMessage, UserProfile } from '../../../lib/types';
+  import { createLongPress } from '../../../utils/longPress';
+  import EntityAvatar from '../../ui/EntityAvatar.svelte';
+  import MessageBody from '../MessageBody.svelte';
 
   interface Props {
     msg: ChatMessage;

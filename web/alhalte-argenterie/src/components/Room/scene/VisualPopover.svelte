@@ -1,9 +1,9 @@
 <script lang="ts">
   import { Card, Divider, Switch, TextField } from 'noph-ui';
   import { Icon } from 'noph-ui/icons';
-  import type { RoomStore } from '../../lib/roomStore.svelte';
-  import type { BackgroundImage } from '../../lib/types';
-  import AdaptiveMenu from '../ui/AdaptiveMenu.svelte';
+  import type { RoomStore } from '../../../lib/roomStore.svelte';
+  import type { BackgroundImage } from '../../../lib/types';
+  import AdaptiveMenu from '../../ui/AdaptiveMenu.svelte';
 
   interface Props {
     open?: boolean;

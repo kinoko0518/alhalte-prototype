@@ -5,11 +5,13 @@
 
 ## 全体構成
 
-- **Shared (`carte`)**: サーバー・クライアント双方から静的リンクする唯一の共有基盤クレート。ID 型、権限モデル、Manifest、Argenterie スキーマ（TOML leaf 規約・`room_meta`・`attachments`・Tabletop/Character パース＆差分）、OverwrapMap/タイムライン解決、Generast AST、MIME、`RestaurantConfig`、`apporter`（CCFOLIA 変換・部屋 ZIP 変換・`frozen_roll`）を集約する。
+- **Shared (`carte`, `apporter`)**: サーバー・クライアント双方から静的リンクする共有基盤クレート群。
+  - `carte`: ID 型、権限モデル、Manifest、Argenterie スキーマ（TOML leaf 規約・`room_meta`・`attachments`・Tabletop/Character パース＆差分）、OverwrapMap/タイムライン解決、Generast AST、MIME、`RestaurantConfig` を集約する。
+  - `apporter`: 外部 VTT 取り込み（CCFOLIA キャラクター/部屋 ZIP/ログ変換・BLAKE3 アセット抽出・`frozen_roll` メタデータ・部屋ディレクトリ ZIP パック）および任意 CLI `apporter` を担う。
 - **Restaurant**: `bistrot` と同じ入出力を持つ Alhalte サーバーサイド総体。公式実装は `crates/server/bistrot`（`alht` バイナリ、`cellar`・`banquette`・`maitre-d` を静的リンクし、統合 HTTP ルータと SPA 配信を担う）。
 - **Cutlery**: ユーザーの手元で動くモジュール総体。
   - **Argenterie**: Svelte 5 + Noph UI（Material 3 Expressive）製の公式 Web UI。ロジックは 5 つのドメインストア＋Lazy State Load で構成され、計算・スキーマ・出力は `orfevre.wasm` / `jargon.wasm` に委譲する。
-  - **orfevre**: クライアント向け Rust / WASM ライブラリ（`cuisinier`, `hotesse`, `emporter`, `wasm`）。`carte` を静的リンクし、ブラウザ向けに同期／粗粒度 FFI（`serde-wasm-bindgen`）を提供する。
+  - **orfevre**: クライアント向け Rust / WASM ライブラリ（`cuisinier`, `hotesse`, `emporter`, `wasm`）。`carte`・`apporter` を静的リンクし、ブラウザ向けに同期／粗粒度 FFI（`serde-wasm-bindgen`）を提供する。
   - **Jargon**: Emscripten で WASM コンパイルされた C++ Luau VM 上で動く外部注入可能なミニ言語（Luau バイトコードキャッシュ＋バッチ実行 API `jargon_execute_batch` 対応）と、標準ライブラリ（`abcd`, `generast`）・公式 Jargon 群（`frozen_roll`, `coc6`, `coc7`, `emoklore`, `cccl`, `aozora`）。
 
 ## ディレクトリ構成
@@ -17,7 +19,8 @@
 ```text
 crates/
   shared/
-    carte/            # 共有基盤（ID / Auth / Manifest / Schema / Timeline / Generast / MIME / Config / apporter）+ optional CLI `apporter`
+    carte/            # 共有基盤（ID / Auth / Manifest / Schema / Timeline / Generast / MIME / Config）
+    apporter/         # 外部 VTT 変換・アセット抽出・部屋 ZIP パック + optional CLI `apporter`
   server/
     cellar/           # blake3 256bit CAS + SQLite ownerships + atomic write + GC
     banquette/        # 部屋単位 tokio タスク + 部屋別 SQLite（目的別垂直分割: room / manifest / channel / state+snapshot / sse / members / backup）
@@ -32,6 +35,7 @@ jargon/               # 公式 Jargon の唯一の正本（Single Source of Trut
 web/
   alhalte-argenterie/ # Svelte 5 + Noph UI + Material You 抽出 + orfevre.wasm + jargon.wasm
     public/jargon/official -> ../../../../jargon/official (相対シンボリックリンク)
+    src/components/Room/ # 部屋 UI（共通 + character/ log/ scene/ tabletop/ サブディレクトリ分割）
     src/lib/api/      # client / maitreD / cellar / banquette / index
     src/lib/stores/   # roomSession / scenes / characters / tabletop / channels (+ Lazy State Load)
 ```
@@ -208,11 +212,11 @@ dirty-buffer = 32
 ## Cutlery 仕様
 
 ### orfevre（`crates/client/orfevre`）
-`carte` を静的リンクし、Feature フラグ（`hotesse`, `cuisinier`, `emporter`, `wasm`）で選択コンパイル可能。
+`carte`・`apporter` を静的リンクし、Feature フラグ（`hotesse`, `cuisinier`, `emporter`, `wasm`）で選択コンパイル可能。
 - `hotesse`: `scheme = "argenterie.scene"` の manifest と `parent`・初回メッセージ日時から Git log 相当の DAG レーン座標と接続関係（`metrograph.toml`）を算出。
 - `cuisinier`: `Generast` 構文木（13 バリアント）→ HTML（`html-escape` 使用、RGBA `u32` を安全に CSS 色出力）および JSON 変換。
 - `emporter`: スタンドアロン HTML 出力（Material You トークン・`log-content.css`・タブ・Base64 焼き込みアイコン・インタラクティブ シーンメトロ埋め込み）、正規 `[message]` TOML 出力、デフォルト部屋 ZIP 生成、バックアップ内アカウント検査/リマップ。
-- `wasm`: `carte`（権限判定・TOML leaf 変換・`room_meta`・Tabletop/Character パース＆差分・OverwrapMap タイムライン・lock world 射影・CCFOLIA 変換）と `orfevre`（HTML 描画・Metro DAG・スタンドアロン HTML/TOML/ZIP 出力）を `serde-wasm-bindgen` 経由で同期／粗粒度公開（`release-wasm` + `wasm-opt -Oz` ビルド）。
+- `wasm`: `carte`（権限判定・TOML leaf 変換・`room_meta`・Tabletop/Character パース＆差分・OverwrapMap タイムライン・lock world 射影）・`apporter`（CCFOLIA 変換）・`orfevre`（HTML 描画・Metro DAG・スタンドアロン HTML/TOML/ZIP 出力）を `serde-wasm-bindgen` 経由で同期／粗粒度公開（`release-wasm` + `wasm-opt -Oz` ビルド）。
 
 ### Jargon（`jargon/`）
 - **VM（`jargon/vm/`）**: Emscripten でビルドする C++ Luau VM（`jargon.wasm`）。
@@ -225,7 +229,7 @@ dirty-buffer = 32
 - **Luau ライブラリ（`jargon/lib/`）**:
   - `abcd.luau`: `DiceAST` と `eval`, `evalf`, `evald`, `evalb`（整数・小数・ダイス・真理値）。
   - `generast.luau`: 13 バリアントのコンストラクタ（`Text`, `Bold`, `Italic`, `Size`, `TextColor`, `Ruby`, `Boten`, `Bosen`, `Indent`, `LowFlying`, `Wrap`, `Pill`, `Freeze`）。
-- **公式 Jargon（`jargon/official/`）**: `frozen_roll.luau`, `coc6.luau`, `coc7.luau`, `emoklore.luau`, `cccl.luau`, `aozora.luau`（`web/alhalte-argenterie/public/jargon/official` から相対シンボリックリンク参照、`carte::apporter` から `include_str!` 参照）。
+- **公式 Jargon（`jargon/official/`）**: `frozen_roll.luau`, `coc6.luau`, `coc7.luau`, `emoklore.luau`, `cccl.luau`, `aozora.luau`（`web/alhalte-argenterie/public/jargon/official` から相対シンボリックリンク参照、`apporter` から `include_str!` 参照）。
 
 ### Argenterie（`web/alhalte-argenterie`）
 - Svelte 5 + Noph UI（M3 Expressive）+ 背景画像からの Material You 動的カラー抽出（`@material/material-color-utilities`、直近テーマと最近訪れた部屋を `localStorage` キャッシュ）。

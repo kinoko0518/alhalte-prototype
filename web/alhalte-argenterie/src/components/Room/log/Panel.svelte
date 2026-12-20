@@ -5,7 +5,7 @@
     LogTabRef,
     MessageAttachment,
     UserProfile,
-  } from '../../lib/types';
+  } from '../../../lib/types';
 
   /** Payload passed to `onSendMessage` when sending a chat message. */
   export interface LogPanelSendPayload {
@@ -83,14 +83,14 @@
     TextField,
   } from 'noph-ui';
   import { Icon } from 'noph-ui/icons';
-  import { serializeMessageToml } from '../../lib/roomExport';
-  import AdaptiveMenu from '../ui/AdaptiveMenu.svelte';
-  import LogComposer from './LogComposer.svelte';
-  import LogExportMenu from './LogExportMenu.svelte';
-  import { type ContextMenuTarget } from './LogMessageItem.svelte';
-  import LogMessageList from './LogMessageList.svelte';
-  import LogTabBar from './LogTabBar.svelte';
-  import LogTabCreator from './LogTabCreator.svelte';
+  import { serializeMessageToml } from '../../../lib/roomExport';
+  import AdaptiveMenu from '../../ui/AdaptiveMenu.svelte';
+  import LogComposer from './Composer.svelte';
+  import LogExportMenu from './ExportMenu.svelte';
+  import { type ContextMenuTarget } from './MessageItem.svelte';
+  import LogMessageList from './MessageList.svelte';
+  import LogTabBar from './TabBar.svelte';
+  import LogTabCreator from './TabCreator.svelte';
 
   let {
     open = $bindable(true),

@@ -1,7 +1,7 @@
 <script lang="ts">
   import { LoadingIndicator } from 'noph-ui';
-  import type { CharacterView, ChatMessage, UserProfile } from '../../lib/types';
-  import LogMessageItem, { type ContextMenuTarget } from './LogMessageItem.svelte';
+  import type { CharacterView, ChatMessage, UserProfile } from '../../../lib/types';
+  import LogMessageItem, { type ContextMenuTarget } from './MessageItem.svelte';
 
   interface Props {
     listEl?: HTMLDivElement | undefined;

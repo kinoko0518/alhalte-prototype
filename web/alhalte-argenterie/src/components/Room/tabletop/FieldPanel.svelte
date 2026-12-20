@@ -1,27 +1,27 @@
 <script lang="ts">
   import { Divider, MenuItem, Ripple } from 'noph-ui';
   import { Icon } from 'noph-ui/icons';
-  import type { AlhalteApi } from '../../lib/api';
+  import type { AlhalteApi } from '../../../lib/api';
   import {
     resolveAssetUrl as resolveTinOrUrl,
     resolveCharacterPictureUrl,
-  } from '../../lib/resolvers';
-  import { formatManifestId } from '../../lib/roomAuth';
-  import { createThrottle } from '../../lib/roomParsers';
-  import type { RoomStore } from '../../lib/roomStore.svelte';
-  import type { CharacterView, FieldPanelItem, FieldPieceItem } from '../../lib/types';
+  } from '../../../lib/resolvers';
+  import { formatManifestId } from '../../../lib/roomAuth';
+  import { createThrottle } from '../../../lib/roomParsers';
+  import type { RoomStore } from '../../../lib/roomStore.svelte';
+  import type { CharacterView, FieldPanelItem, FieldPieceItem } from '../../../lib/types';
   import {
     DEFAULT_BGI_LONG_EDGE,
     MAX_FIELD_SCALE,
     MIN_FIELD_SCALE,
     computeInitialFitScale,
-  } from '../../utils/image';
-  import { createLongPress } from '../../utils/longPress';
-  import { usePortrait } from '../../utils/viewport.svelte';
-  import AdaptiveMenu from '../ui/AdaptiveMenu.svelte';
-  import EntityAvatar from '../ui/EntityAvatar.svelte';
-  import CharacterTransferMenu from './CharacterTransferMenu.svelte';
-  import FieldItemEditDialog, { type FieldItemEditSavePatch } from './FieldItemEditDialog.svelte';
+  } from '../../../utils/image';
+  import { createLongPress } from '../../../utils/longPress';
+  import { usePortrait } from '../../../utils/viewport.svelte';
+  import AdaptiveMenu from '../../ui/AdaptiveMenu.svelte';
+  import EntityAvatar from '../../ui/EntityAvatar.svelte';
+  import CharacterTransferMenu from '../character/TransferMenu.svelte';
+  import FieldItemEditDialog, { type FieldItemEditSavePatch } from './ItemEditDialog.svelte';
 
   type RenderableItem =
     | {

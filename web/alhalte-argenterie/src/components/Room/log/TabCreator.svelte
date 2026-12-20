@@ -1,9 +1,9 @@
 <script lang="ts">
   import { Button, IconButton, InputChip, MenuItem, Switch, TextField } from 'noph-ui';
   import { Icon } from 'noph-ui/icons';
-  import AdaptiveMenu from '../ui/AdaptiveMenu.svelte';
-  import type { UserProfile } from '../../lib/types';
-  import type { CreateTabPayload } from './LogPanel.svelte';
+  import AdaptiveMenu from '../../ui/AdaptiveMenu.svelte';
+  import type { UserProfile } from '../../../lib/types';
+  import type { CreateTabPayload } from './Panel.svelte';
 
   interface Props {
     open?: boolean;

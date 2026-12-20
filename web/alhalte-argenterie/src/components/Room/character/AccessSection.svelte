@@ -1,10 +1,10 @@
 <script lang="ts">
   import { Button, Dialog } from "noph-ui";
   import { Icon } from "noph-ui/icons";
-  import type { AlhalteApi } from "../../lib/api";
-  import type { RoomStore } from "../../lib/roomStore.svelte";
-  import type { CharacterView } from "../../lib/types";
-  import CharacterTransferMenu from "./CharacterTransferMenu.svelte";
+  import type { AlhalteApi } from "../../../lib/api";
+  import type { RoomStore } from "../../../lib/roomStore.svelte";
+  import type { CharacterView } from "../../../lib/types";
+  import CharacterTransferMenu from "./TransferMenu.svelte";
 
   interface Props {
     store?: RoomStore;

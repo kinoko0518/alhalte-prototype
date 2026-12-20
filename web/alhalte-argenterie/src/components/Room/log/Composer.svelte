@@ -2,18 +2,18 @@
   import { tick } from 'svelte';
   import { Button, IconButton, InputChip, MenuItem, TextField } from 'noph-ui';
   import { Icon } from 'noph-ui/icons';
-  import AdaptiveMenu from '../ui/AdaptiveMenu.svelte';
-  import EntityAvatar from '../ui/EntityAvatar.svelte';
+  import AdaptiveMenu from '../../ui/AdaptiveMenu.svelte';
+  import EntityAvatar from '../../ui/EntityAvatar.svelte';
   import {
     resolveAssetUrl,
     resolveCharacterIconUrl,
     resolveUserDisplayName,
-  } from '../../lib/resolvers';
+  } from '../../../lib/resolvers';
   import ComposerSuggestions from './ComposerSuggestions.svelte';
-  import { parseAttachment } from './LogMessageItem.svelte';
+  import { parseAttachment } from './MessageItem.svelte';
   import SpeakerSelector from './SpeakerSelector.svelte';
-  import type { CharacterView, ChatMessage, MessageAttachment, UserProfile } from '../../lib/types';
-  import type { LogPanelSendPayload } from './LogPanel.svelte';
+  import type { CharacterView, ChatMessage, MessageAttachment, UserProfile } from '../../../lib/types';
+  import type { LogPanelSendPayload } from './Panel.svelte';
 
   interface Props {
     activeTabAddr?: string;

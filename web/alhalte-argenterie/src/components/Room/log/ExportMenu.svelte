@@ -1,7 +1,7 @@
 <script lang="ts">
   import { Divider, MenuItem } from 'noph-ui';
   import { Icon } from 'noph-ui/icons';
-  import AdaptiveMenu from '../ui/AdaptiveMenu.svelte';
+  import AdaptiveMenu from '../../ui/AdaptiveMenu.svelte';
 
   interface Props {
     open?: boolean;

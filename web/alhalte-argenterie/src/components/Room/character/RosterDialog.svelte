@@ -1,11 +1,11 @@
 <script lang="ts">
   import { Button, Dialog, IconButton, List, ListItem, SegmentedButton } from 'noph-ui';
   import { Icon } from 'noph-ui/icons';
-  import type { AlhalteApi } from '../../lib/api';
-  import { resolveCharacterIconUrl } from '../../lib/resolvers';
-  import type { RoomStore } from '../../lib/roomStore.svelte';
-  import type { CharacterView } from '../../lib/types';
-  import EntityAvatar from '../ui/EntityAvatar.svelte';
+  import type { AlhalteApi } from '../../../lib/api';
+  import { resolveCharacterIconUrl } from '../../../lib/resolvers';
+  import type { RoomStore } from '../../../lib/roomStore.svelte';
+  import type { CharacterView } from '../../../lib/types';
+  import EntityAvatar from '../../ui/EntityAvatar.svelte';
 
   interface Props {
     open?: boolean;

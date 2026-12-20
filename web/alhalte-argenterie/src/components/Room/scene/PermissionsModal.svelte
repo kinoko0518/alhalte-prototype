@@ -10,7 +10,7 @@
     MenuItem,
   } from 'noph-ui';
   import { Icon } from 'noph-ui/icons';
-  import type { AlhalteApi } from '../../lib/api';
+  import type { AlhalteApi } from '../../../lib/api';
   import {
     BINDING_SCENE_TABLETOP,
     PERM_ALL,
@@ -21,12 +21,12 @@
     PERM_WRITE,
     ROOT_MANIFEST_ID,
     formatManifestId,
-  } from '../../lib/roomAuth';
-  import type { RoomStore } from '../../lib/roomStore.svelte';
-  import type { AuthMap, ParsedManifest, UserProfile } from '../../lib/types';
-  import AdaptiveMenu from '../ui/AdaptiveMenu.svelte';
-  import EntityAvatar from '../ui/EntityAvatar.svelte';
-  import UserLookupDialog from './UserLookupDialog.svelte';
+  } from '../../../lib/roomAuth';
+  import type { RoomStore } from '../../../lib/roomStore.svelte';
+  import type { AuthMap, ParsedManifest, UserProfile } from '../../../lib/types';
+  import AdaptiveMenu from '../../ui/AdaptiveMenu.svelte';
+  import EntityAvatar from '../../ui/EntityAvatar.svelte';
+  import UserLookupDialog from '../UserLookupDialog.svelte';
 
   interface Props {
     open?: boolean;

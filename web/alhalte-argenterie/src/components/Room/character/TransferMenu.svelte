@@ -1,12 +1,12 @@
 <script lang="ts">
   import { MenuItem } from 'noph-ui';
-  import type { AlhalteApi } from '../../lib/api';
-  import { resolveAssetUrl, resolveUserDisplayName } from '../../lib/resolvers';
-  import type { RoomStore } from '../../lib/roomStore.svelte';
-  import type { CharacterView } from '../../lib/types';
-  import type { MenuPlacement } from '../../utils/menuPosition';
-  import AdaptiveMenu from '../ui/AdaptiveMenu.svelte';
-  import EntityAvatar from '../ui/EntityAvatar.svelte';
+  import type { AlhalteApi } from '../../../lib/api';
+  import { resolveAssetUrl, resolveUserDisplayName } from '../../../lib/resolvers';
+  import type { RoomStore } from '../../../lib/roomStore.svelte';
+  import type { CharacterView } from '../../../lib/types';
+  import type { MenuPlacement } from '../../../utils/menuPosition';
+  import AdaptiveMenu from '../../ui/AdaptiveMenu.svelte';
+  import EntityAvatar from '../../ui/EntityAvatar.svelte';
 
   interface Props {
     open?: boolean;

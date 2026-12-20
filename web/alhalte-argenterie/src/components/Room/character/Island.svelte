@@ -2,14 +2,14 @@
   import { tick } from 'svelte';
   import { Button, IconButton } from 'noph-ui';
   import { Icon } from 'noph-ui/icons';
-  import type { AlhalteApi } from '../../lib/api';
-  import { resolveCharacterIconUrl } from '../../lib/resolvers';
-  import { getScenePieceCharacterIds, sortCharactersByInitiative } from '../../lib/roomParsers';
-  import type { RoomStore } from '../../lib/roomStore.svelte';
-  import type { CharacterStatusEntry, CharacterView } from '../../lib/types';
-  import { usePortrait } from '../../utils/viewport.svelte';
-  import AdaptiveMenu from '../ui/AdaptiveMenu.svelte';
-  import EntityAvatar from '../ui/EntityAvatar.svelte';
+  import type { AlhalteApi } from '../../../lib/api';
+  import { resolveCharacterIconUrl } from '../../../lib/resolvers';
+  import { getScenePieceCharacterIds, sortCharactersByInitiative } from '../../../lib/roomParsers';
+  import type { RoomStore } from '../../../lib/roomStore.svelte';
+  import type { CharacterStatusEntry, CharacterView } from '../../../lib/types';
+  import { usePortrait } from '../../../utils/viewport.svelte';
+  import AdaptiveMenu from '../../ui/AdaptiveMenu.svelte';
+  import EntityAvatar from '../../ui/EntityAvatar.svelte';
 
   interface Props {
     store: RoomStore;

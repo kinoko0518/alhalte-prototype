@@ -1,12 +1,12 @@
 <script lang="ts">
   import { Button, Card, Dialog, Sheet, Switch, TextField } from 'noph-ui';
   import { Icon } from 'noph-ui/icons';
-  import type { AlhalteApi } from '../../lib/api';
-  import { resolveAssetUrl as resolveTinOrUrl } from '../../lib/resolvers';
-  import type { FieldItemBase, FieldPanelItem, FieldPieceItem } from '../../lib/types';
-  import { fitSizeToLongEdge, loadImageNaturalSize } from '../../utils/image';
-  import { usePortrait } from '../../utils/viewport.svelte';
-  import AssetPickerModal from './AssetPickerModal.svelte';
+  import type { AlhalteApi } from '../../../lib/api';
+  import { resolveAssetUrl as resolveTinOrUrl } from '../../../lib/resolvers';
+  import type { FieldItemBase, FieldPanelItem, FieldPieceItem } from '../../../lib/types';
+  import { fitSizeToLongEdge, loadImageNaturalSize } from '../../../utils/image';
+  import { usePortrait } from '../../../utils/viewport.svelte';
+  import AssetPickerModal from '../AssetPickerModal.svelte';
 
   export interface FieldItemEditSavePatch {
     size: { x: number; y: number };
