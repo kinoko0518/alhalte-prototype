@@ -1,0 +1,38 @@
+[package]
+name = "apporter"
+version = "0.1.0"
+edition.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+description = "External VTT importers (CCFOLIA character/room/log), BLAKE3 asset extractor, frozen_roll Jargon metadata, and Alhalte room ZIP packer."
+
+[lib]
+name = "apporter"
+path = "src/lib.rs"
+
+[[bin]]
+name = "apporter"
+path = "src/bin/apporter.rs"
+required-features = ["cli"]
+
+[features]
+default = []
+cli = ["dep:clap"]
+
+[dependencies]
+base64 = "0.22"
+blake3 = "1.8"
+carte = { path = "../carte", default-features = false }
+clap = { version = "4", features = ["derive"], optional = true }
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+thiserror = "2.0"
+toml = "0.8"
+zip = { version = "2", default-features = false, features = ["deflate"] }
+
+[dev-dependencies]
+banquette = { path = "../../server/banquette" }
+tempfile = "3"
+
+[lints]
+workspace = true

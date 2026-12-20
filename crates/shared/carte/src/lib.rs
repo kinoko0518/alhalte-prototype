@@ -1,11 +1,9 @@
 //! `carte` — Shared protocol types, authorization model, manifest & Argenterie schemas,
-//! OverwrapMap timeline resolution, `Generast` AST, MIME utilities, configuration,
-//! and external VTT `apporter` module for Alhalte v2.
+//! OverwrapMap timeline resolution, `Generast` AST, MIME utilities, and configuration
+//! for Alhalte v2.
 
 #![forbid(unsafe_code)]
 
-#[cfg(feature = "apporter")]
-pub mod apporter;
 pub mod auth;
 pub mod config;
 pub mod error;

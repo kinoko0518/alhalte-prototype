@@ -2,6 +2,7 @@
 resolver = "3"
 members = [
     "crates/shared/carte",
+    "crates/shared/apporter",
     "crates/server/cellar",
     "crates/server/banquette",
     "crates/server/maitre-d",

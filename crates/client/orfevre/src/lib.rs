@@ -1,7 +1,8 @@
 //! `orfevre` — Client-side DAG layout (`hotesse`), `Generast` HTML renderer (`cuisinier`),
 //! standalone log/ZIP exporter (`emporter`), and browser WASM facade (`wasm`) for Alhalte v2.
 //!
-//! Shared schemas, authorization, timeline OverwrapMap, and external VTT `apporter` live in `carte`.
+//! Shared schemas, authorization, and timeline OverwrapMap live in `carte`;
+//! external VTT importers live in `apporter`.
 
 #![forbid(unsafe_code)]
 

@@ -3,7 +3,7 @@
 use std::collections::BTreeMap;
 use std::io::{Cursor, Write};
 
-use carte::apporter::{convert_ccfolia_character, convert_ccfolia_room_zip};
+use apporter::{convert_ccfolia_character, convert_ccfolia_room_zip};
 use carte::{
     BINDING_CHARACTER_PROFILE, BINDING_CHARACTER_SECRET, BINDING_CHARACTER_STATUS,
     BINDING_LOBBY_LOG_PREFIX, BINDING_LOBBY_ROOMDATA, BINDING_SCENE_LOG_PREFIX,

@@ -16,7 +16,8 @@ emporter = ["hotesse", "cuisinier", "dep:zip"]
 wasm = ["hotesse", "cuisinier", "emporter", "dep:wasm-bindgen", "dep:serde-wasm-bindgen"]
 
 [dependencies]
-carte = { path = "../../shared/carte", default-features = false, features = ["apporter"] }
+apporter = { path = "../../shared/apporter" }
+carte = { path = "../../shared/carte", default-features = false }
 html-escape = "0.2"
 serde = { version = "1.0", features = ["derive"] }
 serde-wasm-bindgen = { version = "0.6", optional = true }

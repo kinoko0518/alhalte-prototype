@@ -5,9 +5,13 @@ use thiserror::Error;
 /// Unified error type returned by `orfevre` operations.
 #[derive(Debug, Error)]
 pub enum OrfevreError {
-    /// Shared `carte` ID, permission, manifest, schema, or `apporter` error.
+    /// Shared `carte` ID, permission, manifest, or schema error.
     #[error("carte error: {0}")]
     Carte(#[from] carte::CarteError),
+
+    /// External VTT `apporter` conversion error.
+    #[error("apporter error: {0}")]
+    Apporter(#[from] apporter::ApporterError),
 
     /// TOML deserialization failure.
     #[error("TOML parse error: {0}")]

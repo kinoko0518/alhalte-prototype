@@ -4,14 +4,14 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::path::Path;
 
-use crate::TinId;
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
+use carte::TinId;
+pub use carte::mime::extension_for_mimetype;
 use serde::{Deserialize, Serialize};
 
-use super::ccfolia::CcfoliaLogFile;
-use crate::CarteError;
-pub use crate::mime::extension_for_mimetype;
+use crate::ApporterError;
+use crate::ccfolia::CcfoliaLogFile;
 
 /// Decoded embedded asset extracted from a CCFOLIA log file.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -55,13 +55,13 @@ pub struct AssetManifest {
 }
 
 /// Decodes a `data:<mime>;base64,<payload>` string into `(mimetype, raw_bytes)`.
-pub fn decode_data_url(data_url: &str) -> Result<(String, Vec<u8>), CarteError> {
+pub fn decode_data_url(data_url: &str) -> Result<(String, Vec<u8>), ApporterError> {
     let rest = data_url.trim().strip_prefix("data:").ok_or_else(|| {
-        CarteError::InvalidInput("expected data URL starting with 'data:'".into())
+        ApporterError::InvalidInput("expected data URL starting with 'data:'".into())
     })?;
     let (header, payload) = rest
         .split_once(',')
-        .ok_or_else(|| CarteError::InvalidInput("data URL missing ',' separator".into()))?;
+        .ok_or_else(|| ApporterError::InvalidInput("data URL missing ',' separator".into()))?;
 
     let mut is_base64 = false;
     let mut mimetype = "application/octet-stream".to_string();
@@ -74,7 +74,7 @@ pub fn decode_data_url(data_url: &str) -> Result<(String, Vec<u8>), CarteError> 
         }
     }
     if !is_base64 {
-        return Err(CarteError::InvalidInput(
+        return Err(ApporterError::InvalidInput(
             "data URL is not base64-encoded".into(),
         ));
     }
@@ -85,7 +85,9 @@ pub fn decode_data_url(data_url: &str) -> Result<(String, Vec<u8>), CarteError> 
 }
 
 /// Extracts and hashes all embedded `images` from `logs`, deduplicating by `orig_hash`.
-pub fn extract_ccfolia_assets(logs: &[CcfoliaLogFile]) -> Result<Vec<ExtractedAsset>, CarteError> {
+pub fn extract_ccfolia_assets(
+    logs: &[CcfoliaLogFile],
+) -> Result<Vec<ExtractedAsset>, ApporterError> {
     let mut by_orig: BTreeMap<String, ExtractedAsset> = BTreeMap::new();
     for log in logs {
         for (orig_hash, data_url) in &log.images {
@@ -115,7 +117,7 @@ pub fn extract_ccfolia_assets(logs: &[CcfoliaLogFile]) -> Result<Vec<ExtractedAs
 pub fn write_extracted_assets(
     assets: &[ExtractedAsset],
     out_dir: &Path,
-) -> Result<AssetManifest, CarteError> {
+) -> Result<AssetManifest, ApporterError> {
     fs::create_dir_all(out_dir)?;
 
     let mut manifest = AssetManifest::default();

@@ -2,7 +2,7 @@
 
 use thiserror::Error;
 
-/// Errors produced by `carte` parsing, validation, ID generation, schema operations, or `apporter`.
+/// Errors produced by `carte` parsing, validation, ID generation, or schema operations.
 #[derive(Debug, Error)]
 pub enum CarteError {
     /// Failed to parse a fixed-length hex or Base64URL identifier.
@@ -49,22 +49,4 @@ pub enum CarteError {
     /// Invalid TOML / Argenterie schema value or leaf key.
     #[error("invalid schema: {0}")]
     InvalidSchema(String),
-
-    /// Malformed external input (e.g. CCFOLIA JSON/ZIP or room directory).
-    #[error("invalid input: {0}")]
-    InvalidInput(String),
-
-    /// Base64 decoding error.
-    #[cfg(feature = "apporter")]
-    #[error("base64 decode error: {0}")]
-    Base64(#[from] base64::DecodeError),
-
-    /// ZIP archive error.
-    #[cfg(feature = "apporter")]
-    #[error("zip archive error: {0}")]
-    Zip(#[from] zip::result::ZipError),
-
-    /// Filesystem or stream I/O error.
-    #[error("I/O error: {0}")]
-    Io(#[from] std::io::Error),
 }

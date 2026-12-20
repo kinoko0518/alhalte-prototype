@@ -2,11 +2,11 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use crate::{Address64, Entropy, Head96, ManifestId, UserId};
+use carte::{Address64, Entropy, Head96, ManifestId, UserId};
 use serde::{Deserialize, Serialize};
 
-use super::ccfolia::{CcfoliaLogFile, CcfoliaLogMessage, format_log_message_content};
-use crate::CarteError;
+use crate::ApporterError;
+use crate::ccfolia::{CcfoliaLogFile, CcfoliaLogMessage, format_log_message_content};
 
 /// Persisted message record matching `alhalte-banquette`'s `channels/<16hex>.toml` schema.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -37,7 +37,7 @@ pub struct ChannelBackupDoc {
 
 impl ChannelBackupDoc {
     /// Serializes this channel document into `channels/<16hex>.toml` format.
-    pub fn to_toml(&self) -> Result<String, CarteError> {
+    pub fn to_toml(&self) -> Result<String, ApporterError> {
         Ok(toml::to_string(self)?)
     }
 }
@@ -102,7 +102,7 @@ fn deterministic_entropy(
 fn build_message_payload_toml(
     msg: &CcfoliaLogMessage,
     opts: &ChannelBuildOptions,
-) -> Result<String, CarteError> {
+) -> Result<String, ApporterError> {
     let content = format_log_message_content(msg, opts.freeze_rolls);
     let mut msg_tbl = toml::map::Map::new();
     let speaker = msg.name.trim();
@@ -124,7 +124,7 @@ fn build_message_payload_toml(
 pub fn build_ccfolia_channel(
     logs: &[CcfoliaLogFile],
     opts: &ChannelBuildOptions,
-) -> Result<ChannelBackupDoc, CarteError> {
+) -> Result<ChannelBackupDoc, ApporterError> {
     let mut selected: Vec<(usize, &CcfoliaLogMessage)> = Vec::new();
     let mut order_idx = 0usize;
 
@@ -146,7 +146,7 @@ pub fn build_ccfolia_channel(
     let mut messages = Vec::with_capacity(selected.len());
     for (i, (_, msg)) in selected.into_iter().enumerate() {
         let seq = u32::try_from(i + 1).map_err(|_| {
-            CarteError::InvalidInput("channel message count exceeds u32::MAX".into())
+            ApporterError::InvalidInput("channel message count exceeds u32::MAX".into())
         })?;
         let payload = build_message_payload_toml(msg, opts)?;
         let entropy = deterministic_entropy(opts.address, seq, msg.created_at, payload.as_bytes());

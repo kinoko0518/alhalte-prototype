@@ -5,17 +5,17 @@ use std::fs;
 use std::io::{Cursor, Write};
 use std::path::Path;
 
-use crate::{Address64, ManifestDoc, ManifestId, is_fixed_lower_hex};
+use carte::{Address64, ManifestDoc, ManifestId, is_fixed_lower_hex};
 use zip::write::SimpleFileOptions;
 use zip::{CompressionMethod, ZipWriter};
 
-use crate::CarteError;
+use crate::ApporterError;
 
 fn collect_toml_entries(
     subdir: &Path,
     prefix: &str,
     expected_hex_len: usize,
-) -> Result<BTreeMap<String, Vec<u8>>, CarteError> {
+) -> Result<BTreeMap<String, Vec<u8>>, ApporterError> {
     let mut entries = BTreeMap::new();
     if !subdir.exists() {
         return Ok(entries);
@@ -30,23 +30,23 @@ fn collect_toml_entries(
 
     for path in paths {
         let Some(file_name) = path.file_name().and_then(|s| s.to_str()) else {
-            return Err(CarteError::InvalidInput(format!(
+            return Err(ApporterError::InvalidInput(format!(
                 "non-UTF-8 filename in '{prefix}'"
             )));
         };
         let Some(stem) = file_name.strip_suffix(".toml") else {
-            return Err(CarteError::InvalidInput(format!(
+            return Err(ApporterError::InvalidInput(format!(
                 "unexpected file '{prefix}/{file_name}' (expected .toml)"
             )));
         };
         if !is_fixed_lower_hex(stem, expected_hex_len) {
-            return Err(CarteError::InvalidInput(format!(
+            return Err(ApporterError::InvalidInput(format!(
                 "invalid hex filename '{prefix}/{file_name}' (expected {expected_hex_len} lowercase hex chars)"
             )));
         }
         let raw = fs::read(&path)?;
         let text = std::str::from_utf8(&raw).map_err(|e| {
-            CarteError::InvalidInput(format!("'{prefix}/{file_name}' is not valid UTF-8: {e}"))
+            ApporterError::InvalidInput(format!("'{prefix}/{file_name}' is not valid UTF-8: {e}"))
         })?;
         // Verify TOML syntax eagerly
         let _: toml::Value = toml::from_str(text)?;
@@ -62,15 +62,15 @@ fn validate_addr_entries(
     kind: &str,
     manifests: &BTreeMap<ManifestId, ManifestDoc>,
     is_channel: bool,
-) -> Result<(), CarteError> {
+) -> Result<(), ApporterError> {
     for zip_name in entries.keys() {
         let stem = zip_name
             .strip_prefix(prefix)
             .and_then(|s| s.strip_suffix(".toml"))
-            .ok_or_else(|| CarteError::InvalidInput(format!("bad {kind} name '{zip_name}'")))?;
+            .ok_or_else(|| ApporterError::InvalidInput(format!("bad {kind} name '{zip_name}'")))?;
         let addr: Address64 = stem.parse()?;
         let doc = manifests.get(&addr.manifest_id()).ok_or_else(|| {
-            CarteError::InvalidInput(format!(
+            ApporterError::InvalidInput(format!(
                 "{kind} '{zip_name}' references undeclared manifest {}",
                 addr.manifest_id()
             ))
@@ -81,7 +81,7 @@ fn validate_addr_entries(
             doc.find_state(addr.local_id()).is_some()
         };
         if !declared {
-            return Err(CarteError::InvalidInput(format!(
+            return Err(ApporterError::InvalidInput(format!(
                 "{kind} '{zip_name}' is not declared in manifest {}",
                 addr.manifest_id()
             )));
@@ -94,9 +94,9 @@ fn validate_addr_entries(
 /// `snapshots/`, optional `account.toml`) and packs it into an Alhalte room ZIP archive.
 ///
 /// Uses uncompressed (`Stored`) entries by default, or `Deflated` when `deflate` is `true`.
-pub fn pack_room_dir(dir: &Path, deflate: bool) -> Result<Vec<u8>, CarteError> {
+pub fn pack_room_dir(dir: &Path, deflate: bool) -> Result<Vec<u8>, ApporterError> {
     if !dir.is_dir() {
-        return Err(CarteError::InvalidInput(format!(
+        return Err(ApporterError::InvalidInput(format!(
             "room directory '{}' does not exist",
             dir.display()
         )));
@@ -108,7 +108,7 @@ pub fn pack_room_dir(dir: &Path, deflate: bool) -> Result<Vec<u8>, CarteError> {
     let snapshot_entries = collect_toml_entries(&dir.join("snapshots"), "snapshots", 16)?;
 
     if !manifest_entries.contains_key("manifests/00000000.toml") {
-        return Err(CarteError::InvalidInput(
+        return Err(ApporterError::InvalidInput(
             "missing required manifests/00000000.toml".into(),
         ));
     }
@@ -118,10 +118,12 @@ pub fn pack_room_dir(dir: &Path, deflate: bool) -> Result<Vec<u8>, CarteError> {
         let stem = zip_name
             .strip_prefix("manifests/")
             .and_then(|s| s.strip_suffix(".toml"))
-            .ok_or_else(|| CarteError::InvalidInput(format!("bad manifest name '{zip_name}'")))?;
+            .ok_or_else(|| {
+                ApporterError::InvalidInput(format!("bad manifest name '{zip_name}'"))
+            })?;
         let mid: ManifestId = stem.parse()?;
         let body = std::str::from_utf8(raw)
-            .map_err(|e| CarteError::InvalidInput(format!("'{zip_name}' UTF-8 error: {e}")))?;
+            .map_err(|e| ApporterError::InvalidInput(format!("'{zip_name}' UTF-8 error: {e}")))?;
         parsed_manifests.insert(mid, ManifestDoc::parse(mid, body)?);
     }
 
@@ -145,7 +147,7 @@ pub fn pack_room_dir(dir: &Path, deflate: bool) -> Result<Vec<u8>, CarteError> {
     let account_bytes = if account_path.is_file() {
         let raw = fs::read(&account_path)?;
         let text = std::str::from_utf8(&raw).map_err(|e| {
-            CarteError::InvalidInput(format!("account.toml is not valid UTF-8: {e}"))
+            ApporterError::InvalidInput(format!("account.toml is not valid UTF-8: {e}"))
         })?;
         let _: BTreeMap<String, String> = toml::from_str(text)?;
         Some(raw)

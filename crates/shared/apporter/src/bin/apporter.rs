@@ -7,11 +7,12 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-use carte::apporter::{
-    ChannelBuildOptions, build_ccfolia_channel, extract_ccfolia_assets, inspect_ccfolia_logs,
-    pack_room_dir, parse_ccfolia_log_json, write_extracted_assets,
+use apporter::{
+    ApporterError, CcfoliaLogFile, ChannelBuildOptions, build_ccfolia_channel,
+    extract_ccfolia_assets, inspect_ccfolia_logs, pack_room_dir, parse_ccfolia_log_json,
+    write_extracted_assets,
 };
-use carte::{Address64, CarteError, ManifestId, UserId};
+use carte::{Address64, ManifestId, UserId};
 use clap::{Parser, Subcommand};
 
 #[derive(Debug, Parser)]
@@ -91,7 +92,7 @@ enum Commands {
     },
 }
 
-fn write_with_parent(path: &Path, bytes: impl AsRef<[u8]>) -> Result<(), CarteError> {
+fn write_with_parent(path: &Path, bytes: impl AsRef<[u8]>) -> Result<(), ApporterError> {
     if let Some(parent) = path.parent()
         && !parent.as_os_str().is_empty()
     {
@@ -101,14 +102,12 @@ fn write_with_parent(path: &Path, bytes: impl AsRef<[u8]>) -> Result<(), CarteEr
     Ok(())
 }
 
-fn load_logs(
-    files: &[PathBuf],
-) -> Result<Vec<(String, carte::apporter::CcfoliaLogFile)>, CarteError> {
+fn load_logs(files: &[PathBuf]) -> Result<Vec<(String, CcfoliaLogFile)>, ApporterError> {
     let mut out = Vec::with_capacity(files.len());
     for path in files {
         let raw = fs::read_to_string(path)?;
         let parsed = parse_ccfolia_log_json(&raw).map_err(|e| {
-            CarteError::InvalidInput(format!("failed to parse '{}': {e}", path.display()))
+            ApporterError::InvalidInput(format!("failed to parse '{}': {e}", path.display()))
         })?;
         let label = path
             .file_name()
@@ -120,7 +119,7 @@ fn load_logs(
     Ok(out)
 }
 
-fn run(cli: Cli) -> Result<(), CarteError> {
+fn run(cli: Cli) -> Result<(), ApporterError> {
     match cli.command {
         Commands::Inspect { files, json } => {
             let loaded = load_logs(&files)?;

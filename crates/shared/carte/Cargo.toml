@@ -4,38 +4,24 @@ version = "0.1.0"
 edition.workspace = true
 repository.workspace = true
 rust-version = "1.90"
-description = "Shared Alhalte v2 protocol types, rwo/postmask auth, manifest & Argenterie schemas, timeline OverwrapMap, Generast AST, MIME helpers, and CCFOLIA apporter module."
+description = "Shared Alhalte v2 protocol types, rwo/postmask auth, manifest & Argenterie schemas, timeline OverwrapMap, Generast AST, and MIME helpers."
 
 [lib]
 name = "carte"
 path = "src/lib.rs"
 
-[[bin]]
-name = "apporter"
-path = "src/bin/apporter.rs"
-required-features = ["cli"]
-
 [features]
-default = ["rand", "apporter"]
+default = ["rand"]
 rand = ["dep:getrandom"]
-apporter = ["dep:base64", "dep:zip"]
-cli = ["apporter", "dep:clap"]
 
 [dependencies]
-base64 = { version = "0.22", optional = true }
 blake3 = "1.8"
-clap = { version = "4", features = ["derive"], optional = true }
 getrandom = { version = "0.3", optional = true }
 hex = "0.4"
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
 thiserror = "2.0"
 toml = "0.8"
-zip = { version = "2", default-features = false, features = ["deflate"], optional = true }
-
-[dev-dependencies]
-banquette = { path = "../../server/banquette" }
-tempfile = "3"
 
 [lints]
 workspace = true

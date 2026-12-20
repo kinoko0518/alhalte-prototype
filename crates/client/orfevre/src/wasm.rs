@@ -3,7 +3,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Display;
 
-use carte::apporter::convert_ccfolia_character;
+use apporter::convert_ccfolia_character;
 use carte::{
     GenerastNode, PermBits, PostMask, RawCatchupMessage, RoomMeta, SpeakerLockTarget, UserId,
     build_tabletop_replace_diff, build_world_from_locks, decode_toml_leaf_to_json,

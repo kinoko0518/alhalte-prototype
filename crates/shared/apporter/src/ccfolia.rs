@@ -6,7 +6,7 @@ use std::io::{Cursor, Read};
 use serde::{Deserialize, Serialize};
 use serde_json::Value as JsonValue;
 
-use crate::CarteError;
+use crate::ApporterError;
 
 /// Character facial-expression entry extracted from a CCFOLIA character JSON.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -270,7 +270,7 @@ fn strip_json_trailing_commas(input: &str) -> String {
 /// Parses a CCFOLIA log JSON string into a [`CcfoliaLogFile`].
 ///
 /// Tolerates trailing commas produced when manually slicing exported JSON files.
-pub fn parse_ccfolia_log_json(raw: &str) -> Result<CcfoliaLogFile, CarteError> {
+pub fn parse_ccfolia_log_json(raw: &str) -> Result<CcfoliaLogFile, ApporterError> {
     match serde_json::from_str(raw) {
         Ok(parsed) => Ok(parsed),
         Err(_) => {
@@ -489,9 +489,9 @@ struct PanelsDocToml {
 
 fn convert_character_obj(
     data: &serde_json::Map<String, JsonValue>,
-) -> Result<CcfoliaCharacterOutput, CarteError> {
+) -> Result<CcfoliaCharacterOutput, ApporterError> {
     let name = json_str(data, "name")
-        .ok_or_else(|| CarteError::InvalidInput("character JSON missing 'name'".into()))?;
+        .ok_or_else(|| ApporterError::InvalidInput("character JSON missing 'name'".into()))?;
     let hide_status = json_bool(data, "hideStatus", false);
     let memo = json_str(data, "memo").unwrap_or_default();
     let external_url = json_str(data, "externalUrl").unwrap_or_default();
@@ -630,16 +630,16 @@ fn convert_character_obj(
 /// and structured fields.
 ///
 /// Accepts either `{ "kind": "character", "data": { ... } }` or a direct character data object.
-pub fn convert_ccfolia_character(json_str: &str) -> Result<CcfoliaCharacterOutput, CarteError> {
+pub fn convert_ccfolia_character(json_str: &str) -> Result<CcfoliaCharacterOutput, ApporterError> {
     let val: JsonValue = serde_json::from_str(json_str)?;
     let root_obj = val.as_object().ok_or_else(|| {
-        CarteError::InvalidInput("ccfolia character JSON must be an object".into())
+        ApporterError::InvalidInput("ccfolia character JSON must be an object".into())
     })?;
 
     if let Some(kind) = root_obj.get("kind").and_then(JsonValue::as_str)
         && kind != "character"
     {
-        return Err(CarteError::InvalidInput(format!(
+        return Err(ApporterError::InvalidInput(format!(
             "expected ccfolia kind 'character', got '{kind}'"
         )));
     }
@@ -647,7 +647,7 @@ pub fn convert_ccfolia_character(json_str: &str) -> Result<CcfoliaCharacterOutpu
     let data_obj = match root_obj.get("data") {
         Some(JsonValue::Object(inner)) => inner,
         Some(_) => {
-            return Err(CarteError::InvalidInput(
+            return Err(ApporterError::InvalidInput(
                 "ccfolia 'data' field must be an object".into(),
             ));
         }
@@ -681,7 +681,7 @@ fn collect_objects_sorted(
     }
 }
 
-fn read_room_data_json(zip_bytes: &[u8]) -> Result<JsonValue, CarteError> {
+fn read_room_data_json(zip_bytes: &[u8]) -> Result<JsonValue, ApporterError> {
     let mut archive = zip::ZipArchive::new(Cursor::new(zip_bytes))?;
     let mut primary_idx = None;
     let mut fallback_idx = None;
@@ -702,7 +702,7 @@ fn read_room_data_json(zip_bytes: &[u8]) -> Result<JsonValue, CarteError> {
     }
 
     let idx = primary_idx.or(fallback_idx).ok_or_else(|| {
-        CarteError::InvalidInput("ccfolia room zip missing __data.json or data.json".into())
+        ApporterError::InvalidInput("ccfolia room zip missing __data.json or data.json".into())
     })?;
 
     let mut file = archive.by_index(idx)?;
@@ -714,7 +714,7 @@ fn read_room_data_json(zip_bytes: &[u8]) -> Result<JsonValue, CarteError> {
 fn build_scene_tabletop_toml(
     name: &str,
     obj: &serde_json::Map<String, JsonValue>,
-) -> Result<String, CarteError> {
+) -> Result<String, ApporterError> {
     let bg = obj.get("background").and_then(JsonValue::as_object);
     let fg = obj.get("foreground").and_then(JsonValue::as_object);
     let doc = ArgenterieWrap {
@@ -743,11 +743,11 @@ fn build_scene_tabletop_toml(
 
 /// Reads `__data.json` (or `data.json`) from a CCFOLIA room ZIP archive and extracts
 /// room, scene, panel, and character templates into Alhalte TOML strings.
-pub fn convert_ccfolia_room_zip(zip_bytes: &[u8]) -> Result<CcfoliaRoomTemplate, CarteError> {
+pub fn convert_ccfolia_room_zip(zip_bytes: &[u8]) -> Result<CcfoliaRoomTemplate, ApporterError> {
     let root_val = read_room_data_json(zip_bytes)?;
     let root_obj = root_val
         .as_object()
-        .ok_or_else(|| CarteError::InvalidInput("room JSON must be an object".into()))?;
+        .ok_or_else(|| ApporterError::InvalidInput("room JSON must be an object".into()))?;
 
     let entities = root_obj
         .get("entities")
