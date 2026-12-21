@@ -1,13 +1,14 @@
-import { evalCAuthBitsSync, parseManifestSync, serializeManifestSync } from './orfevre';
+import { parse as parseToml, stringify as stringifyToml } from 'smol-toml';
 import type {
   AuthMap,
   ManifestRecord,
+  ManifestResourceEntry,
   ParsedManifest,
   RoomRolePreset,
 } from './types';
 
 // ============================================================================
-// Constants & Permission Bitmasks (spec: ARCHITECTURE.md / alhalte-core/auth)
+// Constants & Permission Bitmasks (spec: ARCHITECTURE.md / carte::auth)
 // ============================================================================
 
 export const PERM_NONE = 0b000;
@@ -68,7 +69,8 @@ export function formatManifestId(id: number | string): string {
   if (typeof id === 'number') {
     return (id >>> 0).toString(16).padStart(8, '0');
   }
-  return id.toLowerCase().padStart(8, '0');
+  const clean = id.trim().toLowerCase().replace(/^0x/, '');
+  return clean.padStart(8, '0');
 }
 
 /** Formats a 64-bit `(manifest_id << 32) | local_id` address as 16 lowercase hex characters. */
@@ -123,9 +125,7 @@ export function evalPostmask(postmask: PostmaskTable | undefined, userId: string
   return raw & 0xff;
 }
 
-/**
- * Evaluates content-level `c-auth` followed by `room.postmask` via `carte::auth` WASM.
- */
+/** Evaluates content-level `c-auth` followed by `room.postmask` (`((c | (pm >> 4)) & pm) & 0b111`). */
 export function evalCAuth(
   cAuth: AuthMap | undefined,
   postmaskTable: PostmaskTable | undefined,
@@ -135,7 +135,7 @@ export function evalCAuth(
   const uid = userId ? userId.toLowerCase() : null;
   const base = (uid && uid in cAuth.users ? cAuth.users[uid] : cAuth.default) & 0b111;
   const mask = evalPostmask(postmaskTable, uid);
-  return evalCAuthBitsSync(base, mask);
+  return ((base | ((mask >> 4) & 0b111)) & (mask & 0b111)) & 0b111;
 }
 
 /** Returns `(r-auth, postmask)` values for a standard role preset. */
@@ -164,8 +164,51 @@ export function detectRolePreset(rAuth: number, postmask: number): RoomRolePrese
 }
 
 // ============================================================================
-// Manifest Parsing & Serialization (delegated to `carte::manifest` via WASM)
+// Manifest Parsing & Serialization (Symmetrical Read/Write via `smol-toml`)
 // ============================================================================
+
+function asRecord(val: unknown): Record<string, unknown> | undefined {
+  return val && typeof val === 'object' && !Array.isArray(val)
+    ? (val as Record<string, unknown>)
+    : undefined;
+}
+
+function parseAuthMap(raw: unknown, fallbackDefault: number): AuthMap {
+  let def = fallbackDefault;
+  const users: Record<string, number> = {};
+  const tbl = asRecord(raw);
+  if (tbl) {
+    for (const [k, v] of Object.entries(tbl)) {
+      if (typeof v !== 'number' || !Number.isInteger(v) || v < 0 || v > 0xff) continue;
+      if (k === 'default') def = v;
+      else users[k.toLowerCase()] = v;
+    }
+  }
+  return { default: def, users };
+}
+
+function parseResourceList(manifestId: string, raw: unknown): ManifestResourceEntry[] {
+  if (!Array.isArray(raw)) return [];
+  const out: ManifestResourceEntry[] = [];
+  for (const item of raw) {
+    const tbl = asRecord(item);
+    if (!tbl) continue;
+    const binding = typeof tbl.binding === 'string' ? tbl.binding : '';
+    const ptr =
+      typeof tbl.ptr === 'number' && Number.isInteger(tbl.ptr) && tbl.ptr >= 0 ? tbl.ptr >>> 0 : 0;
+    const auth = parseAuthMap(tbl.auth, PERM_READ_WRITE);
+    out.push({ binding, ptr, auth, addrHex: formatAddress64(manifestId, ptr) });
+  }
+  return out;
+}
+
+function authMapToTomlObj(map: AuthMap): Record<string, number> {
+  const out: Record<string, number> = { default: map.default };
+  for (const uid of Object.keys(map.users).sort()) {
+    out[uid.toLowerCase()] = map.users[uid];
+  }
+  return out;
+}
 
 /** Parses a manifest TOML body string into a structured {@link ParsedManifest}. */
 export function parseManifestBody(
@@ -173,7 +216,61 @@ export function parseManifestBody(
   body: string,
   timestamp = 0,
 ): ParsedManifest {
-  return parseManifestSync(formatManifestId(manifestIdRaw), body, timestamp);
+  const manifestId = formatManifestId(manifestIdRaw);
+  const manifestNum = Number.parseInt(manifestId, 16) >>> 0;
+
+  let root: Record<string, unknown> = {};
+  try {
+    root = asRecord(parseToml(body)) ?? {};
+  } catch {
+    root = {};
+  }
+
+  const roomTbl = asRecord(root.room);
+  const roomAuth =
+    roomTbl?.auth !== undefined ? parseAuthMap(roomTbl.auth, PERM_READ_WRITE) : undefined;
+  const postmask =
+    roomTbl?.postmask !== undefined
+      ? parseAuthMap(roomTbl.postmask, POSTMASK_PASSTHROUGH)
+      : undefined;
+
+  const metaTbl = asRecord(root.meta);
+  const scheme = typeof metaTbl?.scheme === 'string' ? metaTbl.scheme : undefined;
+  const parents: string[] = [];
+  if (Array.isArray(metaTbl?.parents)) {
+    for (const p of metaTbl.parents) {
+      if (typeof p === 'string' || typeof p === 'number') {
+        parents.push(formatManifestId(p));
+      }
+    }
+  }
+  const metaAuth =
+    metaTbl?.auth !== undefined ? parseAuthMap(metaTbl.auth, PERM_READ) : undefined;
+
+  const extraMeta: Record<string, unknown> = {};
+  if (metaTbl) {
+    for (const [k, v] of Object.entries(metaTbl)) {
+      if (k !== 'scheme' && k !== 'auth' && k !== 'parents') {
+        extraMeta[k] = v;
+      }
+    }
+  }
+
+  return {
+    manifestId,
+    manifestNum,
+    timestamp,
+    rawBody: body,
+    ...(scheme !== undefined ? { scheme } : {}),
+    parents,
+    ...(metaAuth !== undefined ? { metaAuth } : {}),
+    ...(roomAuth !== undefined ? { roomAuth } : {}),
+    ...(postmask !== undefined ? { postmask } : {}),
+    states: parseResourceList(manifestId, root.state),
+    channels: parseResourceList(manifestId, root.channel),
+    ephemerals: parseResourceList(manifestId, root.ephemeral),
+    extraMeta,
+  };
 }
 
 /** Parses a `ManifestRecord` TOML body into a structured {@link ParsedManifest}. */
@@ -183,21 +280,41 @@ export function parseManifestRecord(record: ManifestRecord): ParsedManifest {
 
 /** Serializes a manifest back to canonical TOML compatible with `carte::ManifestDoc::parse`. */
 export function serializeManifestBody(doc: ManifestSerializeInput): string {
-  return serializeManifestSync({
-    ...(doc.roomAuth ? { roomAuth: doc.roomAuth } : {}),
-    ...(doc.postmask ? { postmask: doc.postmask } : {}),
-    ...(doc.meta
-      ? {
-          meta: {
-            scheme: doc.meta.scheme,
-            auth: doc.meta.auth,
-            parents: doc.meta.parents ?? [],
-            extra: doc.meta.extra ?? {},
-          },
+  const root: Record<string, unknown> = {};
+
+  if (doc.roomAuth || doc.postmask) {
+    root.room = {
+      auth: authMapToTomlObj(doc.roomAuth ?? { default: PERM_READ_WRITE, users: {} }),
+      postmask: authMapToTomlObj(doc.postmask ?? { default: POSTMASK_PASSTHROUGH, users: {} }),
+    };
+  }
+
+  if (doc.meta) {
+    const metaObj: Record<string, unknown> = { scheme: doc.meta.scheme };
+    if (doc.meta.parents && doc.meta.parents.length > 0) {
+      metaObj.parents = doc.meta.parents.map((p) => formatManifestId(p));
+    }
+    if (doc.meta.extra) {
+      for (const [k, v] of Object.entries(doc.meta.extra)) {
+        if (k !== 'scheme' && k !== 'auth' && k !== 'parents' && v !== undefined) {
+          metaObj[k] = v;
         }
-      : {}),
-    states: doc.states ?? [],
-    channels: doc.channels ?? [],
-    ephemerals: doc.ephemerals ?? [],
-  });
+      }
+    }
+    metaObj.auth = authMapToTomlObj(doc.meta.auth);
+    root.meta = metaObj;
+  }
+
+  const mapResources = (list: Array<{ binding: string; ptr: number; auth: AuthMap }>) =>
+    list.map((entry) => ({
+      binding: entry.binding,
+      ptr: entry.ptr,
+      auth: authMapToTomlObj(entry.auth),
+    }));
+
+  if (doc.states && doc.states.length > 0) root.state = mapResources(doc.states);
+  if (doc.channels && doc.channels.length > 0) root.channel = mapResources(doc.channels);
+  if (doc.ephemerals && doc.ephemerals.length > 0) root.ephemeral = mapResources(doc.ephemerals);
+
+  return stringifyToml(root);
 }

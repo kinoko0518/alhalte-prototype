@@ -48,35 +48,6 @@ export function build_metro_graph_json(scenes_json) {
 }
 
 /**
- * Computes minimal `{ set, deleteKeys }` diff for replacing tabletop data entries.
- * @param {any} current_val
- * @param {any} source_val
- * @returns {any}
- */
-export function build_tabletop_replace_diff_val(current_val, source_val) {
-    const ret = wasm.build_tabletop_replace_diff_val(current_val, source_val);
-    if (ret[2]) {
-        throw takeFromExternrefTable0(ret[1]);
-    }
-    return takeFromExternrefTable0(ret[0]);
-}
-
-/**
- * Projects locked state snapshots into a Jargon `world` map and denial lists.
- * @param {any} locks_val
- * @param {any} speaker_val
- * @param {any} denied_addrs_val
- * @returns {any}
- */
-export function build_world_from_locks_val(locks_val, speaker_val, denied_addrs_val) {
-    const ret = wasm.build_world_from_locks_val(locks_val, speaker_val, denied_addrs_val);
-    if (ret[2]) {
-        throw takeFromExternrefTable0(ret[1]);
-    }
-    return takeFromExternrefTable0(ret[0]);
-}
-
-/**
  * Converts a CCFOLIA character JSON string into a JSON-serialized [`CcfoliaCharacterOutput`].
  * @param {string} ccfolia_json
  * @returns {string}
@@ -100,56 +71,6 @@ export function convert_ccfolia_character_json(ccfolia_json) {
     } finally {
         wasm.__wbindgen_free(deferred3_0, deferred3_1, 1);
     }
-}
-
-/**
- * Decodes a canonical TOML leaf literal string into a JS value.
- * @param {string} raw
- * @returns {any}
- */
-export function decode_toml_leaf(raw) {
-    const ptr0 = passStringToWasm0(raw, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
-    const len0 = WASM_VECTOR_LEN;
-    const ret = wasm.decode_toml_leaf(ptr0, len0);
-    if (ret[2]) {
-        throw takeFromExternrefTable0(ret[1]);
-    }
-    return takeFromExternrefTable0(ret[0]);
-}
-
-/**
- * Encodes a JS value into a canonical TOML leaf literal string.
- * @param {any} val
- * @returns {string}
- */
-export function encode_toml_leaf(val) {
-    let deferred2_0;
-    let deferred2_1;
-    try {
-        const ret = wasm.encode_toml_leaf(val);
-        var ptr1 = ret[0];
-        var len1 = ret[1];
-        if (ret[3]) {
-            ptr1 = 0; len1 = 0;
-            throw takeFromExternrefTable0(ret[2]);
-        }
-        deferred2_0 = ptr1;
-        deferred2_1 = len1;
-        return getStringFromWasm0(ptr1, len1);
-    } finally {
-        wasm.__wbindgen_free(deferred2_0, deferred2_1, 1);
-    }
-}
-
-/**
- * Evaluates effective `c-auth` permission bits against an 8-bit `postmask` (pure primitive FFI).
- * @param {number} c_bits
- * @param {number} postmask
- * @returns {number}
- */
-export function eval_c_auth_bits(c_bits, postmask) {
-    const ret = wasm.eval_c_auth_bits(c_bits, postmask);
-    return ret;
 }
 
 /**
@@ -201,32 +122,6 @@ export function export_standalone_html_val(req_val) {
 }
 
 /**
- * Flattens a TOML string into a JSON object mapping dotted leaf keys to TOML value strings.
- * @param {string} toml_str
- * @returns {string}
- */
-export function flatten_toml_json(toml_str) {
-    let deferred3_0;
-    let deferred3_1;
-    try {
-        const ptr0 = passStringToWasm0(toml_str, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
-        const len0 = WASM_VECTOR_LEN;
-        const ret = wasm.flatten_toml_json(ptr0, len0);
-        var ptr2 = ret[0];
-        var len2 = ret[1];
-        if (ret[3]) {
-            ptr2 = 0; len2 = 0;
-            throw takeFromExternrefTable0(ret[2]);
-        }
-        deferred3_0 = ptr2;
-        deferred3_1 = len2;
-        return getStringFromWasm0(ptr2, len2);
-    } finally {
-        wasm.__wbindgen_free(deferred3_0, deferred3_1, 1);
-    }
-}
-
-/**
  * Inspects a room/backup ZIP archive and returns a JSON map `old_user_id_hex -> dispname`.
  * @param {Uint8Array} zip_bytes
  * @returns {string}
@@ -250,82 +145,6 @@ export function inspect_room_zip_accounts_json(zip_bytes) {
     } finally {
         wasm.__wbindgen_free(deferred3_0, deferred3_1, 1);
     }
-}
-
-/**
- * Parses canonical `argenterie.character.profile` KV entries.
- * @param {any} entries_val
- * @param {string} fallback_name
- * @returns {any}
- */
-export function parse_character_profile_val(entries_val, fallback_name) {
-    const ptr0 = passStringToWasm0(fallback_name, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
-    const len0 = WASM_VECTOR_LEN;
-    const ret = wasm.parse_character_profile_val(entries_val, ptr0, len0);
-    if (ret[2]) {
-        throw takeFromExternrefTable0(ret[1]);
-    }
-    return takeFromExternrefTable0(ret[0]);
-}
-
-/**
- * Parses canonical `argenterie.character.status` KV entries.
- * @param {any} entries_val
- * @returns {any}
- */
-export function parse_character_status_val(entries_val) {
-    const ret = wasm.parse_character_status_val(entries_val);
-    if (ret[2]) {
-        throw takeFromExternrefTable0(ret[1]);
-    }
-    return takeFromExternrefTable0(ret[0]);
-}
-
-/**
- * Parses a manifest TOML body into a structured client-facing `ParsedManifestView` via `carte::manifest`.
- * @param {string} manifest_id_raw
- * @param {string} body
- * @param {number} timestamp
- * @returns {any}
- */
-export function parse_manifest_val(manifest_id_raw, body, timestamp) {
-    const ptr0 = passStringToWasm0(manifest_id_raw, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
-    const len0 = WASM_VECTOR_LEN;
-    const ptr1 = passStringToWasm0(body, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
-    const len1 = WASM_VECTOR_LEN;
-    const ret = wasm.parse_manifest_val(ptr0, len0, ptr1, len1, timestamp);
-    if (ret[2]) {
-        throw takeFromExternrefTable0(ret[1]);
-    }
-    return takeFromExternrefTable0(ret[0]);
-}
-
-/**
- * Parses canonical `room_meta` TOML into `{ name, thumbnail? }`.
- * @param {string} raw
- * @returns {any}
- */
-export function parse_room_meta_val(raw) {
-    const ptr0 = passStringToWasm0(raw, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
-    const len0 = WASM_VECTOR_LEN;
-    const ret = wasm.parse_room_meta_val(ptr0, len0);
-    if (ret[2]) {
-        throw takeFromExternrefTable0(ret[1]);
-    }
-    return takeFromExternrefTable0(ret[0]);
-}
-
-/**
- * Parses canonical `argenterie.scene.tabletop` KV entries into a structured tabletop object.
- * @param {any} entries_val
- * @returns {any}
- */
-export function parse_tabletop_val(entries_val) {
-    const ret = wasm.parse_tabletop_val(entries_val);
-    if (ret[2]) {
-        throw takeFromExternrefTable0(ret[1]);
-    }
-    return takeFromExternrefTable0(ret[0]);
 }
 
 /**
@@ -354,32 +173,6 @@ export function remap_room_zip_accounts_bytes(zip_bytes, mapping_json, ensure_ow
 }
 
 /**
- * Renders a `Generast` AST JSON string (single node or array of nodes) into safe HTML.
- * @param {string} ast_json
- * @returns {string}
- */
-export function render_generast_html(ast_json) {
-    let deferred3_0;
-    let deferred3_1;
-    try {
-        const ptr0 = passStringToWasm0(ast_json, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
-        const len0 = WASM_VECTOR_LEN;
-        const ret = wasm.render_generast_html(ptr0, len0);
-        var ptr2 = ret[0];
-        var len2 = ret[1];
-        if (ret[3]) {
-            ptr2 = 0; len2 = 0;
-            throw takeFromExternrefTable0(ret[2]);
-        }
-        deferred3_0 = ptr2;
-        deferred3_1 = len2;
-        return getStringFromWasm0(ptr2, len2);
-    } finally {
-        wasm.__wbindgen_free(deferred3_0, deferred3_1, 1);
-    }
-}
-
-/**
  * Renders a `Generast` AST JS value (array of nodes) directly into safe HTML.
  * @param {any} nodes_val
  * @returns {string}
@@ -404,23 +197,6 @@ export function render_generast_nodes_val(nodes_val) {
 }
 
 /**
- * Maps Jargon-declared status/parameter keys to canonical state leaf keys.
- * @param {any} declared_keys_val
- * @param {string} char_manifest_id
- * @param {any} all_status_keys_val
- * @returns {any}
- */
-export function resolve_character_status_snapshot_keys_val(declared_keys_val, char_manifest_id, all_status_keys_val) {
-    const ptr0 = passStringToWasm0(char_manifest_id, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
-    const len0 = WASM_VECTOR_LEN;
-    const ret = wasm.resolve_character_status_snapshot_keys_val(declared_keys_val, ptr0, len0, all_status_keys_val);
-    if (ret[2]) {
-        throw takeFromExternrefTable0(ret[1]);
-    }
-    return takeFromExternrefTable0(ret[0]);
-}
-
-/**
  * Resolves OverwrapMap (`Normal`/`Insert`/`Edit`/`Delete`) on raw catchup messages.
  * @param {any} raw_items_val
  * @param {any} channel_owner_ids_val
@@ -433,30 +209,6 @@ export function resolve_overwrap_timeline_val(raw_items_val, channel_owner_ids_v
         throw takeFromExternrefTable0(ret[1]);
     }
     return takeFromExternrefTable0(ret[0]);
-}
-
-/**
- * Serializes a client-facing manifest object into canonical TOML via `carte::manifest`.
- * @param {any} manifest_val
- * @returns {string}
- */
-export function serialize_manifest_val(manifest_val) {
-    let deferred2_0;
-    let deferred2_1;
-    try {
-        const ret = wasm.serialize_manifest_val(manifest_val);
-        var ptr1 = ret[0];
-        var len1 = ret[1];
-        if (ret[3]) {
-            ptr1 = 0; len1 = 0;
-            throw takeFromExternrefTable0(ret[2]);
-        }
-        deferred2_0 = ptr1;
-        deferred2_1 = len1;
-        return getStringFromWasm0(ptr1, len1);
-    } finally {
-        wasm.__wbindgen_free(deferred2_0, deferred2_1, 1);
-    }
 }
 
 /**
@@ -480,56 +232,6 @@ export function serialize_message_toml_val(msg_val) {
         return getStringFromWasm0(ptr1, len1);
     } finally {
         wasm.__wbindgen_free(deferred2_0, deferred2_1, 1);
-    }
-}
-
-/**
- * Serializes `{ name, thumbnail? }` into canonical `room_meta` TOML.
- * @param {any} meta_val
- * @returns {string}
- */
-export function serialize_room_meta_val(meta_val) {
-    let deferred2_0;
-    let deferred2_1;
-    try {
-        const ret = wasm.serialize_room_meta_val(meta_val);
-        var ptr1 = ret[0];
-        var len1 = ret[1];
-        if (ret[3]) {
-            ptr1 = 0; len1 = 0;
-            throw takeFromExternrefTable0(ret[2]);
-        }
-        deferred2_0 = ptr1;
-        deferred2_1 = len1;
-        return getStringFromWasm0(ptr1, len1);
-    } finally {
-        wasm.__wbindgen_free(deferred2_0, deferred2_1, 1);
-    }
-}
-
-/**
- * Reconstructs a TOML document from a JSON object mapping dotted leaf keys to TOML value strings.
- * @param {string} entries_json
- * @returns {string}
- */
-export function unflatten_toml_json(entries_json) {
-    let deferred3_0;
-    let deferred3_1;
-    try {
-        const ptr0 = passStringToWasm0(entries_json, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
-        const len0 = WASM_VECTOR_LEN;
-        const ret = wasm.unflatten_toml_json(ptr0, len0);
-        var ptr2 = ret[0];
-        var len2 = ret[1];
-        if (ret[3]) {
-            ptr2 = 0; len2 = 0;
-            throw takeFromExternrefTable0(ret[2]);
-        }
-        deferred3_0 = ptr2;
-        deferred3_1 = len2;
-        return getStringFromWasm0(ptr2, len2);
-    } finally {
-        wasm.__wbindgen_free(deferred3_0, deferred3_1, 1);
     }
 }
 function __wbg_get_imports() {

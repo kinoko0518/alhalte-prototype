@@ -3,7 +3,7 @@
 use std::fmt::Write;
 
 use crate::OrfevreError;
-use carte::GenerastNode;
+use crate::generast::GenerastNode;
 
 fn format_rgba(rgba: u32) -> String {
     let r = (rgba >> 24) & 0xff;

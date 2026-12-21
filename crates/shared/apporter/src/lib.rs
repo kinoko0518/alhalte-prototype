@@ -25,5 +25,5 @@ pub use channel::{
     SpeakerInspectSummary, build_ccfolia_channel, inspect_ccfolia_logs,
 };
 pub use error::ApporterError;
-pub use jargon::{FROZEN_ROLL_JARGON_ID, FROZEN_ROLL_JARGON_LUAU, frozen_roll_jargon_tin_id};
+pub use jargon::{FROZEN_ROLL_JARGON_LUAU, frozen_roll_jargon_tin_id};
 pub use pack::pack_room_dir;

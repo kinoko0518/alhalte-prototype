@@ -1,13 +1,21 @@
-//! Channel message OverwrapMap resolution and Jargon state-lock world projection.
+//! Channel message OverwrapMap resolution (`Normal` / `Insert` / `Edit` / `Delete`).
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use carte::ManifestId;
 use serde::{Deserialize, Serialize};
 
-use crate::Address64;
-use crate::schema::{
-    MessageAttachment, normalize_manifest_id_hex, parse_toml_leaf, toml_to_json_value,
-};
+/// Structured message attachment stored under `[[message.attachments]]`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MessageAttachment {
+    /// Content-addressed `TinId` (or direct URL) of the attachment.
+    pub tin: String,
+    /// Original filename shown to users.
+    pub name: String,
+    /// Optional MIME type (e.g. `"image/png"`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mime: Option<String>,
+}
 
 /// Raw catchup message item from `GET /banquette/{room}/channel/{hex}/catchup`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -102,6 +110,17 @@ enum PayloadOp {
     Edit,
     Delete,
     Insert,
+}
+
+fn normalize_manifest_id_hex(raw: &str) -> String {
+    let trimmed = raw.trim();
+    if let Ok(id) = trimmed.parse::<ManifestId>() {
+        return id.to_hex();
+    }
+    if let Ok(num) = u32::from_str_radix(trimmed.trim_start_matches("0x"), 16) {
+        return ManifestId(num).to_hex();
+    }
+    format!("{:0>8}", trimmed.to_ascii_lowercase())
 }
 
 fn parse_message_payload(raw: &str) -> ParsedPayload {
@@ -365,160 +384,6 @@ pub fn resolve_overwrap_timeline(
         .into_iter()
         .filter_map(|h| by_head.remove(&h))
         .collect()
-}
-
-/// Maps Jargon-declared status/parameter keys (e.g. `me.status.HP.value`,
-/// `me.status.HP.max`, `<charId>.parameter.SAN`, `me.status.*`) to canonical state leaf keys
-/// stored in `argenterie.character.status`.
-#[must_use]
-pub fn resolve_character_status_snapshot_keys(
-    declared_keys: &[String],
-    char_manifest_id: &str,
-    all_status_keys: &[String],
-) -> Vec<String> {
-    let norm_char = normalize_manifest_id_hex(char_manifest_id);
-    let prefix_char = format!("{norm_char}.");
-    let mut out = BTreeSet::new();
-
-    for raw in declared_keys {
-        let key = if let Some(rest) = raw.strip_prefix("me.") {
-            rest
-        } else if let Some(rest) = raw.strip_prefix(&prefix_char) {
-            rest
-        } else {
-            raw.as_str()
-        };
-
-        if key == "status.*" || key == "*" {
-            for k in all_status_keys {
-                if key == "*" || k.starts_with("argenterie.status.") {
-                    out.insert(k.clone());
-                }
-            }
-            continue;
-        }
-        if key == "parameter.*" {
-            for k in all_status_keys {
-                if k.starts_with("argenterie.parameter.") {
-                    out.insert(k.clone());
-                }
-            }
-            continue;
-        }
-        if let Some(rest) = key.strip_prefix("status.") {
-            out.insert(format!("argenterie.status.{rest}"));
-            continue;
-        }
-        if let Some(label) = key.strip_prefix("parameter.") {
-            out.insert(format!("argenterie.parameter.{label}"));
-            continue;
-        }
-        out.insert(key.to_string());
-    }
-
-    out.into_iter().collect()
-}
-
-/// Speaker character state-address metadata required for [`build_world_from_locks`].
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct SpeakerLockTarget {
-    /// Character manifest ID (8 lowercase hex).
-    #[serde(rename = "manifestId")]
-    pub manifest_id: String,
-    /// Status state 16-hex address.
-    #[serde(rename = "statusStateAddr")]
-    pub status_state_addr: String,
-    /// Secret state 16-hex address.
-    #[serde(rename = "secretStateAddr")]
-    pub secret_state_addr: String,
-    /// Whether the current viewer has read permission on the character's status state.
-    #[serde(rename = "canReadStatus")]
-    pub can_read_status: bool,
-}
-
-/// Projected Jargon VM `world` map plus access-denial lists.
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
-pub struct JargonWorldProjection {
-    /// Desugared world key-value map.
-    pub world: BTreeMap<String, serde_json::Value>,
-    /// Explicit denied keys.
-    #[serde(rename = "deniedKeys")]
-    pub denied_keys: Vec<String>,
-    /// Denied key prefixes.
-    #[serde(rename = "deniedPrefixes")]
-    pub denied_prefixes: Vec<String>,
-}
-
-/// Projects locked state snapshots into a Jargon `world` map and `deniedKeys` / `deniedPrefixes`.
-#[must_use]
-pub fn build_world_from_locks(
-    locks: &BTreeMap<String, BTreeMap<String, String>>,
-    speaker: Option<&SpeakerLockTarget>,
-    denied_state_addrs: &BTreeSet<String>,
-) -> JargonWorldProjection {
-    let mut out = JargonWorldProjection::default();
-
-    for (addr_hex, kv) in locks {
-        let norm_addr = addr_hex.to_ascii_lowercase();
-        let manifest_hex = norm_addr
-            .parse::<Address64>()
-            .map(|a| a.manifest_id().to_hex())
-            .unwrap_or_else(|_| norm_addr.chars().take(8).collect());
-        let is_char_status =
-            speaker.is_some_and(|s| norm_addr == s.status_state_addr.to_ascii_lowercase());
-        let is_char_secret =
-            speaker.is_some_and(|s| norm_addr == s.secret_state_addr.to_ascii_lowercase());
-
-        for (k, raw_val) in kv {
-            let parsed_val = parse_toml_leaf(raw_val)
-                .map(|v| toml_to_json_value(&v))
-                .unwrap_or_else(|_| serde_json::Value::String(raw_val.clone()));
-
-            out.world
-                .insert(format!("{norm_addr}.{k}"), parsed_val.clone());
-
-            if is_char_status {
-                if let Some(rest) = k.strip_prefix("argenterie.status.") {
-                    out.world
-                        .insert(format!("{manifest_hex}.status.{rest}"), parsed_val);
-                } else if let Some(label) = k.strip_prefix("argenterie.parameter.") {
-                    out.world
-                        .insert(format!("{manifest_hex}.parameter.{label}"), parsed_val);
-                } else {
-                    out.world
-                        .insert(format!("{manifest_hex}.status.{k}"), parsed_val);
-                }
-            } else if is_char_secret {
-                let clean = k.strip_prefix("secret.").unwrap_or(k);
-                out.world
-                    .insert(format!("{manifest_hex}.secret.{clean}"), parsed_val);
-            } else {
-                out.world.insert(format!("{manifest_hex}.{k}"), parsed_val);
-            }
-        }
-    }
-
-    if let Some(sp) = speaker {
-        let status_addr = sp.status_state_addr.to_ascii_lowercase();
-        let secret_addr = sp.secret_state_addr.to_ascii_lowercase();
-        if !locks.keys().any(|a| a.eq_ignore_ascii_case(&secret_addr)) {
-            out.denied_prefixes
-                .push(format!("{}.secret.", sp.manifest_id));
-            out.denied_keys
-                .push(format!("{}.secret.pepper", sp.manifest_id));
-        }
-        let has_status_lock = locks.keys().any(|a| a.eq_ignore_ascii_case(&status_addr));
-        let status_denied =
-            denied_state_addrs.contains(&status_addr) || (!sp.can_read_status && !has_status_lock);
-        if status_denied {
-            out.denied_prefixes
-                .push(format!("{}.status.", sp.manifest_id));
-            out.denied_prefixes
-                .push(format!("{}.parameter.", sp.manifest_id));
-        }
-    }
-
-    out
 }
 
 #[cfg(test)]

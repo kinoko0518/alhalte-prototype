@@ -3,10 +3,7 @@
 use std::collections::BTreeMap;
 use std::io::{Cursor, Read, Write as IoWrite};
 
-use carte::{
-    BINDING_LOBBY_LOG_PREFIX, BINDING_LOBBY_ROOMDATA, BINDING_SCENE_EPHEMERAL,
-    BINDING_SCENE_LOG_PREFIX, BINDING_SCENE_TABLETOP, RESOURCE_SECTIONS, UserId,
-};
+use carte::{RESOURCE_SECTIONS, UserId};
 use serde::Serialize;
 use zip::write::SimpleFileOptions;
 use zip::{CompressionMethod, ZipArchive, ZipWriter};
@@ -50,7 +47,7 @@ default = 0b00001111
 "{owner_hex}" = 0b11111111
 
 [[state]]
-binding = "{BINDING_LOBBY_ROOMDATA}"
+binding = "argenterie.lobby.roomdata"
 ptr = 1
 
 [state.auth]
@@ -58,7 +55,7 @@ default = 0b0100
 "{owner_hex}" = 0b0111
 
 [[state]]
-binding = "{BINDING_SCENE_TABLETOP}"
+binding = "argenterie.scene.tabletop"
 ptr = 2
 
 [state.auth]
@@ -66,28 +63,28 @@ default = 0b0110
 "{owner_hex}" = 0b0111
 
 [[channel]]
-binding = "{BINDING_SCENE_LOG_PREFIX}シーン"
+binding = "argenterie.scene.log.シーン"
 ptr = 1
 
 [channel.auth]
 default = 0b0110
 
 [[channel]]
-binding = "{BINDING_LOBBY_LOG_PREFIX}雑談"
+binding = "argenterie.lobby.log.雑談"
 ptr = 2
 
 [channel.auth]
 default = 0b0110
 
 [[channel]]
-binding = "{BINDING_LOBBY_LOG_PREFIX}情報"
+binding = "argenterie.lobby.log.情報"
 ptr = 3
 
 [channel.auth]
 default = 0b0110
 
 [[ephemeral]]
-binding = "{BINDING_SCENE_EPHEMERAL}"
+binding = "argenterie.scene.ephemeral"
 ptr = 1
 
 [ephemeral.auth]

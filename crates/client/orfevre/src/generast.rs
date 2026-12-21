@@ -1,4 +1,4 @@
-//! `Generast` rich-text AST types shared by Jargon, `carte`, and `orfevre`.
+//! `Generast` rich-text AST types shared between Jargon and `orfevre` (`cuisinier` / `emporter`).
 
 use serde::{Deserialize, Serialize};
 

@@ -3,12 +3,14 @@
 use std::collections::{BTreeMap, HashMap};
 use std::fmt::Write;
 
-use carte::{GenerastNode, ManifestId, MessageAttachment};
+use carte::ManifestId;
 use serde::{Deserialize, Serialize};
 
 use crate::OrfevreError;
 use crate::cuisinier::render_nodes_html;
+use crate::generast::GenerastNode;
 use crate::hotesse::{MetroGraph, SceneInput, build_metro_graph};
+use crate::timeline::MessageAttachment;
 
 const ACCOUNT_TREE_SVG: &str = r#"<svg viewBox="0 -960 960 960" fill="currentColor" aria-hidden="true"><path d="M600-120v-120H440v-400h-80v120H80v-320h280v120h240v-120h280v320H600v-120h-80v320h80v-120h280v320H600ZM160-600h120v-160H160v160Zm520 0h120v-160H680v160Zm0 400h120v-160H680v160Z"/></svg>"#;
 

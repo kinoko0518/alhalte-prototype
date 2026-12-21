@@ -4,12 +4,8 @@ use std::collections::BTreeMap;
 use std::io::{Cursor, Write};
 
 use apporter::{convert_ccfolia_character, convert_ccfolia_room_zip};
-use carte::{
-    BINDING_CHARACTER_PROFILE, BINDING_CHARACTER_SECRET, BINDING_CHARACTER_STATUS,
-    BINDING_LOBBY_LOG_PREFIX, BINDING_LOBBY_ROOMDATA, BINDING_SCENE_LOG_PREFIX,
-    BINDING_SCENE_TABLETOP, GenerastNode, ManifestId, SCHEME_CHARACTER, SCHEME_SCENE, UserId,
-    flatten_toml_leaves, unflatten_toml_leaves,
-};
+use carte::{ManifestId, UserId};
+use orfevre::GenerastNode;
 use orfevre::cuisinier::{from_json, render_html, to_json};
 use orfevre::emporter::{
     build_default_room_zip, inspect_room_zip_accounts, remap_room_zip_accounts,
@@ -22,18 +18,8 @@ fn uid(b: u8) -> UserId {
 }
 
 #[test]
-fn carte_binding_constants_and_generast_json_schema() {
-    // spec: ARCHITECTURE.md / Cutlery / orfevre / carte
-    assert_eq!(BINDING_SCENE_TABLETOP, "argenterie.scene.tabletop");
-    assert_eq!(BINDING_SCENE_LOG_PREFIX, "argenterie.scene.log.");
-    assert_eq!(BINDING_LOBBY_ROOMDATA, "argenterie.lobby.roomdata");
-    assert_eq!(BINDING_LOBBY_LOG_PREFIX, "argenterie.lobby.log.");
-    assert_eq!(BINDING_CHARACTER_PROFILE, "argenterie.character.profile");
-    assert_eq!(BINDING_CHARACTER_STATUS, "argenterie.character.status");
-    assert_eq!(BINDING_CHARACTER_SECRET, "argenterie.character.secret");
-    assert_eq!(SCHEME_SCENE, "argenterie.scene");
-    assert_eq!(SCHEME_CHARACTER, "argenterie.character");
-
+fn generast_json_schema_roundtrip() {
+    // spec: ARCHITECTURE.md / Cutlery / orfevre / generast
     let all_variants = vec![
         GenerastNode::text("plain"),
         GenerastNode::bold(vec![GenerastNode::text("b")]),
@@ -60,44 +46,6 @@ fn carte_binding_constants_and_generast_json_schema() {
 
     let text_json = to_json(&GenerastNode::text("hello")).unwrap();
     assert_eq!(text_json, r#"{"type":"Text","text":"hello"}"#);
-}
-
-#[test]
-fn carte_flatten_and_unflatten_toml_roundtrip() {
-    // spec: ARCHITECTURE.md / Cutlery / orfevre / carte leaf-key TOML conversion
-    let input = r#"
-[argenterie.character]
-name = "Alice"
-hp = 12
-active = true
-tags = ["investigator", "coC7"]
-
-[argenterie.character."dot.key"]
-score = 3.5
-
-[argenterie.empty]
-"#;
-
-    let leaves = flatten_toml_leaves(input).unwrap();
-    assert_eq!(
-        leaves.get("argenterie.character.name").unwrap(),
-        "\"Alice\""
-    );
-    assert_eq!(leaves.get("argenterie.character.hp").unwrap(), "12");
-    assert_eq!(leaves.get("argenterie.character.active").unwrap(), "true");
-    assert!(leaves.contains_key("argenterie.character.\"dot.key\".score"));
-    assert_eq!(leaves.get("argenterie.empty").unwrap(), "{}");
-
-    let reconstructed = unflatten_toml_leaves(&leaves).unwrap();
-    let orig_val: toml::Value = toml::from_str(input).unwrap();
-    let round_val: toml::Value = toml::from_str(&reconstructed).unwrap();
-    assert_eq!(orig_val, round_val);
-
-    // Conflicting scalar vs table key must fail cleanly.
-    let mut bad = BTreeMap::new();
-    bad.insert("a".to_string(), "1".to_string());
-    bad.insert("a.b".to_string(), "2".to_string());
-    assert!(unflatten_toml_leaves(&bad).is_err());
 }
 
 #[test]
@@ -346,8 +294,14 @@ fn emporter_build_default_room_zip_and_inspect_and_remap_accounts() {
     let room_auth = &m0_doc.room.as_ref().unwrap().auth;
     assert!(room_auth.eval_r_auth(Some(owner)).can_own());
     assert_eq!(room_auth.postmask.resolve(Some(owner)).raw(), 0b1111_1111);
-    assert!(m0_doc.find_state(1).unwrap().binding == BINDING_LOBBY_ROOMDATA);
-    assert!(m0_doc.find_state(2).unwrap().binding == BINDING_SCENE_TABLETOP);
+    assert_eq!(
+        m0_doc.find_state(1).unwrap().binding,
+        "argenterie.lobby.roomdata"
+    );
+    assert_eq!(
+        m0_doc.find_state(2).unwrap().binding,
+        "argenterie.scene.tabletop"
+    );
     assert_eq!(
         m0_doc.find_channel(1).unwrap().binding,
         "argenterie.scene.log.シーン"
@@ -637,7 +591,7 @@ fn emporter_exports_standalone_html_and_canonical_message_toml() {
         picture: None,
         emotion: Some("笑顔".into()),
         reply_to: None,
-        attachments: vec![carte::MessageAttachment {
+        attachments: vec![orfevre::MessageAttachment {
             tin: "b".repeat(64),
             name: "a|b.png".into(),
             mime: Some("image/png".into()),

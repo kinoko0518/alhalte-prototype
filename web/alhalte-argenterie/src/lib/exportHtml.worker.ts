@@ -32,53 +32,19 @@ function bytesToBase64(bytes: Uint8Array): string {
   return btoa(binary);
 }
 
+const IMAGE_MAGIC: Array<[offset: number, bytes: number[], mime: string]> = [
+  [0, [0x89, 0x50, 0x4e, 0x47], 'image/png'],
+  [0, [0xff, 0xd8, 0xff], 'image/jpeg'],
+  [0, [0x47, 0x49, 0x46, 0x38], 'image/gif'],
+  [8, [0x57, 0x45, 0x42, 0x50], 'image/webp'],
+  [4, [0x66, 0x74, 0x79, 0x70, 0x61, 0x76, 0x69, 0x66], 'image/avif'],
+];
+
 function sniffImageMime(bytes: Uint8Array, headerType?: string): string {
-  if (
-    bytes.length >= 8 &&
-    bytes[0] === 0x89 &&
-    bytes[1] === 0x50 &&
-    bytes[2] === 0x4e &&
-    bytes[3] === 0x47
-  ) {
-    return 'image/png';
-  }
-  if (bytes.length >= 3 && bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff) {
-    return 'image/jpeg';
-  }
-  if (
-    bytes.length >= 12 &&
-    bytes[0] === 0x52 &&
-    bytes[1] === 0x49 &&
-    bytes[2] === 0x46 &&
-    bytes[3] === 0x46 &&
-    bytes[8] === 0x57 &&
-    bytes[9] === 0x45 &&
-    bytes[10] === 0x42 &&
-    bytes[11] === 0x50
-  ) {
-    return 'image/webp';
-  }
-  if (
-    bytes.length >= 6 &&
-    bytes[0] === 0x47 &&
-    bytes[1] === 0x49 &&
-    bytes[2] === 0x46 &&
-    bytes[3] === 0x38
-  ) {
-    return 'image/gif';
-  }
-  if (
-    bytes.length >= 12 &&
-    bytes[4] === 0x66 &&
-    bytes[5] === 0x74 &&
-    bytes[6] === 0x79 &&
-    bytes[7] === 0x70 &&
-    bytes[8] === 0x61 &&
-    bytes[9] === 0x76 &&
-    bytes[10] === 0x69 &&
-    bytes[11] === 0x66
-  ) {
-    return 'image/avif';
+  for (const [offset, sig, mime] of IMAGE_MAGIC) {
+    if (bytes.length >= offset + sig.length && sig.every((b, i) => bytes[offset + i] === b)) {
+      return mime;
+    }
   }
   const cleanHeader = headerType?.split(';')[0]?.trim().toLowerCase() ?? '';
   return cleanHeader.startsWith('image/') ? cleanHeader : 'image/png';

@@ -41,12 +41,4 @@ pub enum CarteError {
     /// TOML serialization error.
     #[error("TOML serialization error: {0}")]
     TomlSer(#[from] toml::ser::Error),
-
-    /// JSON parse or serialization error.
-    #[error("JSON error: {0}")]
-    Json(#[from] serde_json::Error),
-
-    /// Invalid TOML / Argenterie schema value or leaf key.
-    #[error("invalid schema: {0}")]
-    InvalidSchema(String),
 }

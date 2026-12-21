@@ -20,9 +20,8 @@ import {
 import {
   buildMetroGraph,
   convertCcfoliaCharacter,
-  flattenToml,
-  renderGenerastHtml,
-  unflattenToml,
+  initOrfevreWasm,
+  renderGenerastNodesSync,
 } from '../src/lib/orfevre';
 import {
   DEFAULT_BGI_LONG_EDGE,
@@ -496,7 +495,8 @@ describe('Material You theme extraction (materialYou.ts)', () => {
 describe('orfevre wrapper & fallback (orfevre.ts)', () => {
   // spec: ARCHITECTURE.md#orfevre cuisinier / hotesse / exotique / carte
   it('renders Generast AST nodes to XSS-safe HTML', async () => {
-    const html = await renderGenerastHtml([
+    await initOrfevreWasm();
+    const html = renderGenerastNodesSync([
       { type: 'Text', text: '<script>alert(1)</script>' },
       { type: 'Bold', children: [{ type: 'Text', text: 'Critical' }] },
       { type: 'Ruby', ruby: 'かんじ', children: [{ type: 'Text', text: '漢字' }] },
@@ -545,7 +545,7 @@ describe('orfevre wrapper & fallback (orfevre.ts)', () => {
     expect(graph.edges).toHaveLength(4);
   });
 
-  it('converts CCFOLIA character JSON and flattens/unflattens TOML', async () => {
+  it('converts CCFOLIA character JSON into canonical Alhalte TOML payloads', async () => {
     const converted = await convertCcfoliaCharacter({
       kind: 'character',
       data: {
@@ -564,12 +564,7 @@ describe('orfevre wrapper & fallback (orfevre.ts)', () => {
     expect(converted.profile_toml).toContain('[argenterie.character]');
     expect(converted.status_toml).toContain('[argenterie.status');
 
-    const flat = await flattenToml(converted.status_toml);
-    expect(flat['argenterie.status.initiative']).toBe('12');
-    expect(flat['argenterie.status.HP.value']).toBe('11');
-
-    const roundTrip = await unflattenToml(flat);
-    const parsed = parseToml(roundTrip) as {
+    const parsed = parseToml(converted.status_toml) as {
       argenterie: { status: { initiative: number; HP: { value: number } } };
     };
     expect(parsed.argenterie.status.initiative).toBe(12);
@@ -1715,7 +1710,8 @@ default = 0b0000
     expect(outHp.ok).toBe(true);
     expect(outHp.deltas['00000002.status.HP.value']).toBe(11);
     expect(outHp.deltas['00000002.status.HP.max']).toBe(13);
-    const hpHtml = await renderGenerastHtml(outHp.ast);
+    await initOrfevreWasm();
+    const hpHtml = renderGenerastNodesSync(outHp.ast);
     expect(hpHtml).toContain('HP: 12 → 11');
     expect(hpHtml).toContain('HP.max: 15 → 13');
 
@@ -1733,7 +1729,7 @@ default = 0b0000
       },
     });
     expect(outSan.ok).toBe(true);
-    const sanHtml = await renderGenerastHtml(outSan.ast);
+    const sanHtml = renderGenerastNodesSync(outSan.ast);
     expect(sanHtml).toMatch(/^CCB&lt;=\{SAN\} 【SAN】 <span style="color:rgba\([^"]+\)">\(1D100&lt;=65\) ＞ /);
 
     const coc7Code = fs.readFileSync(
@@ -1745,7 +1741,7 @@ default = 0b0000
       entropy: 'test-entropy',
     });
     expect(outCoc7.ok).toBe(true);
-    const coc7Html = await renderGenerastHtml(outCoc7.ast);
+    const coc7Html = renderGenerastNodesSync(outCoc7.ast);
     expect(coc7Html).toMatch(
       /^CCB1&lt;=50 【回避】 <span style="color:rgba\([^"]+\)">\(1D100&lt;=50\) ボーナス・ペナルティダイス\[1\] ＞ /,
     );
@@ -1759,7 +1755,7 @@ default = 0b0000
       entropy: 'test-entropy',
     });
     expect(outEmo.ok).toBe(true);
-    const emoHtml = await renderGenerastHtml(outEmo.ast);
+    const emoHtml = renderGenerastNodesSync(outEmo.ast);
     expect(emoHtml).toMatch(/^2DM&lt;=5 〈観察眼〉 <span style="color:rgba\([^"]+\)">\(2DM&lt;=5\) ＞ /);
 
     const outGeneric = await executeJargon([{ name: 'cccl', code: ccclCode }], {
@@ -1771,7 +1767,7 @@ default = 0b0000
       },
     });
     expect(outGeneric.ok).toBe(true);
-    const genericHtml = await renderGenerastHtml(outGeneric.ast);
+    const genericHtml = renderGenerastNodesSync(outGeneric.ast);
     expect(genericHtml).toContain('1d6+{DB} ダメージ (1D6+1D4) ＞ ');
   });
 
@@ -1872,7 +1868,8 @@ default = 0b0000
     );
     expect(out.ok).toBe(true);
     expect(out.ast[0]?.type).toBe('Freeze');
-    const html = await renderGenerastHtml(out.ast);
+    await initOrfevreWasm();
+    const html = renderGenerastNodesSync(out.ast);
     expect(html).toContain('1d100&lt;=50 【正気度ロール】');
     expect(html).toContain('(1D100&lt;=50) ＞ 46 ＞ 成功');
   });

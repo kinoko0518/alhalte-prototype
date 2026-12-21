@@ -6,19 +6,19 @@ import {
   type JargonScript,
 } from './jargon';
 import {
-  buildWorldFromLocksSync,
   initOrfevreWasm,
   renderGenerastNodesSync,
-  resolveCharacterStatusSnapshotKeysSync,
   resolveOverwrapTimelineSync,
   type ResolvedOverwrapMessage,
 } from './orfevre';
 import {
   PERM_OWNERSHIP,
   evalCAuth,
+  formatManifestId,
   parseAddress64,
   type PostmaskTable,
 } from './roomAuth';
+import { parseStateLeaf } from './roomParsers';
 import type {
   CatchupMessageItem,
   CharacterView,
@@ -75,12 +75,39 @@ export function resolveCharacterStatusSnapshotKeys(
   charManifestId: string,
   allStatusKeys: string[],
 ): string[] {
-  return resolveCharacterStatusSnapshotKeysSync(declaredKeys, charManifestId, allStatusKeys);
+  const prefixChar = `${formatManifestId(charManifestId)}.`;
+  const out = new Set<string>();
+
+  for (const raw of declaredKeys) {
+    const key = raw.startsWith('me.')
+      ? raw.slice(3)
+      : raw.startsWith(prefixChar)
+        ? raw.slice(prefixChar.length)
+        : raw;
+
+    if (key === 'status.*' || key === '*') {
+      for (const k of allStatusKeys) {
+        if (key === '*' || k.startsWith('argenterie.status.')) out.add(k);
+      }
+    } else if (key === 'parameter.*') {
+      for (const k of allStatusKeys) {
+        if (k.startsWith('argenterie.parameter.')) out.add(k);
+      }
+    } else if (key.startsWith('status.')) {
+      out.add(`argenterie.status.${key.slice('status.'.length)}`);
+    } else if (key.startsWith('parameter.')) {
+      out.add(`argenterie.parameter.${key.slice('parameter.'.length)}`);
+    } else {
+      out.add(key);
+    }
+  }
+
+  return [...out].sort();
 }
 
 /**
  * Projects locked state snapshots into a Jargon `world` map along with
- * `deniedKeys` / `deniedPrefixes` via `carte::build_world_from_locks`.
+ * `deniedKeys` / `deniedPrefixes` in pure TS (zero WASM map copy overhead).
  */
 export function buildWorldFromLocks(
   locks: Record<string, Record<string, string>>,
@@ -91,18 +118,57 @@ export function buildWorldFromLocks(
   deniedKeys: string[];
   deniedPrefixes: string[];
 } {
-  return buildWorldFromLocksSync(
-    locks,
-    speakerChar
-      ? {
-          manifestId: speakerChar.manifestId,
-          statusStateAddr: speakerChar.statusStateAddr,
-          secretStateAddr: speakerChar.secretStateAddr,
-          canReadStatus: speakerChar.canReadStatus,
+  const world: Record<string, unknown> = {};
+  const deniedKeys: string[] = [];
+  const deniedPrefixes: string[] = [];
+
+  const statusAddr = speakerChar?.statusStateAddr.toLowerCase();
+  const secretAddr = speakerChar?.secretStateAddr.toLowerCase();
+
+  for (const [addrHex, kv] of Object.entries(locks)) {
+    const normAddr = addrHex.toLowerCase();
+    const manifestHex = parseAddress64(normAddr).manifestId;
+    const isCharStatus = statusAddr !== undefined && normAddr === statusAddr;
+    const isCharSecret = secretAddr !== undefined && normAddr === secretAddr;
+
+    for (const [k, rawVal] of Object.entries(kv)) {
+      const parsedVal = parseStateLeaf(rawVal);
+      const val = parsedVal !== undefined ? parsedVal : rawVal;
+      world[`${normAddr}.${k}`] = val;
+
+      if (isCharStatus) {
+        if (k.startsWith('argenterie.status.')) {
+          world[`${manifestHex}.status.${k.slice('argenterie.status.'.length)}`] = val;
+        } else if (k.startsWith('argenterie.parameter.')) {
+          world[`${manifestHex}.parameter.${k.slice('argenterie.parameter.'.length)}`] = val;
+        } else {
+          world[`${manifestHex}.status.${k}`] = val;
         }
-      : null,
-    deniedStateAddrs ? [...deniedStateAddrs] : [],
-  );
+      } else if (isCharSecret) {
+        const clean = k.startsWith('secret.') ? k.slice('secret.'.length) : k;
+        world[`${manifestHex}.secret.${clean}`] = val;
+      } else {
+        world[`${manifestHex}.${k}`] = val;
+      }
+    }
+  }
+
+  if (speakerChar && statusAddr && secretAddr) {
+    const lockAddrs = new Set(Object.keys(locks).map((a) => a.toLowerCase()));
+    if (!lockAddrs.has(secretAddr)) {
+      deniedPrefixes.push(`${speakerChar.manifestId}.secret.`);
+      deniedKeys.push(`${speakerChar.manifestId}.secret.pepper`);
+    }
+    const statusDenied =
+      Boolean(deniedStateAddrs?.has(statusAddr)) ||
+      (!speakerChar.canReadStatus && !lockAddrs.has(statusAddr));
+    if (statusDenied) {
+      deniedPrefixes.push(`${speakerChar.manifestId}.status.`);
+      deniedPrefixes.push(`${speakerChar.manifestId}.parameter.`);
+    }
+  }
+
+  return { world, deniedKeys, deniedPrefixes };
 }
 
 function fnv1aHex(str: string): string {

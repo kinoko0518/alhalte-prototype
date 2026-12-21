@@ -1,18 +1,5 @@
 import * as wasmMod from '../wasm/orfevre/orfevre.js';
-import type {
-  BackdropImage,
-  BackgroundImage,
-  BgmTrack,
-  CatchupMessageItem,
-  CharacterEmotionEntry,
-  CharacterParameterEntry,
-  CharacterStatusEntry,
-  FieldPanelItem,
-  FieldPieceItem,
-  GenerastNode,
-  MessageAttachment,
-  ParsedManifest,
-} from './types';
+import type { CatchupMessageItem, GenerastNode, MessageAttachment } from './types';
 import { readNodeFileBytes, resolveNodeWasmPath } from './wasmNode';
 
 /** Scene metadata input for `buildMetroGraph`. */
@@ -60,42 +47,7 @@ export interface CcfoliaCharacterOutput {
   status_toml: string;
 }
 
-/** Canonical room metadata parsed/serialized by `carte::schema`. */
-export interface CanonicalRoomMeta {
-  name: string;
-  thumbnail?: string;
-}
-
-/** Parsed tabletop payload returned by `carte::parse_tabletop`. */
-export interface ParsedTabletopResult {
-  name: string;
-  panels: FieldPanelItem[];
-  pieces: FieldPieceItem[];
-  bgms: BgmTrack[];
-  bgi?: BackgroundImage;
-  bg?: BackdropImage;
-  userIds: string[];
-}
-
-/** Parsed character profile returned by `carte::parse_character_profile`. */
-export interface ParsedCharacterProfileResult {
-  name: string;
-  picture?: string;
-  icon?: string;
-  memo: string;
-  refUrl: string;
-  chatPalette: string[];
-  emotions: CharacterEmotionEntry[];
-}
-
-/** Parsed character status returned by `carte::parse_character_status`. */
-export interface ParsedCharacterStatusResult {
-  initiative: number | null;
-  statuses: CharacterStatusEntry[];
-  parameters: CharacterParameterEntry[];
-}
-
-/** Resolved OverwrapMap message returned by `carte::resolve_overwrap_timeline`. */
+/** Resolved OverwrapMap message returned by `orfevre::resolve_overwrap_timeline`. */
 export interface ResolvedOverwrapMessage {
   head: string;
   seq: number;
@@ -115,21 +67,6 @@ export interface ResolvedOverwrapMessage {
   extensions?: string[];
   edited: boolean;
   deleted: boolean;
-}
-
-/** Speaker lock metadata passed to `buildWorldFromLocksSync`. */
-export interface SpeakerLockTarget {
-  manifestId: string;
-  statusStateAddr: string;
-  secretStateAddr: string;
-  canReadStatus: boolean;
-}
-
-/** Output of `buildWorldFromLocksSync`. */
-export interface JargonWorldProjection {
-  world: Record<string, unknown>;
-  deniedKeys: string[];
-  deniedPrefixes: string[];
 }
 
 /** Single message payload for `exportStandaloneHtmlSync`. */
@@ -212,7 +149,7 @@ export interface ExportSceneTomlInput {
 let wasmReady = false;
 let wasmLoadPromise: Promise<typeof wasmMod> | null = null;
 
-/** Initializes the `orfevre` + `carte` WASM module once (idempotent). */
+/** Initializes the `orfevre` WASM module once (idempotent). */
 export async function initOrfevreWasm(): Promise<void> {
   await getOrfevreWasm();
 }
@@ -246,81 +183,8 @@ function requireOrfevreSync(): typeof wasmMod {
 }
 
 // ============================================================================
-// Synchronous FFI Wrappers (require `await initOrfevreWasm()` once at startup)
+// Synchronous Coarse-Grained WASM Engines (require `await initOrfevreWasm()`)
 // ============================================================================
-
-/** Evaluates effective `c-auth` permission bits against an 8-bit `postmask`. */
-export function evalCAuthBitsSync(cBits: number, postmask: number): number {
-  return requireOrfevreSync().eval_c_auth_bits(cBits & 0b111, postmask & 0xff);
-}
-
-/** Parses a manifest TOML body into a structured {@link ParsedManifest} via `carte::manifest`. */
-export function parseManifestSync(
-  manifestIdRaw: string,
-  body: string,
-  timestamp = 0,
-): ParsedManifest {
-  return requireOrfevreSync().parse_manifest_val(manifestIdRaw, body, timestamp) as ParsedManifest;
-}
-
-/** Serializes a client-facing manifest object into canonical TOML via `carte::manifest`. */
-export function serializeManifestSync(doc: unknown): string {
-  return requireOrfevreSync().serialize_manifest_val(doc);
-}
-
-/** Encodes a JS value into a canonical TOML leaf literal string. */
-export function encodeTomlLeafSync(val: unknown): string {
-  return requireOrfevreSync().encode_toml_leaf(val);
-}
-
-/** Decodes a canonical TOML leaf literal string into a JS value. */
-export function decodeTomlLeafSync(raw: string): unknown {
-  return requireOrfevreSync().decode_toml_leaf(raw);
-}
-
-/** Strictly parses canonical TOML `room_meta` into `{ name, thumbnail? }`. */
-export function parseRoomMetaSync(raw: string): CanonicalRoomMeta {
-  return requireOrfevreSync().parse_room_meta_val(raw) as CanonicalRoomMeta;
-}
-
-/** Serializes `{ name, thumbnail? }` into canonical `room_meta` TOML. */
-export function serializeRoomMetaSync(meta: CanonicalRoomMeta): string {
-  return requireOrfevreSync().serialize_room_meta_val(meta);
-}
-
-/** Parses canonical `argenterie.scene.tabletop` KV entries via `carte::parse_tabletop`. */
-export function parseTabletopSync(entries: Record<string, string>): ParsedTabletopResult {
-  return requireOrfevreSync().parse_tabletop_val(entries) as ParsedTabletopResult;
-}
-
-/** Computes minimal `{ set, deleteKeys }` diff for replacing tabletop data entries. */
-export function buildTabletopReplaceDiffSync(
-  current: Record<string, string>,
-  source: Record<string, string>,
-): { set: Record<string, string>; deleteKeys: string[] } {
-  return requireOrfevreSync().build_tabletop_replace_diff_val(current, source) as {
-    set: Record<string, string>;
-    deleteKeys: string[];
-  };
-}
-
-/** Parses canonical `argenterie.character.profile` KV entries. */
-export function parseCharacterProfileSync(
-  entries: Record<string, string>,
-  fallbackName: string,
-): ParsedCharacterProfileResult {
-  return requireOrfevreSync().parse_character_profile_val(
-    entries,
-    fallbackName,
-  ) as ParsedCharacterProfileResult;
-}
-
-/** Parses canonical `argenterie.character.status` KV entries. */
-export function parseCharacterStatusSync(
-  entries: Record<string, string>,
-): ParsedCharacterStatusResult {
-  return requireOrfevreSync().parse_character_status_val(entries) as ParsedCharacterStatusResult;
-}
 
 /** Resolves OverwrapMap (`Normal`/`Insert`/`Edit`/`Delete`) on raw catchup messages. */
 export function resolveOverwrapTimelineSync(
@@ -333,32 +197,6 @@ export function resolveOverwrapTimelineSync(
     channelOwnerIds,
     isRoomOwner,
   ) as ResolvedOverwrapMessage[];
-}
-
-/** Maps Jargon-declared status/parameter keys to canonical state leaf keys. */
-export function resolveCharacterStatusSnapshotKeysSync(
-  declaredKeys: string[],
-  charManifestId: string,
-  allStatusKeys: string[],
-): string[] {
-  return requireOrfevreSync().resolve_character_status_snapshot_keys_val(
-    declaredKeys,
-    charManifestId,
-    allStatusKeys,
-  ) as string[];
-}
-
-/** Projects locked state snapshots into a Jargon `world` map and denial lists. */
-export function buildWorldFromLocksSync(
-  locks: Record<string, Record<string, string>>,
-  speaker: SpeakerLockTarget | null,
-  deniedAddrs: string[],
-): JargonWorldProjection {
-  return requireOrfevreSync().build_world_from_locks_val(
-    locks,
-    speaker,
-    deniedAddrs,
-  ) as JargonWorldProjection;
 }
 
 /** Renders an array of `GenerastNode`s into safe HTML synchronously via `orfevre::cuisinier`. */
@@ -382,17 +220,8 @@ export function exportSceneTomlSync(scene: ExportSceneTomlInput): string {
 }
 
 // ============================================================================
-// Async FFI Wrappers (auto-initialize WASM on demand)
+// Async Coarse-Grained WASM Engines (auto-initialize WASM on demand)
 // ============================================================================
-
-/** Renders a `GenerastNode` or array of `GenerastNode`s into safe HTML. */
-export async function renderGenerastHtml(node: GenerastNode | GenerastNode[]): Promise<string> {
-  const wasm = await getOrfevreWasm();
-  if (Array.isArray(node)) {
-    return wasm.render_generast_nodes_val(node);
-  }
-  return wasm.render_generast_html(JSON.stringify(node));
-}
 
 /** Computes a git-log style `MetroGraph` from scene metadata. */
 export async function buildMetroGraph(scenes: SceneMetroInput[]): Promise<MetroGraph> {
@@ -407,20 +236,6 @@ export async function convertCcfoliaCharacter(
   const rawJson = typeof json === 'string' ? json : JSON.stringify(json);
   const wasm = await getOrfevreWasm();
   return JSON.parse(wasm.convert_ccfolia_character_json(rawJson)) as CcfoliaCharacterOutput;
-}
-
-/** Flattens a TOML document into dotted leaf keys mapped to TOML value strings. */
-export async function flattenToml(toml: string): Promise<Record<string, string>> {
-  const wasm = await getOrfevreWasm();
-  return JSON.parse(wasm.flatten_toml_json(toml)) as Record<string, string>;
-}
-
-/** Reconstructs a TOML document from dotted leaf keys and TOML value strings. */
-export async function unflattenToml(
-  entries: Record<string, string | number[]>,
-): Promise<string> {
-  const wasm = await getOrfevreWasm();
-  return wasm.unflatten_toml_json(JSON.stringify(entries));
 }
 
 /**

@@ -1,13 +1,14 @@
 import { parse as parseToml, stringify as stringifyToml } from 'smol-toml';
 import type { AlhalteApi } from './api';
-import {
-  type CanonicalRoomMeta,
-  parseRoomMetaSync,
-  serializeRoomMetaSync,
-} from './orfevre';
 import type { CharacterView, TinMeta, UserProfile } from './types';
 
 export type AssetUrlResolver = (tinOrUrl: string) => string;
+
+/** Canonical `maitre-d` `room_meta` TOML payload (`name`, optional `thumbnail`). */
+export interface RoomMeta {
+  name: string;
+  thumbnail?: string;
+}
 
 const TIN_HEX_RE = /^[0-9a-f]{64}$/i;
 
@@ -151,28 +152,28 @@ export function serializeTinMeta(meta: TinMeta): string {
   return stringifyToml(clean);
 }
 
-/** Canonical TOML `maitre-d` `room_meta` parsed by `carte::schema`. */
-export type RoomMeta = CanonicalRoomMeta;
-
-/**
- * Strictly parses canonical TOML `room_meta` (`name = "..."`, optional `thumbnail = "..."`)
- * via `carte::parse_room_meta`.
- */
+/** Strictly parses canonical TOML `room_meta` (`name = "..."`, optional `thumbnail = "..."`). */
 export function parseRoomMeta(raw: string | undefined | null): RoomMeta {
   const trimmed = raw?.trim() ?? '';
   if (!trimmed) return { name: '' };
-  return parseRoomMetaSync(trimmed);
+  const parsed = parseToml(trimmed) as Record<string, unknown>;
+  const name = typeof parsed.name === 'string' ? parsed.name.trim() : '';
+  const thumbnail =
+    typeof parsed.thumbnail === 'string' && parsed.thumbnail.trim().length > 0
+      ? parsed.thumbnail.trim()
+      : undefined;
+  return thumbnail ? { name, thumbnail } : { name };
 }
 
-/** Serializes {@link RoomMeta} into canonical TOML for `room_meta` via `carte::serialize_room_meta`. */
+/** Serializes {@link RoomMeta} into canonical TOML for `room_meta`. */
 export function serializeRoomMeta(meta: RoomMeta): string {
   const name = meta.name?.trim() ?? '';
   const thumbnail = meta.thumbnail?.trim() ?? '';
   if (!name && !thumbnail) return '';
-  return serializeRoomMetaSync({
-    name,
-    ...(thumbnail ? { thumbnail } : {}),
-  });
+  const doc: Record<string, string> = {};
+  if (name) doc.name = name;
+  if (thumbnail) doc.thumbnail = thumbnail;
+  return stringifyToml(doc);
 }
 
 /**

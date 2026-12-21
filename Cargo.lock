@@ -306,7 +306,6 @@ dependencies = [
  "getrandom 0.3.4",
  "hex",
  "serde",
- "serde_json",
  "thiserror",
  "toml",
 ]
