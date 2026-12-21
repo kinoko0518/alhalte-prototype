@@ -1,11 +1,17 @@
 import type { AlhalteApi } from './api';
-import { executeJargonBatch, type JargonExecuteInput, type JargonScript } from './jargon';
+import {
+  executeJargonBatch,
+  loadJargonPipeline,
+  type JargonExecuteInput,
+  type JargonScript,
+} from './jargon';
 import {
   buildWorldFromLocksSync,
   initOrfevreWasm,
   renderGenerastNodesSync,
   resolveCharacterStatusSnapshotKeysSync,
   resolveOverwrapTimelineSync,
+  type ResolvedOverwrapMessage,
 } from './orfevre';
 import {
   PERM_OWNERSHIP,
@@ -20,7 +26,6 @@ import type {
   GenerastNode,
   ParsedManifest,
   SceneView,
-  UserProfile,
 } from './types';
 
 /** Cached Jargon evaluation + rendered HTML for a single resolved message head. */
@@ -36,6 +41,9 @@ export interface ChannelCacheEntry {
   localHeadSeq: number;
   rawItems: Map<number, CatchupMessageItem>;
   messages: ChatMessage[];
+  /** Incremental OverwrapMap cache (appended in O(Δ) when new items contain no edit/delete/insert). */
+  overwrapped?: ResolvedOverwrapMessage[];
+  lastOverwrapSeq?: number;
   /** Incremental per-head Jargon/HTML evaluation cache (`O(1)` for unchanged messages). */
   evalCache?: Map<string, ResolvedMessageCacheItem>;
 }
@@ -43,7 +51,7 @@ export interface ChannelCacheEntry {
 /** External store dependencies required by {@link resolveChannelTimeline}. */
 export interface JargonTimelineContext {
   roomId: string;
-  api: Pick<AlhalteApi, 'getSnapshots' | 'resolveUsers'>;
+  api: Pick<AlhalteApi, 'getSnapshots' | 'download'>;
   manifests: ParsedManifest[];
   postmaskTable: PostmaskTable | undefined;
   isRoomOwner: boolean;
@@ -51,15 +59,16 @@ export interface JargonTimelineContext {
   scenes: SceneView[];
   activeScene: SceneView | undefined;
   snapshotCache: Map<string, Record<string, string>>;
-  userProfiles: Record<string, UserProfile>;
-  onUserProfilesUpdated: (nextProfiles: Record<string, UserProfile>) => void;
-  resolveActiveJargonScripts: () => Promise<JargonScript[]>;
+  /** Current room Jargon `tin_id` pipeline (used only as fallback when a legacy message lacks `lock.extensions`). */
+  activeJargonExtensions: readonly string[];
 }
 
+const OVERWRAP_OP_RE = /\bop\s*=\s*["'](?:edit|delete|insert)["']/;
+
 /**
- * Maps Jargon-declared status/parameter keys (e.g. `me.status.HP-current`,
- * `<charId>.parameter.SAN`, `me.status.*`) to canonical state leaf keys stored
- * in `argenterie.character.status` via `carte::resolve_character_status_snapshot_keys`.
+ * Maps Jargon-declared status/parameter keys (e.g. `me.status.HP.value`,
+ * `me.status.HP.max`, `<charId>.parameter.SAN`, `me.status.*`) to canonical
+ * state leaf keys stored in `argenterie.character.status`.
  */
 export function resolveCharacterStatusSnapshotKeys(
   declaredKeys: string[],
@@ -105,14 +114,10 @@ function fnv1aHex(str: string): string {
   return (hash >>> 0).toString(16).padStart(8, '0');
 }
 
-function fingerprintScripts(scripts: JargonScript[]): string {
-  return scripts.map((s) => `${s.name}:${s.code.length}:${fnv1aHex(s.code)}`).join('|');
-}
-
-function fingerprintLocks(
+function fingerprintLocksWithoutWasm(
   locks: Record<string, Record<string, string>>,
-  deniedKeys: string[],
-  deniedPrefixes: string[],
+  speakerChar: CharacterView | undefined,
+  deniedStateAddrs: ReadonlySet<string>,
 ): string {
   const parts: string[] = [];
   for (const addr of Object.keys(locks).sort()) {
@@ -122,17 +127,63 @@ function fingerprintLocks(
       .map((k) => `${k}=${kv[k]}`);
     parts.push(`${addr}:{${kvParts.join(',')}}`);
   }
-  if (deniedKeys.length > 0) parts.push(`dk:${deniedKeys.join(',')}`);
-  if (deniedPrefixes.length > 0) parts.push(`dp:${deniedPrefixes.join(',')}`);
+  if (speakerChar) {
+    const statusAddr = speakerChar.statusStateAddr.toLowerCase();
+    const secretAddr = speakerChar.secretStateAddr.toLowerCase();
+    parts.push(
+      `sp:${speakerChar.manifestId}:${speakerChar.canReadStatus ? 1 : 0}:${deniedStateAddrs.has(statusAddr) ? 1 : 0}:${deniedStateAddrs.has(secretAddr) ? 1 : 0}`,
+    );
+  }
   return fnv1aHex(parts.join(';'));
+}
+
+function resolveOverwrapIncremental(
+  entry: ChannelCacheEntry,
+  channelOwnerIds: string[],
+  isRoomOwner: boolean,
+): ResolvedOverwrapMessage[] {
+  const prevOverwrapped = entry.overwrapped;
+  const prevSeq = entry.lastOverwrapSeq ?? 0;
+
+  if (prevOverwrapped && prevSeq > 0) {
+    const deltaRaw: CatchupMessageItem[] = [];
+    let hasMutationOp = false;
+    let maxSeq = prevSeq;
+    for (const item of entry.rawItems.values()) {
+      if (item.seq > prevSeq) {
+        deltaRaw.push(item);
+        if (item.seq > maxSeq) maxSeq = item.seq;
+        if (OVERWRAP_OP_RE.test(item.payload)) {
+          hasMutationOp = true;
+        }
+      }
+    }
+    if (deltaRaw.length === 0) {
+      return prevOverwrapped;
+    }
+    if (!hasMutationOp) {
+      deltaRaw.sort((a, b) => a.seq - b.seq);
+      const appended = resolveOverwrapTimelineSync(deltaRaw, channelOwnerIds, isRoomOwner);
+      const merged = [...prevOverwrapped, ...appended];
+      entry.overwrapped = merged;
+      entry.lastOverwrapSeq = maxSeq;
+      return merged;
+    }
+  }
+
+  const sortedRaw = [...entry.rawItems.values()].sort((a, b) => a.seq - b.seq);
+  const full = resolveOverwrapTimelineSync(sortedRaw, channelOwnerIds, isRoomOwner);
+  entry.overwrapped = full;
+  entry.lastOverwrapSeq = sortedRaw.length > 0 ? sortedRaw[sortedRaw.length - 1].seq : 0;
+  return full;
 }
 
 /**
  * Resolves a channel's raw catchup messages into an ordered {@link ChatMessage} timeline:
- * 1. Applies `OverwrapMap` (`Normal`/`Insert`/`Edit`/`Delete`) in Rust (`carte`).
- * 2. Parallel-fetches missing lock snapshots and speaker `UserProfile`s.
- * 3. Reuses cached Jargon/HTML evaluations for unchanged message heads (`O(1)` incremental).
- * 4. Evaluates only uncached messages in a single `executeJargonBatch` call + sync `orfevre` HTML.
+ * 1. Incrementally applies `OverwrapMap` (`O(Δ)` for append-only messages, full rebuild on Edit/Delete/Insert).
+ * 2. Parallel-fetches missing lock snapshots.
+ * 3. Reuses cached Jargon/HTML evaluations WITHOUT invoking WASM (`buildWorldFromLocks`) on cache hit.
+ * 4. Evaluates only uncached messages grouped by their locked `extensions` `tin_id` pipeline via `executeJargonBatch`.
  */
 export async function resolveChannelTimeline(
   ctx: JargonTimelineContext,
@@ -158,10 +209,8 @@ export async function resolveChannelTimeline(
     }
   }
 
-  const sortedRaw = [...entry.rawItems.values()].sort((a, b) => a.seq - b.seq);
-
-  // 1. OverwrapMap resolution in Rust (`carte::resolve_overwrap_timeline`)
-  const overwrapped = resolveOverwrapTimelineSync(sortedRaw, channelOwnerIds, ctx.isRoomOwner);
+  // 1. Incremental OverwrapMap resolution in Rust (`carte::resolve_overwrap_timeline`)
+  const overwrapped = resolveOverwrapIncremental(entry, channelOwnerIds, ctx.isRoomOwner);
 
   // 2. Collect and parallel-fetch missing lock snapshots
   const missingByState = new Map<string, Set<number>>();
@@ -199,31 +248,7 @@ export async function resolveChannelTimeline(
     );
   }
 
-  // 3. Resolve missing speaker UserProfiles
-  let currentProfiles = ctx.userProfiles;
-  const unknownUids = new Set<string>();
-  for (const item of overwrapped) {
-    if (item.userId && !(item.userId in currentProfiles)) {
-      unknownUids.add(item.userId);
-    }
-  }
-  if (unknownUids.size > 0) {
-    try {
-      const profiles = await ctx.api.resolveUsers([...unknownUids]);
-      const nextProfiles = { ...currentProfiles };
-      for (const p of profiles) {
-        nextProfiles[p.user_id.toLowerCase()] = p;
-      }
-      currentProfiles = nextProfiles;
-      ctx.onUserProfilesUpdated(nextProfiles);
-    } catch {
-      // Ignore profile resolution failure
-    }
-  }
-
-  // 4. Incremental cache check + single batch Jargon evaluation for uncached items
-  const jargonScripts = await ctx.resolveActiveJargonScripts();
-  const scriptsFp = fingerprintScripts(jargonScripts);
+  // 3. Incremental cache check (zero WASM calls on hit) + per-pipeline batch grouping on miss
   const msgScene = ctx.scenes.find((s) => s.manifestId === manifestId) ?? ctx.activeScene;
   const charById = new Map(ctx.characters.map((c) => [c.manifestId, c]));
 
@@ -239,7 +264,7 @@ export async function resolveChannelTimeline(
   }
 
   const resolved: ChatMessage[] = new Array(overwrapped.length);
-  const pendingEvals: PendingEval[] = [];
+  const pendingByPipeline = new Map<string, { extTins: string[]; items: PendingEval[] }>();
 
   for (let i = 0; i < overwrapped.length; i += 1) {
     const e = overwrapped[i];
@@ -271,20 +296,13 @@ export async function resolveChannelTimeline(
     }
 
     const speakerChar = e.characterId ? charById.get(e.characterId) : undefined;
-    const speaker =
-      e.speaker && e.speaker.length > 0
-        ? e.speaker
-        : speakerChar?.name ??
-          currentProfiles[e.userId]?.dispname ??
-          currentProfiles[e.userId]?.username ??
-          '匿名';
+    // Canonical locked speaker name (never falls back to live character/profile state)
+    const speaker = e.speaker?.trim() || 'Anonymous';
+    const effectiveExtensions =
+      e.extensions !== undefined ? e.extensions : [...ctx.activeJargonExtensions];
+    const pipelineKey = effectiveExtensions.join(',');
 
-    const worldProj =
-      jargonScripts.length > 0 && e.content.length > 0
-        ? buildWorldFromLocks(locks, speakerChar, deniedSnapshotAddrs)
-        : { world: {}, deniedKeys: [], deniedPrefixes: [] };
-
-    const msgFp = `${scriptsFp}|${e.entropy}|${speakerChar?.manifestId ?? ''}|${msgScene?.manifestId ?? ''}|${fnv1aHex(e.content)}|${e.content.length}|${fingerprintLocks(locks, worldProj.deniedKeys, worldProj.deniedPrefixes)}`;
+    const msgFp = `${pipelineKey}|${e.entropy}|${speakerChar?.manifestId ?? ''}|${msgScene?.manifestId ?? ''}|${fnv1aHex(e.content)}|${e.content.length}|${fingerprintLocksWithoutWasm(locks, speakerChar, deniedSnapshotAddrs)}`;
 
     const cached = prevEvalCache.get(e.head);
     if (cached && cached.fingerprint === msgFp) {
@@ -303,11 +321,13 @@ export async function resolveChannelTimeline(
         ...(e.characterId ? { characterId: e.characterId } : {}),
         speaker,
         ...(e.icon !== undefined ? { icon: e.icon } : {}),
+        ...(e.picture !== undefined ? { picture: e.picture } : {}),
         ...(e.emotion ? { emotion: e.emotion } : {}),
         content: e.content,
         ast: cached.ast,
         renderedHtml: cached.renderedHtml,
         ...(Object.keys(locks).length > 0 ? { locks } : {}),
+        ...(e.extensions !== undefined ? { extensions: e.extensions } : {}),
         ...(staging ? { staging } : {}),
         ...(e.replyTo ? { replyTo: e.replyTo } : {}),
         attachments: e.attachments,
@@ -317,7 +337,6 @@ export async function resolveChannelTimeline(
       continue;
     }
 
-    // Placeholder entry; filled after batch evaluation below
     resolved[i] = {
       head: e.head,
       seq: e.seq,
@@ -327,11 +346,13 @@ export async function resolveChannelTimeline(
       ...(e.characterId ? { characterId: e.characterId } : {}),
       speaker,
       ...(e.icon !== undefined ? { icon: e.icon } : {}),
+      ...(e.picture !== undefined ? { picture: e.picture } : {}),
       ...(e.emotion ? { emotion: e.emotion } : {}),
       content: e.content,
       ast: [{ type: 'Text', text: e.content }],
       renderedHtml: '',
       ...(Object.keys(locks).length > 0 ? { locks } : {}),
+      ...(e.extensions !== undefined ? { extensions: e.extensions } : {}),
       ...(e.staging ? { staging: e.staging } : {}),
       ...(e.replyTo ? { replyTo: e.replyTo } : {}),
       attachments: e.attachments,
@@ -339,8 +360,15 @@ export async function resolveChannelTimeline(
       edited: e.edited,
     };
 
-    if (jargonScripts.length > 0 && e.content.length > 0) {
-      pendingEvals.push({
+    if (effectiveExtensions.length > 0 && e.content.length > 0) {
+      // Cache miss only: project locks into Jargon world via WASM
+      const worldProj = buildWorldFromLocks(locks, speakerChar, deniedSnapshotAddrs);
+      let group = pendingByPipeline.get(pipelineKey);
+      if (!group) {
+        group = { extTins: effectiveExtensions, items: [] };
+        pendingByPipeline.set(pipelineKey, group);
+      }
+      group.items.push({
         msgIndex: i,
         head: e.head,
         fingerprint: msgFp,
@@ -353,6 +381,7 @@ export async function resolveChannelTimeline(
           world: worldProj.world,
           denied_keys: worldProj.deniedKeys,
           denied_prefixes: worldProj.deniedPrefixes,
+          writable_prefixes: speakerChar ? [`${speakerChar.manifestId}.status.`] : [],
         },
       });
     } else {
@@ -369,25 +398,51 @@ export async function resolveChannelTimeline(
     }
   }
 
-  if (pendingEvals.length > 0) {
-    let batchResults;
+  for (const { extTins, items } of pendingByPipeline.values()) {
+    let scripts: JargonScript[];
     try {
-      batchResults = await executeJargonBatch(
-        jargonScripts,
-        pendingEvals.map((p) => p.jargonInput),
-      );
+      scripts = await loadJargonPipeline(extTins, ctx.api);
     } catch {
-      batchResults = pendingEvals.map((p) => ({
-        ok: false,
+      scripts = [];
+    }
+
+    let batchResults: Array<{
+      ok: boolean;
+      ast: GenerastNode[];
+      deltas: Record<string, unknown>;
+      attributes: Record<string, unknown>;
+      error?: string;
+    }>;
+    if (scripts.length > 0) {
+      try {
+        batchResults = await executeJargonBatch(
+          scripts,
+          items.map((p) => p.jargonInput),
+        );
+      } catch (err) {
+        console.warn('[Alhalte] Jargon batch execution failed:', err);
+        batchResults = items.map((p) => ({
+          ok: false,
+          ast: [{ type: 'Text' as const, text: p.content }],
+          deltas: {},
+          attributes: {},
+        }));
+      }
+    } else {
+      batchResults = items.map((p) => ({
+        ok: true,
         ast: [{ type: 'Text' as const, text: p.content }],
         deltas: {},
         attributes: {},
       }));
     }
 
-    for (let idx = 0; idx < pendingEvals.length; idx += 1) {
-      const pending = pendingEvals[idx];
+    for (let idx = 0; idx < items.length; idx += 1) {
+      const pending = items[idx];
       const out = batchResults[idx];
+      if (out && !out.ok && out.error) {
+        console.warn(`[Alhalte] Jargon error on message ${pending.head}:`, out.error);
+      }
       const ast: GenerastNode[] =
         out && out.ok && Array.isArray(out.ast)
           ? out.ast

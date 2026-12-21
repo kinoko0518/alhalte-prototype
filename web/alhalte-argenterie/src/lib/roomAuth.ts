@@ -1,9 +1,7 @@
-import { parse as parseToml, stringify as stringifyToml } from 'smol-toml';
-import { evalCAuthBitsSync } from './orfevre';
+import { evalCAuthBitsSync, parseManifestSync, serializeManifestSync } from './orfevre';
 import type {
   AuthMap,
   ManifestRecord,
-  ManifestResourceEntry,
   ParsedManifest,
   RoomRolePreset,
 } from './types';
@@ -166,35 +164,8 @@ export function detectRolePreset(rAuth: number, postmask: number): RoomRolePrese
 }
 
 // ============================================================================
-// Manifest Parsing & Serialization
+// Manifest Parsing & Serialization (delegated to `carte::manifest` via WASM)
 // ============================================================================
-
-/** Parses a TOML `[*.auth]` or `[room.postmask]` table into an {@link AuthMap}. */
-export function parseAuthMap(tbl: unknown, fallbackDefault: number): AuthMap {
-  const users: Record<string, number> = {};
-  let def = fallbackDefault;
-  if (tbl && typeof tbl === 'object' && !Array.isArray(tbl)) {
-    for (const [k, v] of Object.entries(tbl as Record<string, unknown>)) {
-      const num = typeof v === 'bigint' ? Number(v) : Number(v);
-      if (!Number.isFinite(num)) continue;
-      if (k === 'default') {
-        def = num;
-      } else {
-        users[k.toLowerCase()] = num;
-      }
-    }
-  }
-  return { default: def, users };
-}
-
-/** Serializes an {@link AuthMap} with deterministic sorted user keys. */
-export function serializeAuthMap(map: AuthMap): Record<string, number> {
-  const out: Record<string, number> = { default: map.default };
-  for (const uid of Object.keys(map.users).sort()) {
-    out[uid] = map.users[uid];
-  }
-  return out;
-}
 
 /** Parses a manifest TOML body string into a structured {@link ParsedManifest}. */
 export function parseManifestBody(
@@ -202,71 +173,7 @@ export function parseManifestBody(
   body: string,
   timestamp = 0,
 ): ParsedManifest {
-  const manifestId = formatManifestId(manifestIdRaw);
-  const manifestNum = Number.parseInt(manifestId, 16) >>> 0;
-  let root: Record<string, unknown> = {};
-  try {
-    root = parseToml(body) as Record<string, unknown>;
-  } catch {
-    root = {};
-  }
-
-  const roomTbl =
-    root.room && typeof root.room === 'object' ? (root.room as Record<string, unknown>) : undefined;
-  const roomAuth = roomTbl?.auth ? parseAuthMap(roomTbl.auth, PERM_READ_WRITE) : undefined;
-  const postmask = roomTbl?.postmask ? parseAuthMap(roomTbl.postmask, POSTMASK_PASSTHROUGH) : undefined;
-
-  const metaTbl =
-    root.meta && typeof root.meta === 'object' ? (root.meta as Record<string, unknown>) : undefined;
-  const scheme = typeof metaTbl?.scheme === 'string' ? metaTbl.scheme : undefined;
-  const parents = Array.isArray(metaTbl?.parents)
-    ? metaTbl.parents.map((p) => formatManifestId(String(p)))
-    : [];
-  const metaAuth = metaTbl?.auth ? parseAuthMap(metaTbl.auth, PERM_READ) : undefined;
-
-  const extraMeta: Record<string, unknown> = {};
-  if (metaTbl) {
-    for (const [k, v] of Object.entries(metaTbl)) {
-      if (k !== 'scheme' && k !== 'auth' && k !== 'parents') {
-        extraMeta[k] = v;
-      }
-    }
-  }
-
-  const parseResources = (raw: unknown): ManifestResourceEntry[] => {
-    if (!Array.isArray(raw)) return [];
-    const list: ManifestResourceEntry[] = [];
-    for (const item of raw) {
-      if (!item || typeof item !== 'object') continue;
-      const obj = item as Record<string, unknown>;
-      const ptr = typeof obj.ptr === 'bigint' ? Number(obj.ptr) : Number(obj.ptr ?? 0);
-      const binding = String(obj.binding ?? '');
-      const auth = parseAuthMap(obj.auth, PERM_READ_WRITE);
-      list.push({
-        binding,
-        ptr,
-        auth,
-        addrHex: formatAddress64(manifestId, ptr),
-      });
-    }
-    return list;
-  };
-
-  return {
-    manifestId,
-    manifestNum,
-    timestamp,
-    rawBody: body,
-    scheme,
-    parents,
-    metaAuth,
-    roomAuth,
-    postmask,
-    states: parseResources(root.state),
-    channels: parseResources(root.channel),
-    ephemerals: parseResources(root.ephemeral),
-    extraMeta,
-  };
+  return parseManifestSync(formatManifestId(manifestIdRaw), body, timestamp);
 }
 
 /** Parses a `ManifestRecord` TOML body into a structured {@link ParsedManifest}. */
@@ -274,44 +181,23 @@ export function parseManifestRecord(record: ManifestRecord): ParsedManifest {
   return parseManifestBody(record.manifest_id, record.body, record.timestamp);
 }
 
-/** Serializes a manifest back to TOML compatible with `alhalte-core::ManifestDoc::parse`. */
+/** Serializes a manifest back to canonical TOML compatible with `carte::ManifestDoc::parse`. */
 export function serializeManifestBody(doc: ManifestSerializeInput): string {
-  const root: Record<string, unknown> = {};
-  if (doc.roomAuth || doc.postmask) {
-    root.room = {
-      auth: serializeAuthMap(doc.roomAuth ?? { default: PERM_READ_WRITE, users: {} }),
-      postmask: serializeAuthMap(doc.postmask ?? { default: POSTMASK_PASSTHROUGH, users: {} }),
-    };
-  }
-  if (doc.meta) {
-    const metaObj: Record<string, unknown> = {
-      scheme: doc.meta.scheme,
-      ...(doc.meta.parents && doc.meta.parents.length > 0 ? { parents: doc.meta.parents } : {}),
-      ...(doc.meta.extra ?? {}),
-      auth: serializeAuthMap(doc.meta.auth),
-    };
-    root.meta = metaObj;
-  }
-  if (doc.states && doc.states.length > 0) {
-    root.state = doc.states.map((s) => ({
-      binding: s.binding,
-      ptr: s.ptr,
-      auth: serializeAuthMap(s.auth),
-    }));
-  }
-  if (doc.channels && doc.channels.length > 0) {
-    root.channel = doc.channels.map((c) => ({
-      binding: c.binding,
-      ptr: c.ptr,
-      auth: serializeAuthMap(c.auth),
-    }));
-  }
-  if (doc.ephemerals && doc.ephemerals.length > 0) {
-    root.ephemeral = doc.ephemerals.map((e) => ({
-      binding: e.binding,
-      ptr: e.ptr,
-      auth: serializeAuthMap(e.auth),
-    }));
-  }
-  return stringifyToml(root);
+  return serializeManifestSync({
+    ...(doc.roomAuth ? { roomAuth: doc.roomAuth } : {}),
+    ...(doc.postmask ? { postmask: doc.postmask } : {}),
+    ...(doc.meta
+      ? {
+          meta: {
+            scheme: doc.meta.scheme,
+            auth: doc.meta.auth,
+            parents: doc.meta.parents ?? [],
+            extra: doc.meta.extra ?? {},
+          },
+        }
+      : {}),
+    states: doc.states ?? [],
+    channels: doc.channels ?? [],
+    ephemerals: doc.ephemerals ?? [],
+  });
 }

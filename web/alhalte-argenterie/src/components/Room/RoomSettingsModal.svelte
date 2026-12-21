@@ -13,9 +13,9 @@
   import type { AlhalteApi } from '../../lib/api';
   import {
     OFFICIAL_JARGON_IDS,
+    ensureOfficialJargonTin,
     inspectCellarJargon,
-    inspectOfficialJargon,
-    isOfficialJargonId,
+    inspectOfficialCatalogJargon,
     type JargonScriptMeta,
     type OfficialJargonId,
   } from '../../lib/jargon';
@@ -40,9 +40,11 @@
     onClose?: () => void;
   }
 
-  type JargonListItem =
-    | { key: string; kind: 'preset'; id: OfficialJargonId }
-    | { key: string; kind: 'custom'; tin: string; name?: string };
+  interface JargonListItem {
+    key: string;
+    tin: string;
+    name?: string;
+  }
 
   const OFFICIAL_IDS: readonly OfficialJargonId[] = OFFICIAL_JARGON_IDS;
 
@@ -170,16 +172,11 @@
   const ownerCount = $derived(userPermissionEntries.filter((u) => u.isOwner).length);
 
   const jargonItems = $derived.by<JargonListItem[]>(() =>
-    draftExtensions.map((entry) =>
-      isOfficialJargonId(entry)
-        ? { key: `preset:${entry}`, kind: 'preset', id: entry }
-        : {
-            key: `custom:${entry}`,
-            kind: 'custom',
-            tin: entry,
-            name: customTinNames[entry],
-          },
-    ),
+    draftExtensions.map((tin) => ({
+      key: tin,
+      tin,
+      name: customTinNames[tin],
+    })),
   );
 
   $effect(() => {
@@ -189,24 +186,23 @@
 
   $effect(() => {
     if (!open) return;
-    // Load self-introduced metadata (including SVG icons) for official presets & active custom scripts
+    // Load self-introduced metadata (including SVG icons) for official catalog & active room tins
     for (const id of OFFICIAL_IDS) {
-      const key = `preset:${id}`;
+      const key = `catalog:${id}`;
       if (key in jargonMetas) continue;
-      void inspectOfficialJargon(id)
+      void inspectOfficialCatalogJargon(id)
         .then((meta) => {
           jargonMetas = { ...jargonMetas, [key]: meta };
         })
         .catch(() => {
-          // Non-fatal; fallback to registry label & generic icon
+          // Non-fatal; fallback to id & generic icon
         });
     }
     for (const item of jargonItems) {
-      if (item.kind !== 'custom') continue;
-      if (item.key in jargonMetas) continue;
+      if (item.tin in jargonMetas) continue;
       void inspectCellarJargon(item.tin, api, item.name)
         .then((meta) => {
-          jargonMetas = { ...jargonMetas, [item.key]: meta };
+          jargonMetas = { ...jargonMetas, [item.tin]: meta };
         })
         .catch(() => {
           // Non-fatal
@@ -309,10 +305,21 @@
     };
   }
 
-  function handleAddOfficialJargon(id: OfficialJargonId): void {
+  async function handleAddOfficialJargon(id: OfficialJargonId): Promise<void> {
     officialJargonMenuOpen = false;
-    if (draftExtensions.includes(id)) return;
-    draftExtensions = [...draftExtensions, id];
+    busy = true;
+    errorMessage = null;
+    try {
+      const tinId = await ensureOfficialJargonTin(id, api);
+      if (!draftExtensions.includes(tinId)) {
+        draftExtensions = [...draftExtensions, tinId];
+      }
+    } catch (err) {
+      errorMessage =
+        err instanceof Error ? err.message : `公式 Jargon (${id}) の登録に失敗しました`;
+    } finally {
+      busy = false;
+    }
   }
 
   function handleDeleteJargon(index: number): void {
@@ -554,11 +561,8 @@
         placement="top-start"
       >
         {#each OFFICIAL_IDS as id (id)}
-          {@const meta = jargonMetas[`preset:${id}`]}
-          {@const alreadyAdded = jargonItems.some(
-            (item) => item.kind === 'preset' && item.id === id,
-          )}
-          <MenuItem disabled={alreadyAdded} onclick={() => handleAddOfficialJargon(id)}>
+          {@const meta = jargonMetas[`catalog:${id}`]}
+          <MenuItem disabled={busy} onclick={() => void handleAddOfficialJargon(id)}>
             {#snippet start()}
               {#if meta?.iconUrl}
                 <img class="jargon-menu-icon" src={meta.iconUrl} alt="" />
@@ -576,7 +580,7 @@
       {:else}
         <List class="m3e-segmented-list">
           {#each jargonItems as item, idx (item.key)}
-            {@const meta = jargonMetas[item.key]}
+            {@const meta = jargonMetas[item.tin]}
             <ListItem
               class="jargon-drag-item"
               draggable={true}
@@ -601,20 +605,12 @@
                   </span>
                 </div>
               {/snippet}
-              {#if item.kind === 'preset'}
-                {meta?.label ?? item.id}
-              {:else}
-                {meta?.label ??
-                  item.name ??
-                  meta?.name ??
-                  `カスタム Jargon (${item.tin.slice(0, 10)}...)`}
-              {/if}
+              {meta?.label ??
+                item.name ??
+                meta?.name ??
+                `Jargon (${item.tin.slice(0, 10)}...)`}
               {#snippet supportingText()}
-                {#if item.kind === 'preset'}
-                  {meta?.description ?? ''}
-                {:else}
-                  {meta?.description ?? `tin: ${item.tin}`}
-                {/if}
+                {meta?.description ?? `tin: ${item.tin}`}
               {/snippet}
               {#snippet end()}
                 <IconButton

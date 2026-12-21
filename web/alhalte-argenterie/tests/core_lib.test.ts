@@ -33,12 +33,12 @@ import {
   fitSizeToLongEdge,
 } from '../src/utils/image';
 import {
-  OFFICIAL_JARGON_PRESETS,
+  OFFICIAL_JARGON_IDS,
   declareJargon,
+  ensureOfficialJargonTin,
   executeJargon,
   inspectJargon,
-  isOfficialJargonId,
-  loadOfficialJargon,
+  loadCellarJargon,
   svgToDataUrl,
 } from '../src/lib/jargon';
 import {
@@ -579,8 +579,8 @@ describe('orfevre wrapper & fallback (orfevre.ts)', () => {
 
 describe('Jargon preset registry & WASM VM (jargon.ts)', () => {
   // spec: ARCHITECTURE.md#Jargon
-  it('registers all 6 official Jargon presets and runs declare/execute on WASM VM', async () => {
-    expect(Object.keys(OFFICIAL_JARGON_PRESETS)).toEqual([
+  it('registers all 6 official Jargon presets, stores them as cellar tins, and runs declare/execute on WASM VM', async () => {
+    expect([...OFFICIAL_JARGON_IDS]).toEqual([
       'frozen_roll',
       'coc6',
       'coc7',
@@ -588,29 +588,34 @@ describe('Jargon preset registry & WASM VM (jargon.ts)', () => {
       'cccl',
       'aozora',
     ]);
-    expect(isOfficialJargonId('frozen_roll')).toBe(true);
-    expect(isOfficialJargonId('a'.repeat(64))).toBe(false);
 
-    const mockFetch = vi.fn(
-      async () =>
-        new Response(
-          `return {
+    const luauCode = `return {
             name = "mini",
-            declare = function(_input) return { "me.status.HP-current" } end,
+            declare = function(_input) return { "me.status.HP.value" } end,
             run = function(ast, ctx)
               local generast = require("generast")
               ctx.attribute("staging.diceroll", "diceroll")
               return { generast.Text("rolled") }
             end
-          }`,
-          { status: 200 },
-        ),
+          }`;
+    const fakeTin = 'c'.repeat(64);
+    const mockFetch = vi.fn(async () => new Response(luauCode, { status: 200 }));
+    const mockStore = vi.fn(async (bytes: Uint8Array) => ({ tin_id: fakeTin, size: bytes.length }));
+    const mockDownload = vi.fn(async () => new TextEncoder().encode(luauCode));
+
+    const storedTin = await ensureOfficialJargonTin(
+      'coc6',
+      { store: mockStore },
+      mockFetch as typeof fetch,
     );
-    const loaded = await loadOfficialJargon('coc6', mockFetch as typeof fetch);
-    expect(loaded.name).toBe('coc6');
+    expect(storedTin).toBe(fakeTin);
+    expect(mockStore).toHaveBeenCalledTimes(1);
+
+    const loaded = await loadCellarJargon(storedTin, { download: mockDownload });
+    expect(loaded.code).toBe(luauCode);
 
     const keys = await declareJargon([loaded.code], 'CCB<=50');
-    expect(keys).toEqual(['me.status.HP-current']);
+    expect(keys).toEqual(['me.status.HP.value']);
 
     const execOut = await executeJargon([loaded.code], {
       input: 'CCB<=50',
@@ -1355,7 +1360,7 @@ default = 0b0000
     ).toBe(`https://cdn.example/cellar/${tinPic}/download`);
     expect(resolveCharacterIconUrl(undefined, mockApi)).toBe('');
 
-    // resolveCharacterPictureUrl honors emotion label or direct tin/URL, then falls back to picture -> icon
+    // resolveCharacterPictureUrl honors emotion label, then falls back to picture -> icon
     const char = {
       picture: tinPic,
       icon: tinIcon,
@@ -1363,9 +1368,6 @@ default = 0b0000
     };
     expect(resolveCharacterPictureUrl(char, '笑顔', mockApi)).toBe(
       `https://cdn.example/cellar/${tinEmo}/download`,
-    );
-    expect(resolveCharacterPictureUrl(char, 'https://img.example/custom.png', mockApi)).toBe(
-      'https://img.example/custom.png',
     );
     expect(resolveCharacterPictureUrl(char, '存在しない表情', mockApi)).toBe(
       `https://cdn.example/cellar/${tinPic}/download`,
@@ -1558,9 +1560,15 @@ default = 0b0000
             timestamp: 1000,
             entropy: '1'.repeat(32),
             account_id: plUid,
-            payload: '[message]\ncontent = "Hi"\nspeaker = "削除対象"\n',
+            payload: `[message]\ncontent = "Hi"\nspeaker = "削除対象"\nicon = "${picTin}"\npicture = "${picTin}"\n`,
           },
         ];
+      },
+      download: async (tin: string) => {
+        if (tin === picTin) {
+          return new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+        }
+        return new Uint8Array();
       },
       resolveUsers: async () => [],
       getSnapshots: async () => [],
@@ -1591,10 +1599,10 @@ default = 0b0000
     expect(store.characters).toHaveLength(1);
     expect(store.scenes[1].pieces).toHaveLength(1);
 
-    // Before deletion, HTML export resolves character & message avatar via icon || picture
+    // HTML export bakes canonical locked icon tin as Base64 data URI
     // and embeds shared Argenterie styles + Material You color tokens
     const exportedHtml = await store.exportLog({ scope: 'scene', format: 'html' });
-    expect(exportedHtml.content).toContain(`/cellar/${picTin}/download`);
+    expect(exportedHtml.content).toContain('data:image/png;base64,iVBORw0KGgo=');
     expect(exportedHtml.content).toContain('--np-color-primary:');
     expect(exportedHtml.content).toContain('class="message-card"');
 
@@ -1663,12 +1671,16 @@ default = 0b0000
     ];
     expect(
       resolveCharacterStatusSnapshotKeys(
-        ['00000002.status.HP-current', '00000002.parameter.DEX'],
+        ['00000002.status.HP.value', '00000002.status.HP.max', '00000002.parameter.DEX'],
         '00000002',
         allKeys,
       ),
     ).toEqual(
-      expect.arrayContaining(['argenterie.status.HP.value', 'argenterie.parameter.DEX']),
+      expect.arrayContaining([
+        'argenterie.status.HP.value',
+        'argenterie.status.HP.max',
+        'argenterie.parameter.DEX',
+      ]),
     );
     expect(
       resolveCharacterStatusSnapshotKeys(['00000002.status.*'], '00000002', allKeys),
@@ -1692,17 +1704,20 @@ default = 0b0000
     );
 
     const outHp = await executeJargon([{ name: 'cccl', code: ccclCode }], {
-      input: ':HP-1',
+      input: ':HP-1\n:HP.max-2',
       entropy: 'test-entropy',
       speaker_state_prefix: '00000002',
       world: {
-        '00000002.status.HP-current': 12,
+        '00000002.status.HP.value': 12,
+        '00000002.status.HP.max': 15,
       },
     });
     expect(outHp.ok).toBe(true);
-    expect(outHp.deltas['00000002.status.HP-current']).toBe(11);
+    expect(outHp.deltas['00000002.status.HP.value']).toBe(11);
+    expect(outHp.deltas['00000002.status.HP.max']).toBe(13);
     const hpHtml = await renderGenerastHtml(outHp.ast);
     expect(hpHtml).toContain('HP: 12 → 11');
+    expect(hpHtml).toContain('HP.max: 15 → 13');
 
     const declSan = await declareJargon([{ name: 'coc6', code: coc6Code }], 'CCB<={SAN} 【SAN】', {
       speaker_state_prefix: '00000002',
@@ -1714,7 +1729,7 @@ default = 0b0000
       entropy: 'test-entropy',
       speaker_state_prefix: '00000002',
       world: {
-        '00000002.status.SAN-current': 65,
+        '00000002.status.SAN.value': 65,
       },
     });
     expect(outSan.ok).toBe(true);
@@ -2958,6 +2973,18 @@ describe('Local cache for recent rooms & Material You theme persistence', () => 
         }
       `,
     };
+    const scriptTin = 'e'.repeat(64);
+    const altScriptTin = 'f'.repeat(64);
+    const altScriptCode = [
+      'local g = require("generast")',
+      'return {',
+      '  name = "exclaim",',
+      '  run = function(ast)',
+      '    return g.walk(ast, function(t) return g.Text(t .. "!") end)',
+      '  end,',
+      '}',
+    ].join('\n');
+
     const entry: ChannelCacheEntry = {
       localHeadSeq: 1,
       rawItems: new Map([
@@ -2973,10 +3000,13 @@ describe('Local cache for recent rooms & Material You theme persistence', () => 
               '[message]',
               'content = "hello"',
               'speaker = "Alice"',
+              'picture = "2222222222222222222222222222222222222222222222222222222222222222"',
               '[[message.attachments]]',
               'tin = "1111111111111111111111111111111111111111111111111111111111111111"',
               'name = "map.png"',
               'mime = "image/png"',
+              '[message.lock]',
+              `extensions = ["${scriptTin}"]`,
             ].join('\n'),
           },
         ],
@@ -2987,7 +3017,8 @@ describe('Local cache for recent rooms & Material You theme persistence', () => 
       roomId: 'room1',
       api: {
         getSnapshots: async () => [],
-        resolveUsers: async () => [],
+        download: async (tin: string) =>
+          new TextEncoder().encode(tin === altScriptTin ? altScriptCode : script.code),
       },
       manifests: [],
       postmaskTable: undefined,
@@ -2996,14 +3027,14 @@ describe('Local cache for recent rooms & Material You theme persistence', () => 
       scenes: [],
       activeScene: undefined,
       snapshotCache: new Map<string, Record<string, string>>(),
-      userProfiles: {},
-      onUserProfilesUpdated: () => {},
-      resolveActiveJargonScripts: async () => [script],
+      activeJargonExtensions: [scriptTin],
     };
 
     const first = await resolveChannelTimeline(ctx, '0000000000000001', entry);
     expect(first).toHaveLength(1);
     expect(first[0].renderedHtml).toBe('HELLO');
+    expect(first[0].picture).toBe('2'.repeat(64));
+    expect(first[0].extensions).toEqual([scriptTin]);
     expect(first[0].attachments).toEqual([
       {
         tin: '1111111111111111111111111111111111111111111111111111111111111111',
@@ -3015,7 +3046,9 @@ describe('Local cache for recent rooms & Material You theme persistence', () => 
     expect(serializedToml).toContain('[[message.attachments]]');
     expect(serializedToml).toContain('name = "map.png"');
 
-    // Append a 2nd message: head 1 reuses exact cached AST object reference, head 2 evaluates cleanly
+    // Change room's active Jargon pipeline: message 1 MUST retain its locked extensions (`scriptTin`)
+    // while message 2 (with no speaker) falls back to 'Anonymous' and uses the new pipeline (`altScriptTin`)
+    ctx.activeJargonExtensions = [altScriptTin];
     const cachedAstRef = first[0].ast;
     entry.rawItems.set(2, {
       head: '000000000000000100000002',
@@ -3023,16 +3056,18 @@ describe('Local cache for recent rooms & Material You theme persistence', () => 
       timestamp: 1700000002,
       entropy: 'b'.repeat(32),
       account_id: '00000000000000000000000000000001',
-      payload: '[message]\ncontent = "world"\nspeaker = "Bob"\n',
+      payload: `[message]\ncontent = "world"\n[message.lock]\nextensions = ["${altScriptTin}"]\n`,
     });
     entry.localHeadSeq = 2;
 
     const second = await resolveChannelTimeline(ctx, '0000000000000001', entry);
     expect(second).toHaveLength(2);
     expect(second[0].ast).toBe(cachedAstRef);
-    expect(second[1].renderedHtml).toBe('WORLD');
+    expect(second[0].renderedHtml).toBe('HELLO');
+    expect(second[1].speaker).toBe('Anonymous');
+    expect(second[1].renderedHtml).toBe('world!');
 
-    // Edit head 1: fingerprint changes, so head 1 re-evaluates while head 2 stays cached
+    // Edit head 1: keeps original entropy & locked extensions (`scriptTin`), re-evaluates only head 1
     const cachedAst2Ref = second[1].ast;
     entry.rawItems.set(3, {
       head: '000000000000000100000003',
@@ -3046,6 +3081,8 @@ describe('Local cache for recent rooms & Material You theme persistence', () => 
 
     const third = await resolveChannelTimeline(ctx, '0000000000000001', entry);
     expect(third[0].renderedHtml).toBe('EDITED');
+    expect(third[0].entropy).toBe('a'.repeat(32));
+    expect(third[0].extensions).toEqual([scriptTin]);
     expect(third[0].ast).not.toBe(cachedAstRef);
     expect(third[1].ast).toBe(cachedAst2Ref);
   });

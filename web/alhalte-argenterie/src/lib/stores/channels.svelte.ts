@@ -2,7 +2,7 @@ import { stringify as stringifyToml } from 'smol-toml';
 import {
   declareJargon,
   executeJargon,
-  loadJargonEntry,
+  loadJargonPipeline,
   type JargonScript,
 } from '../jargon';
 import {
@@ -109,15 +109,7 @@ export function createChannelsStore(deps: ChannelsStoreDeps) {
   );
 
   async function resolveActiveJargonScripts(): Promise<JargonScript[]> {
-    const scripts: JargonScript[] = [];
-    for (const entry of session.activeJargonExtensions) {
-      try {
-        scripts.push(await loadJargonEntry(entry, session.api));
-      } catch {
-        // Ignore unavailable official preset or missing cellar tin
-      }
-    }
-    return scripts;
+    return loadJargonPipeline(session.activeJargonExtensions, session.api);
   }
 
   function createTimelineContext(): JargonTimelineContext {
@@ -131,11 +123,7 @@ export function createChannelsStore(deps: ChannelsStoreDeps) {
       scenes: deps.getScenes(),
       activeScene: deps.getActiveScene(),
       snapshotCache,
-      userProfiles: session.userProfiles,
-      onUserProfilesUpdated: (nextProfiles) => {
-        session.setUserProfiles(nextProfiles);
-      },
-      resolveActiveJargonScripts,
+      activeJargonExtensions: session.activeJargonExtensions,
     };
   }
 
@@ -170,6 +158,8 @@ export function createChannelsStore(deps: ChannelsStoreDeps) {
         localHeadSeq: maxSeq,
         rawItems: nextRaw,
         messages: existing.messages,
+        overwrapped: existing.overwrapped,
+        lastOverwrapSeq: existing.lastOverwrapSeq,
         evalCache: existing.evalCache,
       };
       const messages = await resolveChannelTimeline(createTimelineContext(), addr, updatedEntry);
@@ -249,6 +239,7 @@ export function createChannelsStore(deps: ChannelsStoreDeps) {
       ? deps.getCharacters().find((c) => c.manifestId === formatManifestId(options.characterId!))
       : undefined;
 
+    const lockedExtensions = [...session.activeJargonExtensions];
     const scripts = options.scripts ?? (await resolveActiveJargonScripts());
     const snapMap: Record<string, number> = {};
     let declaredKeys: string[] = [];
@@ -329,37 +320,59 @@ export function createChannelsStore(deps: ChannelsStoreDeps) {
       }
     }
 
+    const lockedSpeaker =
+      options.speaker?.trim() ||
+      speakerChar?.name?.trim() ||
+      session.currentUser?.dispname?.trim() ||
+      session.currentUser?.username?.trim() ||
+      'Anonymous';
+
     let lockedIcon = '';
+    let lockedPicture = '';
     if (speakerChar) {
       const matchedEmo = options.emotion
         ? speakerChar.emotions.find((e) => e.label === options.emotion)
         : undefined;
       if (matchedEmo?.icon?.trim()) {
         lockedIcon = matchedEmo.icon.trim();
-      } else if (speakerChar.icon?.trim()) {
-        lockedIcon = speakerChar.icon.trim();
-      } else if (speakerChar.picture?.trim()) {
-        lockedIcon = speakerChar.picture.trim();
+        lockedPicture = matchedEmo.icon.trim();
+      } else {
+        if (speakerChar.icon?.trim()) {
+          lockedIcon = speakerChar.icon.trim();
+        } else if (speakerChar.picture?.trim()) {
+          lockedIcon = speakerChar.picture.trim();
+        }
+        if (speakerChar.picture?.trim()) {
+          lockedPicture = speakerChar.picture.trim();
+        } else if (speakerChar.icon?.trim()) {
+          lockedPicture = speakerChar.icon.trim();
+        }
       }
     } else if (session.currentUser?.icon?.trim()) {
       lockedIcon = session.currentUser.icon.trim();
     }
 
+    const lockTable: Record<string, unknown> = {
+      extensions: lockedExtensions,
+    };
+    if (Object.keys(snapMap).length > 0) {
+      lockTable.snap = snapMap;
+    }
+
     const msgTable: Record<string, unknown> = {
       content,
-      ...(options.speaker ? { speaker: options.speaker } : {}),
+      speaker: lockedSpeaker,
       ...(speakerChar ? { character_id: speakerChar.manifestId } : {}),
       icon: lockedIcon,
+      picture: lockedPicture,
       ...(options.emotion ? { emotion: options.emotion } : {}),
       ...(options.replyTo ? { reply_to: options.replyTo } : {}),
       ...(options.attachments && options.attachments.length > 0
         ? { attachments: options.attachments }
         : {}),
       ...(options.staging ? { staging: options.staging } : {}),
+      lock: lockTable,
     };
-    if (Object.keys(snapMap).length > 0) {
-      msgTable.lock = { snap: snapMap };
-    }
 
     const payloadToml = stringifyToml({ message: msgTable });
     const appendRes = await session.api.appendChannel(session.roomId, addr, payloadToml);
@@ -380,6 +393,7 @@ export function createChannelsStore(deps: ChannelsStoreDeps) {
           locksForRun,
           speakerChar,
         );
+        const statusPrefix = `${speakerChar.manifestId}.status.`;
         const execOut = await executeJargon(scripts, {
           input: content,
           entropy: appendRes.entropy,
@@ -388,24 +402,21 @@ export function createChannelsStore(deps: ChannelsStoreDeps) {
           world,
           denied_keys: deniedKeys,
           denied_prefixes: deniedPrefixes,
+          writable_prefixes: [statusPrefix],
         });
 
         const statusMutateSet: Record<string, unknown> = {};
-        const prefix = `${speakerChar.manifestId}.status.`;
         for (const [k, v] of Object.entries(execOut.deltas)) {
-          if (k.startsWith(prefix)) {
-            const rawStatusKey = k.slice(prefix.length);
-            const label = rawStatusKey.endsWith('-current')
-              ? rawStatusKey.slice(0, -'-current'.length)
-              : rawStatusKey;
-            statusMutateSet[`argenterie.status.${label}.value`] = v;
+          if (k.startsWith(statusPrefix)) {
+            const rest = k.slice(statusPrefix.length);
+            statusMutateSet[`argenterie.status.${rest}`] = v;
           }
         }
         if (Object.keys(statusMutateSet).length > 0) {
           await session.mutateState(speakerChar.statusStateAddr, statusMutateSet);
         }
-      } catch {
-        // Ignore Jargon delta writeback error after append succeeded
+      } catch (err) {
+        console.warn('[Alhalte] Jargon delta writeback failed:', err);
       }
     }
 
@@ -503,10 +514,7 @@ export function createChannelsStore(deps: ChannelsStoreDeps) {
   async function exportLog(
     options: ExportLogOptions = {},
   ): Promise<{ filename: string; mimeType: string; content: string }> {
-    await Promise.all([
-      deps.ensureSceneTabletopsLoaded(),
-      deps.ensureAllCharactersLoaded(),
-    ]);
+    await deps.ensureSceneTabletopsLoaded();
     return exportRoomOrSceneLog(
       {
         roomId: session.roomId,
@@ -515,7 +523,6 @@ export function createChannelsStore(deps: ChannelsStoreDeps) {
         scenes: deps.getScenes(),
         activeScene: deps.getActiveScene(),
         globalTabs,
-        characters: deps.getCharacters(),
         catchupChannel,
       },
       options,

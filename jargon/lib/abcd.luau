@@ -2,7 +2,7 @@
 
 local abcd = {}
 
--- DiceAST constructors (15 variants)
+-- DiceAST constructors (16 variants)
 
 function abcd.Literal(n)
 	return { type = "Literal", value = n }
@@ -499,14 +499,13 @@ function abcd.from_read(fn_read)
 	end
 	return function(name)
 		local keys = {}
-		local max_base = string.match(name, "^(.+)[%.%-]max$")
+		local max_base = string.match(name, "^(.+)%.max$")
 		if max_base ~= nil and max_base ~= "" then
-			table.insert(keys, "me.status." .. max_base .. "-max")
 			table.insert(keys, "me.status." .. max_base .. ".max")
+		else
+			table.insert(keys, "me.status." .. name .. ".value")
+			table.insert(keys, "me.parameter." .. name)
 		end
-		table.insert(keys, "me.status." .. name .. "-current")
-		table.insert(keys, "me.parameter." .. name)
-		table.insert(keys, "me.status." .. name)
 
 		local saw_denied = false
 		for _, k in ipairs(keys) do

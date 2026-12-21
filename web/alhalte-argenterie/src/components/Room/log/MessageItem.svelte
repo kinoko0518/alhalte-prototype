@@ -1,5 +1,5 @@
 <script module lang="ts">
-  import { resolveAssetUrl } from '../../../lib/resolvers';
+  import { isDirectAssetUrl, resolveAssetUrl } from '../../../lib/resolvers';
   import type { MessageAttachment } from '../../../lib/types';
 
   export interface ParsedAttachment {
@@ -26,16 +26,6 @@
     minute: '2-digit',
   });
 
-  function isDirectUrl(val: string): boolean {
-    return (
-      val.startsWith('http://') ||
-      val.startsWith('https://') ||
-      val.startsWith('/') ||
-      val.startsWith('data:') ||
-      val.startsWith('blob:')
-    );
-  }
-
   export function formatTimestamp(ts: number): string {
     if (!Number.isFinite(ts) || ts <= 0) return '';
     const ms = ts < 1e12 ? ts * 1000 : ts;
@@ -52,7 +42,7 @@
     const mime = att.mime ?? '';
 
     if (!name) {
-      if (isDirectUrl(tin)) {
+      if (isDirectAssetUrl(tin)) {
         const clean = tin.split('?')[0] ?? tin;
         name = clean.split('/').pop() || 'file';
       } else {
@@ -101,8 +91,7 @@
 <script lang="ts">
   import { AssistChip, Button, IconButton, TextField } from 'noph-ui';
   import { Icon } from 'noph-ui/icons';
-  import { resolveCharacterIconUrl } from '../../../lib/resolvers';
-  import type { CharacterView, ChatMessage, UserProfile } from '../../../lib/types';
+  import type { ChatMessage } from '../../../lib/types';
   import { createLongPress } from '../../../utils/longPress';
   import EntityAvatar from '../../ui/EntityAvatar.svelte';
   import MessageBody from '../MessageBody.svelte';
@@ -110,8 +99,6 @@
   interface Props {
     msg: ChatMessage;
     replyTarget?: ChatMessage;
-    characters?: CharacterView[];
-    userProfiles?: Record<string, UserProfile>;
     downloadUrl?: (tin: string) => string;
     attachmentNames?: Record<string, string>;
     canReply?: boolean;
@@ -127,8 +114,6 @@
   let {
     msg,
     replyTarget,
-    characters = [],
-    userProfiles = {},
     downloadUrl = (tin: string) => `/cellar/${encodeURIComponent(tin)}/download`,
     attachmentNames = {},
     canReply = true,
@@ -152,32 +137,10 @@
     wasEditing = isEditing;
   });
 
-  const avatarUrl = $derived.by(() => {
-    // 1. Prefer icon locked into the message at send time
-    if (msg.icon !== undefined) {
-      return msg.icon ? resolveAssetUrl(msg.icon, undefined, downloadUrl) : '';
-    }
-    // 2. Legacy fallback for historical messages sent before icon locking
-    const matchedChar =
-      (msg.characterId ? characters.find((c) => c.manifestId === msg.characterId) : undefined) ??
-      characters.find((c) => c.name === msg.speaker);
-    if (matchedChar) {
-      if (msg.emotion) {
-        const emo = matchedChar.emotions.find((e) => e.label === msg.emotion);
-        if (emo?.icon) {
-          const emoUrl = resolveAssetUrl(emo.icon, undefined, downloadUrl);
-          if (emoUrl) return emoUrl;
-        }
-      }
-      const charIconUrl = resolveCharacterIconUrl(matchedChar, undefined, downloadUrl);
-      if (charIconUrl) return charIconUrl;
-    }
-    const profile = msg.userId ? userProfiles[msg.userId.toLowerCase()] : undefined;
-    if (profile?.icon) {
-      return resolveAssetUrl(profile.icon, undefined, downloadUrl);
-    }
-    return '';
-  });
+  // Always read canonical icon locked into the message at send time
+  const avatarUrl = $derived(
+    msg.icon ? resolveAssetUrl(msg.icon, undefined, downloadUrl) : '',
+  );
 
   function markAttachmentNotImage(raw: string): void {
     failedImageAttachments = { ...failedImageAttachments, [raw]: true };

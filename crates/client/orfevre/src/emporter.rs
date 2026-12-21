@@ -5,7 +5,7 @@ use std::io::{Cursor, Read, Write as IoWrite};
 
 use carte::{
     BINDING_LOBBY_LOG_PREFIX, BINDING_LOBBY_ROOMDATA, BINDING_SCENE_EPHEMERAL,
-    BINDING_SCENE_LOG_PREFIX, BINDING_SCENE_TABLETOP, UserId,
+    BINDING_SCENE_LOG_PREFIX, BINDING_SCENE_TABLETOP, RESOURCE_SECTIONS, UserId,
 };
 use serde::Serialize;
 use zip::write::SimpleFileOptions;
@@ -13,8 +13,9 @@ use zip::{CompressionMethod, ZipArchive, ZipWriter};
 
 use crate::OrfevreError;
 pub use crate::emporter_html::{
-    ExportMessageTomlInput, ExportedHtmlMessage, ExportedHtmlScene, ExportedHtmlTab,
-    StandaloneHtmlExportRequest, export_standalone_html, serialize_message_toml,
+    ExportMessageTomlInput, ExportSceneTomlInput, ExportSceneTomlTab, ExportedHtmlMessage,
+    ExportedHtmlScene, ExportedHtmlTab, StandaloneHtmlExportRequest, export_scene_toml,
+    export_standalone_html, serialize_message_toml,
 };
 
 const MAX_ROOM_ZIP_ENTRY_BYTES: usize = 64 * 1024 * 1024;
@@ -30,10 +31,14 @@ struct DefaultStateZipToml {
 ///
 /// Includes `manifests/00000000.toml` (with `owner` granted `0b0111` / `0b11111111`,
 /// `argenterie.lobby.roomdata`, `argenterie.scene.tabletop`, `argenterie.scene.log.シーン`,
-/// `argenterie.lobby.log.雑談`, and `argenterie.lobby.log.情報`),
-/// `states/0000000000000001.toml` (initial `roomdata`), and
-/// `states/0000000000000002.toml` (initial empty lobby tabletop).
-pub fn build_default_room_zip(owner: UserId, room_name: &str) -> Result<Vec<u8>, OrfevreError> {
+/// `argenterie.lobby.log.雑談`, `argenterie.lobby.log.情報`, and `argenterie.scene.ephemeral`),
+/// `states/0000000000000001.toml` (initial `roomdata` with canonical `extensions` `TinId` array),
+/// and `states/0000000000000002.toml` (initial empty lobby tabletop).
+pub fn build_default_room_zip(
+    owner: UserId,
+    room_name: &str,
+    extensions: &[String],
+) -> Result<Vec<u8>, OrfevreError> {
     let owner_hex = owner.to_hex();
     let manifest0 = format!(
         r#"[room.auth]
@@ -97,10 +102,13 @@ default = 0b0110
             toml::Value::String(room_name.to_string()).to_string(),
         );
     }
-    roomdata_entries.insert(
-        "extensions".to_string(),
-        r#"["coc6", "cccl", "aozora"]"#.to_string(),
+    let ext_array = toml::Value::Array(
+        extensions
+            .iter()
+            .map(|e| toml::Value::String(e.clone()))
+            .collect(),
     );
+    roomdata_entries.insert("extensions".to_string(), ext_array.to_string());
     let roomdata_toml = toml::to_string(&DefaultStateZipToml {
         address: "0000000000000001",
         entries: roomdata_entries,
@@ -199,7 +207,7 @@ fn collect_manifest_user_ids(val: &toml::Value) -> Vec<UserId> {
     {
         collect_auth_table_user_ids(auth, &mut out);
     }
-    for section in ["state", "channel"] {
+    for section in RESOURCE_SECTIONS {
         if let Some(arr) = root.get(section).and_then(toml::Value::as_array) {
             for item in arr {
                 if let Some(auth) = item
@@ -358,7 +366,7 @@ fn rewrite_manifest_toml(
         rewrite_perm_table(auth, mapping, false);
     }
 
-    for section in ["state", "channel"] {
+    for section in RESOURCE_SECTIONS {
         if let Some(arr) = root.get_mut(section).and_then(toml::Value::as_array_mut) {
             for item in arr {
                 if let Some(auth) = item

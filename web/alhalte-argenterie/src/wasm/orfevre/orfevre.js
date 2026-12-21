@@ -4,14 +4,15 @@
  * Builds an uncompressed (`Stored`) default room ZIP ready for `POST /maitre-d/import-room`.
  * @param {string} owner_hex
  * @param {string} room_name
+ * @param {any} extensions_val
  * @returns {Uint8Array}
  */
-export function build_default_room_zip_bytes(owner_hex, room_name) {
+export function build_default_room_zip_bytes(owner_hex, room_name, extensions_val) {
     const ptr0 = passStringToWasm0(owner_hex, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
     const len0 = WASM_VECTOR_LEN;
     const ptr1 = passStringToWasm0(room_name, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
     const len1 = WASM_VECTOR_LEN;
-    const ret = wasm.build_default_room_zip_bytes(ptr0, len0, ptr1, len1);
+    const ret = wasm.build_default_room_zip_bytes(ptr0, len0, ptr1, len1, extensions_val);
     if (ret[3]) {
         throw takeFromExternrefTable0(ret[2]);
     }
@@ -152,6 +153,30 @@ export function eval_c_auth_bits(c_bits, postmask) {
 }
 
 /**
+ * Serializes a single scene's resolved messages into a canonical `[scene]` TOML document.
+ * @param {any} scene_val
+ * @returns {string}
+ */
+export function export_scene_toml_val(scene_val) {
+    let deferred2_0;
+    let deferred2_1;
+    try {
+        const ret = wasm.export_scene_toml_val(scene_val);
+        var ptr1 = ret[0];
+        var len1 = ret[1];
+        if (ret[3]) {
+            ptr1 = 0; len1 = 0;
+            throw takeFromExternrefTable0(ret[2]);
+        }
+        deferred2_0 = ptr1;
+        deferred2_1 = len1;
+        return getStringFromWasm0(ptr1, len1);
+    } finally {
+        wasm.__wbindgen_free(deferred2_0, deferred2_1, 1);
+    }
+}
+
+/**
  * Renders a standalone Argenterie-styled HTML log document.
  * @param {any} req_val
  * @returns {string}
@@ -250,6 +275,25 @@ export function parse_character_profile_val(entries_val, fallback_name) {
  */
 export function parse_character_status_val(entries_val) {
     const ret = wasm.parse_character_status_val(entries_val);
+    if (ret[2]) {
+        throw takeFromExternrefTable0(ret[1]);
+    }
+    return takeFromExternrefTable0(ret[0]);
+}
+
+/**
+ * Parses a manifest TOML body into a structured client-facing `ParsedManifestView` via `carte::manifest`.
+ * @param {string} manifest_id_raw
+ * @param {string} body
+ * @param {number} timestamp
+ * @returns {any}
+ */
+export function parse_manifest_val(manifest_id_raw, body, timestamp) {
+    const ptr0 = passStringToWasm0(manifest_id_raw, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+    const len0 = WASM_VECTOR_LEN;
+    const ptr1 = passStringToWasm0(body, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+    const len1 = WASM_VECTOR_LEN;
+    const ret = wasm.parse_manifest_val(ptr0, len0, ptr1, len1, timestamp);
     if (ret[2]) {
         throw takeFromExternrefTable0(ret[1]);
     }
@@ -389,6 +433,30 @@ export function resolve_overwrap_timeline_val(raw_items_val, channel_owner_ids_v
         throw takeFromExternrefTable0(ret[1]);
     }
     return takeFromExternrefTable0(ret[0]);
+}
+
+/**
+ * Serializes a client-facing manifest object into canonical TOML via `carte::manifest`.
+ * @param {any} manifest_val
+ * @returns {string}
+ */
+export function serialize_manifest_val(manifest_val) {
+    let deferred2_0;
+    let deferred2_1;
+    try {
+        const ret = wasm.serialize_manifest_val(manifest_val);
+        var ptr1 = ret[0];
+        var len1 = ret[1];
+        if (ret[3]) {
+            ptr1 = 0; len1 = 0;
+            throw takeFromExternrefTable0(ret[2]);
+        }
+        deferred2_0 = ptr1;
+        deferred2_1 = len1;
+        return getStringFromWasm0(ptr1, len1);
+    } finally {
+        wasm.__wbindgen_free(deferred2_0, deferred2_1, 1);
+    }
 }
 
 /**

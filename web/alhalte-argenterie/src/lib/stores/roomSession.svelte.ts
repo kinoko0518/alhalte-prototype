@@ -59,8 +59,6 @@ export interface RoomSessionHooks {
   onDisposeSubStores: () => void;
 }
 
-const DEFAULT_JARGON_EXTENSIONS: string[] = ['coc6', 'cccl', 'aozora'];
-
 /**
  * Core room session sub-store: manifests, auth evaluation, live `member_presence` SSE,
  * room metadata/settings, and Lazy State Load cache.
@@ -113,14 +111,17 @@ export function createRoomSessionStore(
   const activeJargonExtensions = $derived.by<string[]>(() => {
     const extRaw = parseStateLeaf(roomData.extensions);
     if (!Array.isArray(extRaw)) {
-      return [...DEFAULT_JARGON_EXTENSIONS];
+      return [];
     }
     const seen = new Set<string>();
     const out: string[] = [];
     for (const item of extRaw) {
-      if (typeof item === 'string' && item.length > 0 && !seen.has(item)) {
-        seen.add(item);
-        out.push(item);
+      if (typeof item === 'string' && item.length > 0) {
+        const clean = item.trim().toLowerCase();
+        if (clean && !seen.has(clean)) {
+          seen.add(clean);
+          out.push(clean);
+        }
       }
     }
     return out;

@@ -22,7 +22,10 @@ pub use id::{
     Address64, Entropy, Head96, ManifestId, RoomId, SessionId, TinId, UserId, is_fixed_lower_hex,
 };
 pub use manifest::{
-    ManifestDoc, ManifestMeta, ResourceEntry, RoomSection, default_root_manifest_toml,
+    AuthMapView, ManifestDoc, ManifestMeta, ManifestMetaSerializeInput,
+    ManifestResourceSerializeInput, ManifestResourceView, ManifestSerializeInput,
+    ParsedManifestView, RESOURCE_SECTIONS, ResourceEntry, RoomSection, default_root_manifest_toml,
+    parse_manifest_view, serialize_manifest_view,
 };
 pub use schema::{
     BINDING_CHARACTER_PROFILE, BINDING_CHARACTER_SECRET, BINDING_CHARACTER_STATUS,

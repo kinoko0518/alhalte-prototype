@@ -5,20 +5,20 @@ use std::fmt::Display;
 
 use apporter::convert_ccfolia_character;
 use carte::{
-    GenerastNode, PermBits, PostMask, RawCatchupMessage, RoomMeta, SpeakerLockTarget, UserId,
-    build_tabletop_replace_diff, build_world_from_locks, decode_toml_leaf_to_json,
-    encode_toml_leaf_from_json, flatten_toml_leaves, parse_character_profile,
-    parse_character_status, parse_room_meta, parse_tabletop,
-    resolve_character_status_snapshot_keys, resolve_overwrap_timeline, serialize_room_meta,
-    unflatten_toml_leaves,
+    GenerastNode, ManifestSerializeInput, PermBits, PostMask, RawCatchupMessage, RoomMeta,
+    SpeakerLockTarget, UserId, build_tabletop_replace_diff, build_world_from_locks,
+    decode_toml_leaf_to_json, encode_toml_leaf_from_json, flatten_toml_leaves,
+    parse_character_profile, parse_character_status, parse_manifest_view, parse_room_meta,
+    parse_tabletop, resolve_character_status_snapshot_keys, resolve_overwrap_timeline,
+    serialize_manifest_view, serialize_room_meta, unflatten_toml_leaves,
 };
 use wasm_bindgen::prelude::*;
 
 use crate::cuisinier::{from_json, render_html, render_nodes_html};
 use crate::emporter::{
-    ExportMessageTomlInput, StandaloneHtmlExportRequest, build_default_room_zip,
-    export_standalone_html, inspect_room_zip_accounts, remap_room_zip_accounts,
-    serialize_message_toml,
+    ExportMessageTomlInput, ExportSceneTomlInput, StandaloneHtmlExportRequest,
+    build_default_room_zip, export_scene_toml, export_standalone_html, inspect_room_zip_accounts,
+    remap_room_zip_accounts, serialize_message_toml,
 };
 use crate::hotesse::{SceneInput, build_metro_graph};
 
@@ -41,6 +41,28 @@ pub fn eval_c_auth_bits(c_bits: u8, postmask: u8) -> u8 {
     let c = PermBits::from_raw(c_bits & 0b0111);
     let pm = PostMask::from_raw(postmask);
     pm.apply(c).bits()
+}
+
+/// Parses a manifest TOML body into a structured client-facing `ParsedManifestView` via `carte::manifest`.
+#[wasm_bindgen]
+pub fn parse_manifest_val(
+    manifest_id_raw: &str,
+    body: &str,
+    timestamp: f64,
+) -> Result<JsValue, JsValue> {
+    let ts = if timestamp.is_finite() {
+        timestamp as i64
+    } else {
+        0
+    };
+    to_js_val(&parse_manifest_view(manifest_id_raw, body, ts))
+}
+
+/// Serializes a client-facing manifest object into canonical TOML via `carte::manifest`.
+#[wasm_bindgen]
+pub fn serialize_manifest_val(manifest_val: JsValue) -> Result<String, JsValue> {
+    let input: ManifestSerializeInput = from_js_val(manifest_val)?;
+    serialize_manifest_view(&input).map_err(to_js_err)
 }
 
 /// Encodes a JS value into a canonical TOML leaf literal string.
@@ -208,11 +230,27 @@ pub fn serialize_message_toml_val(msg_val: JsValue) -> Result<String, JsValue> {
     serialize_message_toml(&msg).map_err(to_js_err)
 }
 
+/// Serializes a single scene's resolved messages into a canonical `[scene]` TOML document.
+#[wasm_bindgen]
+pub fn export_scene_toml_val(scene_val: JsValue) -> Result<String, JsValue> {
+    let scene: ExportSceneTomlInput = from_js_val(scene_val)?;
+    export_scene_toml(&scene).map_err(to_js_err)
+}
+
 /// Builds an uncompressed (`Stored`) default room ZIP ready for `POST /maitre-d/import-room`.
 #[wasm_bindgen]
-pub fn build_default_room_zip_bytes(owner_hex: &str, room_name: &str) -> Result<Vec<u8>, JsValue> {
+pub fn build_default_room_zip_bytes(
+    owner_hex: &str,
+    room_name: &str,
+    extensions_val: JsValue,
+) -> Result<Vec<u8>, JsValue> {
     let owner: UserId = owner_hex.trim().parse().map_err(to_js_err)?;
-    build_default_room_zip(owner, room_name).map_err(to_js_err)
+    let extensions: Vec<String> = if extensions_val.is_null() || extensions_val.is_undefined() {
+        Vec::new()
+    } else {
+        from_js_val(extensions_val)?
+    };
+    build_default_room_zip(owner, room_name, &extensions).map_err(to_js_err)
 }
 
 /// Inspects a room/backup ZIP archive and returns a JSON map `old_user_id_hex -> dispname`.

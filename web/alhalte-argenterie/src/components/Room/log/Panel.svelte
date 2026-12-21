@@ -682,8 +682,6 @@
       {loading}
       {visibleMessages}
       {messageByHead}
-      {characters}
-      {userProfiles}
       {downloadUrl}
       {attachmentNames}
       canReply={canWriteActiveTab}

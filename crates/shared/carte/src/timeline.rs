@@ -36,7 +36,7 @@ pub struct ResolvedOverwrapMessage {
     pub seq: u64,
     /// Original UNIX timestamp.
     pub timestamp: i64,
-    /// Effective 32-hex entropy (updated on Edit).
+    /// Effective 32-hex entropy (preserved from the original message on Edit).
     pub entropy: String,
     /// Original author 32-hex user ID (lowercase, empty if anonymous).
     #[serde(rename = "userId")]
@@ -44,12 +44,15 @@ pub struct ResolvedOverwrapMessage {
     /// Optional speaker character manifest ID (8 lowercase hex).
     #[serde(rename = "characterId", skip_serializing_if = "Option::is_none")]
     pub character_id: Option<String>,
-    /// Optional explicit speaker display name.
+    /// Optional explicit speaker display name locked at send time.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub speaker: Option<String>,
     /// Optional locked icon `TinId`/URL captured at send time.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub icon: Option<String>,
+    /// Optional locked standing picture `TinId`/URL captured at send time (for NovelLayer).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub picture: Option<String>,
     /// Optional emotion label.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub emotion: Option<String>,
@@ -66,6 +69,9 @@ pub struct ResolvedOverwrapMessage {
     /// Referenced state snapshot locks (`addr_hex -> snap_id`).
     #[serde(rename = "snapRefs")]
     pub snap_refs: BTreeMap<String, u64>,
+    /// Optional Jargon extension `TinId` pipeline locked at send time (`[message.lock].extensions`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub extensions: Option<Vec<String>>,
     /// Whether this message was edited.
     pub edited: bool,
     /// Whether this message was deleted.
@@ -79,12 +85,14 @@ struct ParsedPayload {
     character_id: Option<String>,
     speaker: Option<String>,
     icon: Option<String>,
+    picture: Option<String>,
     emotion: Option<String>,
     content: Option<String>,
     staging: Option<String>,
     reply_to: Option<String>,
     attachments: Option<Vec<MessageAttachment>>,
     snap_refs: BTreeMap<String, u64>,
+    extensions: Option<Vec<String>>,
 }
 
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
@@ -132,6 +140,10 @@ fn parse_message_payload(raw: &str) -> ParsedPayload {
         .get("icon")
         .and_then(toml::Value::as_str)
         .map(str::to_string);
+    out.picture = msg
+        .get("picture")
+        .and_then(toml::Value::as_str)
+        .map(str::to_string);
     out.emotion = msg
         .get("emotion")
         .and_then(toml::Value::as_str)
@@ -174,15 +186,24 @@ fn parse_message_payload(raw: &str) -> ParsedPayload {
         out.attachments = Some(parsed_atts);
     }
 
-    if let Some(toml::Value::Table(lock)) = msg.get("lock")
-        && let Some(toml::Value::Table(snap)) = lock.get("snap")
-    {
-        for (addr_hex, snap_val) in snap {
-            if let Some(n) = snap_val.as_integer().and_then(|v| u64::try_from(v).ok())
-                && n > 0
-            {
-                out.snap_refs.insert(addr_hex.to_ascii_lowercase(), n);
+    if let Some(toml::Value::Table(lock)) = msg.get("lock") {
+        if let Some(toml::Value::Table(snap)) = lock.get("snap") {
+            for (addr_hex, snap_val) in snap {
+                if let Some(n) = snap_val.as_integer().and_then(|v| u64::try_from(v).ok())
+                    && n > 0
+                {
+                    out.snap_refs.insert(addr_hex.to_ascii_lowercase(), n);
+                }
             }
+        }
+        if let Some(toml::Value::Array(exts)) = lock.get("extensions") {
+            out.extensions = Some(
+                exts.iter()
+                    .filter_map(toml::Value::as_str)
+                    .map(|s| s.trim().to_string())
+                    .filter(|s| !s.is_empty())
+                    .collect(),
+            );
         }
     }
 
@@ -221,12 +242,14 @@ pub fn resolve_overwrap_timeline(
                         character_id: parsed.character_id,
                         speaker: parsed.speaker,
                         icon: parsed.icon,
+                        picture: parsed.picture,
                         emotion: parsed.emotion,
                         content: parsed.content.unwrap_or_default(),
                         staging: parsed.staging,
                         reply_to: parsed.reply_to,
                         attachments: parsed.attachments.unwrap_or_default(),
                         snap_refs: parsed.snap_refs,
+                        extensions: parsed.extensions,
                         edited: false,
                         deleted: false,
                     },
@@ -254,12 +277,14 @@ pub fn resolve_overwrap_timeline(
                         character_id: parsed.character_id,
                         speaker: parsed.speaker,
                         icon: parsed.icon,
+                        picture: parsed.picture,
                         emotion: parsed.emotion,
                         content: parsed.content.unwrap_or_default(),
                         staging: parsed.staging,
                         reply_to: parsed.reply_to,
                         attachments: parsed.attachments.unwrap_or_default(),
                         snap_refs: parsed.snap_refs,
+                        extensions: parsed.extensions,
                         edited: false,
                         deleted: false,
                     },
@@ -284,7 +309,8 @@ pub fn resolve_overwrap_timeline(
                 if !can_mod {
                     continue;
                 }
-                orig.entropy = raw.entropy.clone();
+                // Preserve original entropy, snap_refs, and locked extensions on edit
+                // so editing cannot reroll dice or alter locked state references.
                 if let Some(c) = parsed.content {
                     orig.content = c;
                 }
@@ -296,6 +322,9 @@ pub fn resolve_overwrap_timeline(
                 }
                 if let Some(i) = parsed.icon {
                     orig.icon = Some(i);
+                }
+                if let Some(p) = parsed.picture {
+                    orig.picture = Some(p);
                 }
                 if let Some(e) = parsed.emotion {
                     orig.emotion = Some(e);
@@ -309,7 +338,6 @@ pub fn resolve_overwrap_timeline(
                 if let Some(a) = parsed.attachments {
                     orig.attachments = a;
                 }
-                orig.snap_refs = parsed.snap_refs;
                 orig.edited = true;
             }
             PayloadOp::Delete => {
@@ -339,9 +367,9 @@ pub fn resolve_overwrap_timeline(
         .collect()
 }
 
-/// Maps Jargon-declared status/parameter keys (e.g. `me.status.HP-current`,
-/// `<charId>.parameter.SAN`, `me.status.*`) to canonical state leaf keys stored
-/// in `argenterie.character.status`.
+/// Maps Jargon-declared status/parameter keys (e.g. `me.status.HP.value`,
+/// `me.status.HP.max`, `<charId>.parameter.SAN`, `me.status.*`) to canonical state leaf keys
+/// stored in `argenterie.character.status`.
 #[must_use]
 pub fn resolve_character_status_snapshot_keys(
     declared_keys: &[String],
@@ -350,7 +378,6 @@ pub fn resolve_character_status_snapshot_keys(
 ) -> Vec<String> {
     let norm_char = normalize_manifest_id_hex(char_manifest_id);
     let prefix_char = format!("{norm_char}.");
-    let all_set: BTreeSet<&str> = all_status_keys.iter().map(String::as_str).collect();
     let mut out = BTreeSet::new();
 
     for raw in declared_keys {
@@ -379,20 +406,7 @@ pub fn resolve_character_status_snapshot_keys(
             continue;
         }
         if let Some(rest) = key.strip_prefix("status.") {
-            if let Some(label) = rest.strip_suffix("-current") {
-                out.insert(format!("argenterie.status.{label}.value"));
-                let bare = format!("argenterie.status.{label}");
-                if all_set.contains(bare.as_str()) {
-                    out.insert(bare);
-                }
-            } else if let Some(label) = rest.strip_suffix("-max") {
-                out.insert(format!("argenterie.status.{label}.max"));
-            } else if rest.ends_with(".value") || rest.ends_with(".max") {
-                out.insert(format!("argenterie.status.{rest}"));
-            } else {
-                out.insert(format!("argenterie.status.{rest}"));
-                out.insert(format!("argenterie.status.{rest}.value"));
-            }
+            out.insert(format!("argenterie.status.{rest}"));
             continue;
         }
         if let Some(label) = key.strip_prefix("parameter.") {
@@ -466,18 +480,7 @@ pub fn build_world_from_locks(
             if is_char_status {
                 if let Some(rest) = k.strip_prefix("argenterie.status.") {
                     out.world
-                        .insert(format!("{manifest_hex}.status.{rest}"), parsed_val.clone());
-                    if let Some(label) = rest.strip_suffix(".value") {
-                        out.world.insert(
-                            format!("{manifest_hex}.status.{label}-current"),
-                            parsed_val.clone(),
-                        );
-                        out.world
-                            .insert(format!("{manifest_hex}.status.{label}"), parsed_val);
-                    } else if let Some(label) = rest.strip_suffix(".max") {
-                        out.world
-                            .insert(format!("{manifest_hex}.status.{label}-max"), parsed_val);
-                    }
+                        .insert(format!("{manifest_hex}.status.{rest}"), parsed_val);
                 } else if let Some(label) = k.strip_prefix("argenterie.parameter.") {
                     out.world
                         .insert(format!("{manifest_hex}.parameter.{label}"), parsed_val);
@@ -533,7 +536,7 @@ mod tests {
                 timestamp: 100,
                 entropy: "a".repeat(32),
                 account_id: Some(alice.clone()),
-                payload: "[message]\nspeaker = \"Alice\"\ncontent = \"hello\"\n[[message.attachments]]\ntin = \"00\"\nname = \"a|b.png\"\nmime = \"image/png\"\n".into(),
+                payload: "[message]\nspeaker = \"Alice\"\nicon = \"11\"\npicture = \"22\"\ncontent = \"hello\"\n[[message.attachments]]\ntin = \"00\"\nname = \"a|b.png\"\nmime = \"image/png\"\n[message.lock]\nextensions = [\"aaaa\"]\n[message.lock.snap]\n0000000200000002 = 7\n".into(),
             },
             RawCatchupMessage {
                 head: "000000000000000100000002".into(),
@@ -557,6 +560,10 @@ mod tests {
         assert_eq!(resolved.len(), 1);
         assert_eq!(resolved[0].content, "edited");
         assert!(resolved[0].edited);
+        assert_eq!(resolved[0].entropy, "a".repeat(32));
+        assert_eq!(resolved[0].snap_refs.get("0000000200000002"), Some(&7));
+        assert_eq!(resolved[0].extensions, Some(vec!["aaaa".to_string()]));
+        assert_eq!(resolved[0].picture.as_deref(), Some("22"));
         assert_eq!(resolved[0].attachments.len(), 1);
         assert_eq!(resolved[0].attachments[0].name, "a|b.png");
     }

@@ -2,6 +2,7 @@
   import { Button, Dialog, TextField } from 'noph-ui';
   import { Icon } from 'noph-ui/icons';
   import type { AlhalteApi } from '../../lib/api';
+  import { ensureAllOfficialJargonTins } from '../../lib/jargon';
   import { inspectRoomZipAccounts, remapRoomZipAccounts } from '../../lib/orfevre';
   import { serializeRoomMeta } from '../../lib/resolvers';
   import type { SessionInfo } from '../../lib/types';
@@ -114,6 +115,8 @@
       const serializedMeta = inferredRoomName
         ? serializeRoomMeta({ name: inferredRoomName })
         : undefined;
+      // Ensure bundled official Jargon scripts exist in this instance's cellar
+      await ensureAllOfficialJargonTins(api).catch(() => {});
       const { room_id } = await api.importRoom(remapped, serializedMeta || undefined);
       dialogOpen = false;
       pendingZipBytes = null;

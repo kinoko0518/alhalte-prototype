@@ -1,6 +1,6 @@
 <script lang="ts">
   import { LoadingIndicator } from 'noph-ui';
-  import type { CharacterView, ChatMessage, UserProfile } from '../../../lib/types';
+  import type { ChatMessage } from '../../../lib/types';
   import LogMessageItem, { type ContextMenuTarget } from './MessageItem.svelte';
 
   interface Props {
@@ -8,8 +8,6 @@
     loading: boolean;
     visibleMessages: ChatMessage[];
     messageByHead: ReadonlyMap<string, ChatMessage>;
-    characters: CharacterView[];
-    userProfiles: Record<string, UserProfile>;
     downloadUrl: (tin: string) => string;
     attachmentNames: Record<string, string>;
     canReply: boolean;
@@ -27,8 +25,6 @@
     loading,
     visibleMessages,
     messageByHead,
-    characters,
-    userProfiles,
     downloadUrl,
     attachmentNames,
     canReply,
@@ -65,8 +61,6 @@
       <LogMessageItem
         {msg}
         replyTarget={msg.replyTo ? messageByHead.get(msg.replyTo) : undefined}
-        {characters}
-        {userProfiles}
         {downloadUrl}
         {attachmentNames}
         {canReply}

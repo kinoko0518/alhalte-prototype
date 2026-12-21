@@ -400,28 +400,32 @@ end)
 test("cccl: status mutations and delta propagation to subsequent read", function()
 	local ctx = make_mock_ctx({
 		world = {
-			["me.status.HP-current"] = 12,
-			["me.status.SAN-current"] = 60,
+			["me.status.HP.value"] = 12,
+			["me.status.HP.max"] = 15,
+			["me.status.SAN.value"] = 60,
 		},
 		rolls = { 4 },
 	})
 
-	local decl = cccl.declare(":HP-3\n:SAN-1D6")
-	assert_eq(#decl, 2)
-	assert_eq(decl[1], "me.status.HP-current")
-	assert_eq(decl[2], "me.status.SAN-current")
+	local decl = cccl.declare(":HP-3\n:SAN-1D6\n:HP.max-1")
+	assert_eq(#decl, 3)
+	assert_eq(decl[1], "me.status.HP.value")
+	assert_eq(decl[2], "me.status.SAN.value")
+	assert_eq(decl[3], "me.status.HP.max")
 
-	local out1 = cccl.run({ generast.Text(":HP-3\n:HP+2\n:SAN-1D6") }, ctx)
-	assert_eq(ctx.deltas["me.status.HP-current"], 11) -- 12 - 3 + 2 = 11
-	assert_eq(ctx.deltas["me.status.SAN-current"], 56) -- 60 - 4 = 56
+	local out1 = cccl.run({ generast.Text(":HP-3\n:HP+2\n:SAN-1D6\n:HP.max-1") }, ctx)
+	assert_eq(ctx.deltas["me.status.HP.value"], 11) -- 12 - 3 + 2 = 11
+	assert_eq(ctx.deltas["me.status.SAN.value"], 56) -- 60 - 4 = 56
+	assert_eq(ctx.deltas["me.status.HP.max"], 14) -- 15 - 1 = 14
 	assert_eq(ctx.attributes["staging.diceroll"], "diceroll")
 	local txt1 = generast.to_plain_text(out1)
 	assert_true(string.find(txt1, "12 → 9", 1, true) ~= nil, txt1)
 	assert_true(string.find(txt1, "9 → 11", 1, true) ~= nil, txt1)
+	assert_true(string.find(txt1, "15 → 14", 1, true) ~= nil, txt1)
 
 	-- :HP=10 assignment
 	local out2 = cccl.run({ generast.Text(":HP=10") }, ctx)
-	assert_eq(ctx.deltas["me.status.HP-current"], 10)
+	assert_eq(ctx.deltas["me.status.HP.value"], 10)
 	local txt2 = generast.to_plain_text(out2)
 	assert_true(string.find(txt2, "11 → 10", 1, true) ~= nil, txt2)
 end)
@@ -554,7 +558,7 @@ test("abcd & official jargons: {STAT} reference syntax in eval, evald, cccl, coc
 	local decl6 = coc6.declare("CCB<={SAN} 【SANチェック】")
 	assert_true(#decl6 > 0, "coc6.declare must recognize {SAN}")
 	local ctx6 = make_mock_ctx({
-		world = { ["me.status.SAN-current"] = 60 },
+		world = { ["me.status.SAN.value"] = 60 },
 		rolls = { 42 },
 	})
 	local out6 = coc6.run({ generast.Text("CCB<={SAN} 【SANチェック】") }, ctx6)
@@ -588,7 +592,7 @@ test("abcd & official jargons: {STAT} reference syntax in eval, evald, cccl, coc
 	local decl_c = cccl.declare(":HP-{DMG}\n1d6+{DB}")
 	local has_hp, has_dmg, has_db = false, false, false
 	for _, k in ipairs(decl_c) do
-		if k == "me.status.HP-current" then
+		if k == "me.status.HP.value" then
 			has_hp = true
 		elseif k == "me.parameter.DMG" then
 			has_dmg = true
@@ -600,7 +604,7 @@ test("abcd & official jargons: {STAT} reference syntax in eval, evald, cccl, coc
 
 	local ctx_c = make_mock_ctx({
 		world = {
-			["me.status.HP-current"] = 12,
+			["me.status.HP.value"] = 12,
 			["me.parameter.DMG"] = 3,
 			["me.parameter.DB"] = "1d4",
 		},
@@ -609,12 +613,12 @@ test("abcd & official jargons: {STAT} reference syntax in eval, evald, cccl, coc
 	local out_c = cccl.run({ generast.Text(":HP-{DMG}\n1d6+{DB}") }, ctx_c)
 	local txt_c = generast.to_plain_text(out_c)
 	assert_true(string.find(txt_c, ":HP-{DMG} (3) ＞ HP: 12 → 9", 1, true) ~= nil, txt_c)
-	assert_eq(ctx_c.deltas["me.status.HP-current"], 9)
+	assert_eq(ctx_c.deltas["me.status.HP.value"], 9)
 	assert_true(string.find(txt_c, "1d6+{DB} (1D6+1D4) ＞ 5[5]+2[2] ＞ 7", 1, true) ~= nil, txt_c)
 
 	-- Denied status reference renders denied pill in coc6
 	local ctx_denied = make_mock_ctx({
-		denied = { ["me.status.SAN-current"] = true },
+		denied = { ["me.status.SAN.value"] = true },
 		rolls = { 10 },
 	})
 	local out_denied = coc6.run({ generast.Text("CCB<={SAN}") }, ctx_denied)

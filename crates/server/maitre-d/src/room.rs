@@ -320,6 +320,12 @@ impl MaitreD {
             self.config().maitre_d.room_policy,
             "room creation is disabled (room-policy = private)",
         )?;
+        if room_meta.len() > MAX_ROOM_META_BYTES {
+            return Err(MaitreDError::BadRequest(format!(
+                "room_meta size {} exceeds {MAX_ROOM_META_BYTES} bytes",
+                room_meta.len()
+            )));
+        }
         let room_id = RoomId::random()?;
         {
             let mut conn = self.lock_db()?;

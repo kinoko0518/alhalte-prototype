@@ -39,6 +39,7 @@ struct VmContext {
     std::map<std::string, JsonValue> world;
     std::unordered_set<std::string> denied_keys;
     std::vector<std::string> denied_prefixes;
+    std::vector<std::string> writable_prefixes;
     std::map<std::string, JsonValue> deltas;
     std::map<std::string, JsonValue> attributes;
 
@@ -256,34 +257,6 @@ static int host_read(lua_State* L) {
     }
 
     const JsonValue& entry = w_it->second;
-    if (entry.is_object()) {
-        const auto& obj = entry.as_object();
-        auto st_it = obj.find("status");
-        if (st_it != obj.end() && st_it->second.is_string()) {
-            const std::string& st = st_it->second.as_string();
-            if (st == "denied") {
-                lua_pushnil(L);
-                lua_pushstring(L, "denied");
-                return 2;
-            }
-            if (st == "missing") {
-                lua_pushnil(L);
-                lua_pushstring(L, "missing");
-                return 2;
-            }
-            if (st == "ok") {
-                auto v_it = obj.find("value");
-                if (v_it != obj.end()) {
-                    push_json_to_luau(L, v_it->second);
-                } else {
-                    lua_pushnil(L);
-                }
-                lua_pushstring(L, "ok");
-                return 2;
-            }
-        }
-    }
-
     if (entry.is_null()) {
         lua_pushnil(L);
         lua_pushstring(L, "missing");
@@ -295,6 +268,15 @@ static int host_read(lua_State* L) {
     return 2;
 }
 
+static bool is_writable_key(const VmContext& ctx, const std::string& resolved) {
+    for (const auto& pref : ctx.writable_prefixes) {
+        if (!pref.empty() && resolved.compare(0, pref.size(), pref) == 0) {
+            return true;
+        }
+    }
+    return false;
+}
+
 static int host_delta(lua_State* L) {
     VmContext* ctx = get_vm_ctx(L);
     if (!ctx) luaL_error(L, "missing VM context");
@@ -303,6 +285,10 @@ static int host_delta(lua_State* L) {
     const char* raw = luaL_checklstring(L, 1, &len);
     std::string raw_key(raw, len);
     std::string resolved = desugar_key(*ctx, raw_key);
+
+    if (!is_writable_key(*ctx, resolved)) {
+        luaL_error(L, "delta: key '%s' is read-only", resolved.c_str());
+    }
 
     luaL_checkany(L, 2);
     JsonValue val = luau_to_json(L, 2);
@@ -613,6 +599,15 @@ static void configure_vm_context(VmContext& ctx, const JsonObject& req) {
                 ctx.denied_prefixes.push_back(item.as_string());
             }
         }
+    }
+    if (auto it = req.find("writable_prefixes"); it != req.end() && it->second.is_array()) {
+        for (const auto& item : it->second.as_array()) {
+            if (item.is_string()) {
+                ctx.writable_prefixes.push_back(item.as_string());
+            }
+        }
+    } else if (!ctx.speaker_state_prefix.empty()) {
+        ctx.writable_prefixes.push_back(normalize_prefix(ctx.speaker_state_prefix) + "status.");
     }
 }
 

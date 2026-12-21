@@ -11,6 +11,7 @@ import type {
   FieldPieceItem,
   GenerastNode,
   MessageAttachment,
+  ParsedManifest,
 } from './types';
 import { readNodeFileBytes, resolveNodeWasmPath } from './wasmNode';
 
@@ -104,12 +105,14 @@ export interface ResolvedOverwrapMessage {
   characterId?: string;
   speaker?: string;
   icon?: string;
+  picture?: string;
   emotion?: string;
   content: string;
   staging?: string;
   replyTo?: string;
   attachments: MessageAttachment[];
   snapRefs: Record<string, number>;
+  extensions?: string[];
   edited: boolean;
   deleted: boolean;
 }
@@ -182,11 +185,28 @@ export interface ExportMessageTomlInput {
   speaker: string;
   content: string;
   icon?: string;
+  picture?: string;
   emotion?: string;
   replyTo?: string;
   attachments?: MessageAttachment[];
   staging?: string;
   locks?: Record<string, Record<string, string>>;
+  extensions?: string[];
+}
+
+/** Tab entry for `exportSceneTomlSync`. */
+export interface ExportSceneTomlTab {
+  name: string;
+  messages: ExportMessageTomlInput[];
+}
+
+/** Input payload for `exportSceneTomlSync` (`orfevre::emporter`). */
+export interface ExportSceneTomlInput {
+  manifestId: string;
+  name: string;
+  parents: string[];
+  firstMessageTimestamp: number;
+  tabs: ExportSceneTomlTab[];
 }
 
 let wasmReady = false;
@@ -232,6 +252,20 @@ function requireOrfevreSync(): typeof wasmMod {
 /** Evaluates effective `c-auth` permission bits against an 8-bit `postmask`. */
 export function evalCAuthBitsSync(cBits: number, postmask: number): number {
   return requireOrfevreSync().eval_c_auth_bits(cBits & 0b111, postmask & 0xff);
+}
+
+/** Parses a manifest TOML body into a structured {@link ParsedManifest} via `carte::manifest`. */
+export function parseManifestSync(
+  manifestIdRaw: string,
+  body: string,
+  timestamp = 0,
+): ParsedManifest {
+  return requireOrfevreSync().parse_manifest_val(manifestIdRaw, body, timestamp) as ParsedManifest;
+}
+
+/** Serializes a client-facing manifest object into canonical TOML via `carte::manifest`. */
+export function serializeManifestSync(doc: unknown): string {
+  return requireOrfevreSync().serialize_manifest_val(doc);
 }
 
 /** Encodes a JS value into a canonical TOML leaf literal string. */
@@ -342,6 +376,11 @@ export function serializeMessageTomlSync(msg: ExportMessageTomlInput): string {
   return requireOrfevreSync().serialize_message_toml_val(msg);
 }
 
+/** Serializes a single scene's resolved messages into a canonical `[scene]` TOML document. */
+export function exportSceneTomlSync(scene: ExportSceneTomlInput): string {
+  return requireOrfevreSync().export_scene_toml_val(scene);
+}
+
 // ============================================================================
 // Async FFI Wrappers (auto-initialize WASM on demand)
 // ============================================================================
@@ -391,9 +430,10 @@ export async function unflattenToml(
 export async function buildDefaultRoomZip(
   ownerHex: string,
   roomName: string,
+  extensions: string[] = [],
 ): Promise<Uint8Array> {
   const wasm = await getOrfevreWasm();
-  return wasm.build_default_room_zip_bytes(ownerHex, roomName);
+  return wasm.build_default_room_zip_bytes(ownerHex, roomName, extensions);
 }
 
 /** Inspects a room/backup ZIP archive and returns `old_user_id_hex -> dispname`. */

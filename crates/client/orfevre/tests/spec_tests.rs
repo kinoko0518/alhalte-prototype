@@ -322,7 +322,8 @@ fn emporter_build_default_room_zip_and_inspect_and_remap_accounts() {
     use zip::{CompressionMethod, ZipArchive};
 
     let owner = uid(1);
-    let zip_bytes = build_default_room_zip(owner, "卓の部屋").unwrap();
+    let ext_tins = vec!["a".repeat(64), "b".repeat(64)];
+    let zip_bytes = build_default_room_zip(owner, "卓の部屋", &ext_tins).unwrap();
 
     let mut archive = ZipArchive::new(Cursor::new(&zip_bytes)).unwrap();
     let mut names = Vec::new();
@@ -368,7 +369,7 @@ fn emporter_build_default_room_zip_and_inspect_and_remap_accounts() {
         .unwrap();
     assert!(rd_str.contains("卓の部屋"));
     assert!(rd_str.contains("extensions"));
-    assert!(rd_str.contains("coc6"));
+    assert!(rd_str.contains(&"a".repeat(64)));
 
     // Build a room backup ZIP with a non-speaking owner in manifests + a speaking player + a removed user
     let old_owner = uid(0x11);
@@ -633,6 +634,7 @@ fn emporter_exports_standalone_html_and_canonical_message_toml() {
         speaker: "探索者".into(),
         content: "hello".into(),
         icon: None,
+        picture: None,
         emotion: Some("笑顔".into()),
         reply_to: None,
         attachments: vec![carte::MessageAttachment {
@@ -642,6 +644,7 @@ fn emporter_exports_standalone_html_and_canonical_message_toml() {
         }],
         staging: None,
         locks: BTreeMap::new(),
+        extensions: None,
     })
     .unwrap();
     let parsed: toml::Value = toml::from_str(&msg_toml).unwrap();

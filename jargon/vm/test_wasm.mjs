@@ -52,10 +52,10 @@ const aozora = loadOfficial("aozora");
 
   const res2 = jargonDeclare({
     scripts: [cccl],
-    input: ":HP-3\n:SAN-1D6",
+    input: ":HP-3\n:SAN-1D6\n:HP.max-1",
   });
   assert.equal(res2.ok, true, res2.error);
-  assert.deepEqual(res2.keys, ["me.status.HP-current", "me.status.SAN-current"]);
+  assert.deepEqual(res2.keys, ["me.status.HP.value", "me.status.SAN.value", "me.status.HP.max"]);
   console.log("PASS: wasm jargon_declare");
 }
 
@@ -127,19 +127,56 @@ const aozora = loadOfficial("aozora");
   console.log("PASS: wasm secret dice denied vs ok + pepper mixing");
 }
 
-// 4. Test cccl status mutations with me. desugaring & delta propagation
+// 4. Test cccl status mutations with me. desugaring, .value/.max & read-only delta rejection
 {
   const res = jargonExecute({
     scripts: [cccl],
-    input: ":HP-3\n:HP+1",
+    input: ":HP-3\n:HP+1\n:HP.max-2",
     speaker_state_prefix: "0001000200030004",
     world: {
-      "0001000200030004.status.HP-current": 15,
+      "0001000200030004.status.HP.value": 15,
+      "0001000200030004.status.HP.max": 20,
     },
   });
   assert.equal(res.ok, true, res.error);
-  assert.equal(res.deltas["0001000200030004.status.HP-current"], 13);
-  console.log("PASS: wasm cccl me. desugaring & delta propagation");
+  assert.equal(res.deltas["0001000200030004.status.HP.value"], 13);
+  assert.equal(res.deltas["0001000200030004.status.HP.max"], 18);
+
+  // Read-only keys (me.parameter.*, here.*, me.secret.*, no speaker) must throw without mutating deltas
+  for (const [label, key, speaker] of [
+    ["me.parameter.*", "me.parameter.STR", "0001"],
+    ["here.*", "here.bgm", "0001"],
+    ["me.secret.*", "me.secret.pepper", "0001"],
+    ["no speaker", "me.status.HP.value", undefined],
+  ]) {
+    const roScript = {
+      name: "ro_test",
+      code: `
+        return {
+          name = "ro_test",
+          run = function(ast)
+            local ok = pcall(function() delta("${key}", 999) end)
+            assert(not ok, "expected read-only error")
+            local after_val, after_st = read("${key}")
+            attribute("after", tostring(after_val) .. ":" .. tostring(after_st))
+            -- Now call without pcall to verify hard error propagation
+            delta("${key}", 999)
+            return ast
+          end,
+        }
+      `,
+    };
+    const roRes = jargonExecute({
+      scripts: [roScript],
+      input: "test",
+      ...(speaker ? { speaker_state_prefix: speaker } : {}),
+      scene_state_prefix: "0002",
+      world: { "0001.parameter.STR": 60, "0002.bgm": "town" },
+    });
+    assert.equal(roRes.ok, false, `expected read-only failure for ${label}`);
+    assert.match(roRes.error, /read-only/);
+  }
+  console.log("PASS: wasm cccl me.status.value/max & read-only delta rejection");
 }
 
 // 5. Test custom script using require("abcd") / require("generast"), read statuses, coc7, emoklore
@@ -242,7 +279,7 @@ const aozora = loadOfficial("aozora");
     {
       input: ":HP-3\n:HP+1",
       speaker_state_prefix: "0001000200030004",
-      world: { "0001000200030004.status.HP-current": 15 },
+      world: { "0001000200030004.status.HP.value": 15 },
     },
   ];
   const scripts = [coc6, cccl, aozora];

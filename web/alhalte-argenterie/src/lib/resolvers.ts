@@ -9,8 +9,28 @@ import type { CharacterView, TinMeta, UserProfile } from './types';
 
 export type AssetUrlResolver = (tinOrUrl: string) => string;
 
+const TIN_HEX_RE = /^[0-9a-f]{64}$/i;
+
+/** Returns `true` when `val` is a canonical 64-char hex `TinId`. */
+export function isTinHex(val: string | undefined | null): boolean {
+  return Boolean(val && TIN_HEX_RE.test(val.trim()));
+}
+
+/** Returns `true` when `val` is a direct URL (used for external CCFOLIA clipboard icons / data URIs). */
+export function isDirectAssetUrl(val: string | undefined | null): boolean {
+  const raw = val?.trim();
+  if (!raw) return false;
+  return (
+    raw.startsWith('http://') ||
+    raw.startsWith('https://') ||
+    raw.startsWith('/') ||
+    raw.startsWith('data:') ||
+    raw.startsWith('blob:')
+  );
+}
+
 /**
- * Resolves a 64-hex `TinId` or direct URL (`http(s)://`, `/`, `data:`, `blob:`)
+ * Resolves a 64-hex `TinId` (canonical) or direct URL (CCFOLIA clipboard external icon / data URI)
  * into a browser-loadable URL.
  */
 export function resolveAssetUrl(
@@ -20,13 +40,7 @@ export function resolveAssetUrl(
 ): string {
   const raw = tinOrUrl?.trim();
   if (!raw) return '';
-  if (
-    raw.startsWith('http://') ||
-    raw.startsWith('https://') ||
-    raw.startsWith('/') ||
-    raw.startsWith('data:') ||
-    raw.startsWith('blob:')
-  ) {
+  if (isDirectAssetUrl(raw)) {
     return raw;
   }
   if (customResolver) return customResolver(raw);
@@ -63,16 +77,6 @@ export function resolveCharacterPictureUrl(
     const matched = char?.emotions?.find((e) => e.label === trimmedEmotion);
     if (matched?.icon) {
       return resolveAssetUrl(matched.icon, api, customResolver);
-    }
-    if (
-      /^[0-9a-f]{64}$/i.test(trimmedEmotion) ||
-      trimmedEmotion.startsWith('http://') ||
-      trimmedEmotion.startsWith('https://') ||
-      trimmedEmotion.startsWith('/') ||
-      trimmedEmotion.startsWith('data:') ||
-      trimmedEmotion.startsWith('blob:')
-    ) {
-      return resolveAssetUrl(trimmedEmotion, api, customResolver);
     }
   }
   if (!char) return '';

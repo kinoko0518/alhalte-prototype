@@ -41,11 +41,16 @@ async fn handle_cellar_store(
 ) -> ApiResult<Response> {
     let session = require_session(&state, &headers)?;
     let meta_str = decode_base64_utf8_header(&headers, "x-alhalte-meta", "X-Alhalte-Meta", None)?;
-    let limit = state.cellar().config().bindable_bytes_limit();
-    let res = state
-        .cellar()
-        .store_with_meta(session.user_id, &body, &meta_str)
-        .map_err(|e| MaitreDError::from_cellar_store(e, body.len(), limit))?;
+    let user_id = session.user_id;
+    let res = tokio::task::spawn_blocking(move || {
+        let limit = state.cellar().config().bindable_bytes_limit();
+        state
+            .cellar()
+            .store_with_meta(user_id, &body, &meta_str)
+            .map_err(|e| MaitreDError::from_cellar_store(e, body.len(), limit))
+    })
+    .await
+    .map_err(|e| MaitreDError::Internal(format!("cellar store task failed: {e}")))??;
     toml_response(StatusCode::OK, &res)
 }
 
@@ -128,13 +133,18 @@ async fn handle_cellar_download(
     }
 
     let tin_id: TinId = parse_hex_id(&hex, "tin_id")?;
-    let bytes = state.cellar().download(tin_id)?;
-
-    let meta_opt = state
-        .cellar()
-        .lookup_meta(tin_id, session.as_ref().map(|s| s.user_id))
-        .ok()
-        .flatten();
+    let viewer_uid = session.as_ref().map(|s| s.user_id);
+    let (bytes, meta_opt) = tokio::task::spawn_blocking(move || -> Result<_, MaitreDError> {
+        let bytes = state.cellar().download(tin_id)?;
+        let meta_opt = state
+            .cellar()
+            .lookup_meta(tin_id, viewer_uid)
+            .ok()
+            .flatten();
+        Ok((bytes, meta_opt))
+    })
+    .await
+    .map_err(|e| MaitreDError::Internal(format!("cellar download task failed: {e}")))??;
     let (meta_filename, meta_mime) = meta_opt
         .as_deref()
         .map(extract_meta_filename_and_mime)

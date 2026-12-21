@@ -638,7 +638,7 @@ pub fn export_standalone_html(req: &StandaloneHtmlExportRequest) -> String {
     )
 }
 
-/// Input payload for [`serialize_message_toml`].
+/// Input payload for [`serialize_message_toml`] and [`export_scene_toml`].
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ExportMessageTomlInput {
     /// 24-hex message head.
@@ -657,6 +657,9 @@ pub struct ExportMessageTomlInput {
     /// Optional locked icon.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub icon: Option<String>,
+    /// Optional locked standing picture.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub picture: Option<String>,
     /// Optional emotion tag.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub emotion: Option<String>,
@@ -672,6 +675,36 @@ pub struct ExportMessageTomlInput {
     /// Optional state locks.
     #[serde(default)]
     pub locks: BTreeMap<String, BTreeMap<String, String>>,
+    /// Optional locked Jargon extension `TinId`s.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub extensions: Option<Vec<String>>,
+}
+
+/// Tab entry for single-scene TOML export ([`export_scene_toml`]).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ExportSceneTomlTab {
+    /// Tab display label.
+    pub name: String,
+    /// Ordered non-deleted messages in this tab.
+    pub messages: Vec<ExportMessageTomlInput>,
+}
+
+/// Scene input payload for [`export_scene_toml`].
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ExportSceneTomlInput {
+    /// 8-hex scene manifest ID.
+    #[serde(rename = "manifestId")]
+    pub manifest_id: String,
+    /// Scene display name.
+    pub name: String,
+    /// Parent 8-hex scene manifest IDs.
+    #[serde(default)]
+    pub parents: Vec<String>,
+    /// Earliest message timestamp across exported tabs (0 if empty).
+    #[serde(default, rename = "firstMessageTimestamp")]
+    pub first_message_timestamp: i64,
+    /// Exported tabs (local + readable global tabs).
+    pub tabs: Vec<ExportSceneTomlTab>,
 }
 
 #[derive(Serialize)]
@@ -690,6 +723,8 @@ struct SingleMessageTomlBody<'a> {
     #[serde(skip_serializing_if = "Option::is_none")]
     icon: Option<&'a str>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    picture: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     emotion: Option<&'a str>,
     #[serde(skip_serializing_if = "Option::is_none")]
     reply_to: Option<&'a str>,
@@ -697,32 +732,81 @@ struct SingleMessageTomlBody<'a> {
     attachments: &'a Vec<MessageAttachment>,
     #[serde(skip_serializing_if = "Option::is_none")]
     staging: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    extensions: Option<&'a Vec<String>>,
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     lock: &'a BTreeMap<String, BTreeMap<String, String>>,
 }
 
-/// Serializes a single resolved message into a canonical `[message]` TOML block.
-pub fn serialize_message_toml(msg: &ExportMessageTomlInput) -> Result<String, OrfevreError> {
+fn to_message_toml_body<'a>(msg: &'a ExportMessageTomlInput) -> SingleMessageTomlBody<'a> {
     const ZERO_UID: &str = "00000000000000000000000000000000";
     let uid = if msg.user_id.trim().is_empty() {
         ZERO_UID
     } else {
         msg.user_id.trim()
     };
+    SingleMessageTomlBody {
+        head: &msg.head,
+        timestamp: msg.timestamp,
+        entropy: &msg.entropy,
+        user_id: uid,
+        speaker: &msg.speaker,
+        content: &msg.content,
+        icon: msg.icon.as_deref(),
+        picture: msg.picture.as_deref(),
+        emotion: msg.emotion.as_deref().filter(|s| !s.is_empty()),
+        reply_to: msg.reply_to.as_deref().filter(|s| !s.is_empty()),
+        attachments: &msg.attachments,
+        staging: msg.staging.as_deref().filter(|s| !s.is_empty()),
+        extensions: msg.extensions.as_ref(),
+        lock: &msg.locks,
+    }
+}
+
+/// Serializes a single resolved message into a canonical `[message]` TOML block.
+pub fn serialize_message_toml(msg: &ExportMessageTomlInput) -> Result<String, OrfevreError> {
     let doc = SingleMessageTomlDoc {
-        message: SingleMessageTomlBody {
-            head: &msg.head,
-            timestamp: msg.timestamp,
-            entropy: &msg.entropy,
-            user_id: uid,
-            speaker: &msg.speaker,
-            content: &msg.content,
-            icon: msg.icon.as_deref(),
-            emotion: msg.emotion.as_deref().filter(|s| !s.is_empty()),
-            reply_to: msg.reply_to.as_deref().filter(|s| !s.is_empty()),
-            attachments: &msg.attachments,
-            staging: msg.staging.as_deref().filter(|s| !s.is_empty()),
-            lock: &msg.locks,
+        message: to_message_toml_body(msg),
+    };
+    Ok(toml::to_string(&doc)?)
+}
+
+#[derive(Serialize)]
+struct SceneTomlDoc<'a> {
+    scene: SceneTomlBody<'a>,
+}
+
+#[derive(Serialize)]
+struct SceneTomlBody<'a> {
+    manifest_id: &'a str,
+    name: &'a str,
+    parents: &'a Vec<String>,
+    first_message_timestamp: i64,
+    tabs: Vec<SceneTomlTabBody<'a>>,
+}
+
+#[derive(Serialize)]
+struct SceneTomlTabBody<'a> {
+    name: &'a str,
+    messages: Vec<SingleMessageTomlBody<'a>>,
+}
+
+/// Serializes a single scene's resolved messages into a canonical `[scene]` TOML document.
+pub fn export_scene_toml(scene: &ExportSceneTomlInput) -> Result<String, OrfevreError> {
+    let doc = SceneTomlDoc {
+        scene: SceneTomlBody {
+            manifest_id: &scene.manifest_id,
+            name: &scene.name,
+            parents: &scene.parents,
+            first_message_timestamp: scene.first_message_timestamp,
+            tabs: scene
+                .tabs
+                .iter()
+                .map(|tab| SceneTomlTabBody {
+                    name: &tab.name,
+                    messages: tab.messages.iter().map(to_message_toml_body).collect(),
+                })
+                .collect(),
         },
     };
     Ok(toml::to_string(&doc)?)

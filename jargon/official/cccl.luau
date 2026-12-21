@@ -224,6 +224,14 @@ local function parse_generic_dice_line(line)
 	}
 end
 
+local function status_state_key(key)
+	local max_base = string.match(key, "^(.+)%.max$")
+	if max_base ~= nil and max_base ~= "" then
+		return "me.status." .. max_base .. ".max"
+	end
+	return "me.status." .. key .. ".value"
+end
+
 function cccl.declare(input)
 	local text = if type(input) == "string" then input else generast.to_plain_text(input)
 	local keys = {}
@@ -236,18 +244,19 @@ function cccl.declare(input)
 	end
 	local function add_refs(ast)
 		for _, ref in ipairs(abcd.refs(ast)) do
-			local max_base = string.match(ref, "^(.+)[%.%-]max$")
+			local max_base = string.match(ref, "^(.+)%.max$")
 			if max_base ~= nil and max_base ~= "" then
-				add_key("me.status." .. max_base .. "-max")
+				add_key("me.status." .. max_base .. ".max")
+			else
+				add_key("me.status." .. ref .. ".value")
+				add_key("me.parameter." .. ref)
 			end
-			add_key("me.status." .. ref .. "-current")
-			add_key("me.parameter." .. ref)
 		end
 	end
 	for _, line in ipairs(split_lines(text)) do
 		local st = parse_status_line(line)
 		if st ~= nil then
-			add_key("me.status." .. st.key .. "-current")
+			add_key(status_state_key(st.key))
 			add_refs(st.ast)
 		else
 			local dice = parse_generic_dice_line(line)
@@ -299,7 +308,7 @@ function cccl.run(ast, ctx)
 						fn_attribute("staging.diceroll", "diceroll")
 					end
 
-					local state_key = "me.status." .. status_cmd.key .. "-current"
+					local state_key = status_state_key(status_cmd.key)
 					local cur_val, cur_status = nil, "missing"
 					if type(fn_read) == "function" then
 						cur_val, cur_status = fn_read(state_key)

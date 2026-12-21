@@ -700,20 +700,16 @@ pub fn parse_character_profile(
     let chat_palette = entries
         .get("chatPalette")
         .and_then(|raw| parse_toml_leaf(raw).ok())
-        .map(|val| match val {
-            toml::Value::Array(arr) => arr
-                .into_iter()
-                .filter_map(|v| match v {
-                    toml::Value::String(s) if !s.is_empty() => Some(s),
-                    _ => None,
-                })
-                .collect(),
-            toml::Value::String(s) if !s.is_empty() => s
-                .lines()
-                .map(str::to_string)
-                .filter(|l| !l.is_empty())
-                .collect(),
-            _ => Vec::new(),
+        .and_then(|val| match val {
+            toml::Value::Array(arr) => Some(
+                arr.into_iter()
+                    .filter_map(|v| match v {
+                        toml::Value::String(s) if !s.is_empty() => Some(s),
+                        _ => None,
+                    })
+                    .collect(),
+            ),
+            _ => None,
         })
         .unwrap_or_default();
 
@@ -733,11 +729,6 @@ pub fn parse_character_profile(
                             .get("icon")
                             .and_then(toml::Value::as_str)
                             .filter(|s| !s.is_empty())
-                            .or_else(|| {
-                                tbl.get("picture")
-                                    .and_then(toml::Value::as_str)
-                                    .filter(|s| !s.is_empty())
-                            })
                             .map(str::to_string);
                         Some(CharacterEmotionEntry { label, icon })
                     })

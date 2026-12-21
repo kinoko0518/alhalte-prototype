@@ -1,7 +1,7 @@
 /* tslint:disable */
 /* eslint-disable */
 export const memory: WebAssembly.Memory;
-export const build_default_room_zip_bytes: (a: number, b: number, c: number, d: number) => [number, number, number, number];
+export const build_default_room_zip_bytes: (a: number, b: number, c: number, d: number, e: any) => [number, number, number, number];
 export const build_metro_graph_json: (a: number, b: number) => [number, number, number, number];
 export const build_tabletop_replace_diff_val: (a: any, b: any) => [number, number, number];
 export const build_world_from_locks_val: (a: any, b: any, c: any) => [number, number, number];
@@ -9,11 +9,13 @@ export const convert_ccfolia_character_json: (a: number, b: number) => [number, 
 export const decode_toml_leaf: (a: number, b: number) => [number, number, number];
 export const encode_toml_leaf: (a: any) => [number, number, number, number];
 export const eval_c_auth_bits: (a: number, b: number) => number;
+export const export_scene_toml_val: (a: any) => [number, number, number, number];
 export const export_standalone_html_val: (a: any) => [number, number, number, number];
 export const flatten_toml_json: (a: number, b: number) => [number, number, number, number];
 export const inspect_room_zip_accounts_json: (a: number, b: number) => [number, number, number, number];
 export const parse_character_profile_val: (a: any, b: number, c: number) => [number, number, number];
 export const parse_character_status_val: (a: any) => [number, number, number];
+export const parse_manifest_val: (a: number, b: number, c: number, d: number, e: number) => [number, number, number];
 export const parse_room_meta_val: (a: number, b: number) => [number, number, number];
 export const parse_tabletop_val: (a: any) => [number, number, number];
 export const remap_room_zip_accounts_bytes: (a: number, b: number, c: number, d: number, e: number, f: number) => [number, number, number, number];
@@ -21,6 +23,7 @@ export const render_generast_html: (a: number, b: number) => [number, number, nu
 export const render_generast_nodes_val: (a: any) => [number, number, number, number];
 export const resolve_character_status_snapshot_keys_val: (a: any, b: number, c: number, d: any) => [number, number, number];
 export const resolve_overwrap_timeline_val: (a: any, b: any, c: number) => [number, number, number];
+export const serialize_manifest_val: (a: any) => [number, number, number, number];
 export const serialize_message_toml_val: (a: any) => [number, number, number, number];
 export const serialize_room_meta_val: (a: any) => [number, number, number, number];
 export const unflatten_toml_json: (a: number, b: number) => [number, number, number, number];

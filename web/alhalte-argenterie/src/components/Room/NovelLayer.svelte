@@ -2,10 +2,9 @@
   import { IconButton } from 'noph-ui';
   import { Icon } from 'noph-ui/icons';
   import type { AlhalteApi } from '../../lib/api';
-  import { resolveCharacterPictureUrl } from '../../lib/resolvers';
-  import { getScenePieceCharacterIds } from '../../lib/roomParsers';
+  import { resolveAssetUrl as resolveAssetUrlCanonical } from '../../lib/resolvers';
   import type { RoomStore } from '../../lib/roomStore.svelte';
-  import type { CharacterView, ChatMessage } from '../../lib/types';
+  import type { ChatMessage } from '../../lib/types';
   import MessageBody from './MessageBody.svelte';
 
   interface Props {
@@ -31,29 +30,12 @@
     return undefined;
   });
 
-  const sceneCharSet = $derived(new Set(getScenePieceCharacterIds(store.activeScene)));
-
-  const speakerCharacter = $derived.by<CharacterView | undefined>(() => {
-    if (!latestMessage) return undefined;
-    if (latestMessage.characterId) {
-      const byId = store.characters.find((c) => c.manifestId === latestMessage.characterId);
-      if (byId) return byId;
-    }
-    const inScene = store.characters.find(
-      (c) => sceneCharSet.has(c.manifestId) && c.name === latestMessage.speaker,
-    );
-    return inScene ?? store.characters.find((c) => c.name === latestMessage.speaker);
-  });
-
-  const standingPictureUrl = $derived.by<string>(() => {
-    if (!latestMessage) return '';
-    return resolveCharacterPictureUrl(
-      speakerCharacter,
-      latestMessage.emotion,
-      api,
-      resolveAssetUrl,
-    );
-  });
+  // Always read standing picture locked into the message at send time
+  const standingPictureUrl = $derived<string>(
+    latestMessage?.picture
+      ? resolveAssetUrlCanonical(latestMessage.picture, api, resolveAssetUrl)
+      : '',
+  );
 
   const isVisible = $derived(
     Boolean(latestMessage) && latestMessage?.head !== dismissedHead,
@@ -95,7 +77,7 @@
         >
           <div class="novel-header">
             <span class="novel-speaker-badge">
-              {latestMessage.speaker || '匿名'}
+              {latestMessage.speaker || 'Anonymous'}
               {#if latestMessage.emotion}
                 <span class="novel-emotion-tag">({latestMessage.emotion})</span>
               {/if}

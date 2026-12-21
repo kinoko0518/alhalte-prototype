@@ -1,4 +1,5 @@
 import type { AlhalteApi } from './api';
+import { serializeTinMeta } from './resolvers';
 import type { GenerastNode } from './types';
 import { resolveNodeWasmPath } from './wasmNode';
 
@@ -8,7 +9,7 @@ export interface JargonScript {
   code: string;
 }
 
-/** Supported official Jargon preset identifiers (metadata is self-introduced by each `.luau` file). */
+/** Official Jargon catalog identifiers bundled under `/jargon/official/<id>.luau`. */
 export const OFFICIAL_JARGON_IDS = [
   'frozen_roll',
   'coc6',
@@ -19,26 +20,12 @@ export const OFFICIAL_JARGON_IDS = [
 ] as const;
 export type OfficialJargonId = (typeof OFFICIAL_JARGON_IDS)[number];
 
-/** Returns true when `entry` is a built-in official Jargon preset identifier. */
-export function isOfficialJargonId(entry: string): entry is OfficialJargonId {
-  return (OFFICIAL_JARGON_IDS as readonly string[]).includes(entry);
-}
-
-/** URL entry for an official Jargon script bundled under `/jargon/official/`. */
-export interface OfficialJargonPreset {
-  id: OfficialJargonId;
-  name: string;
-  url: string;
-}
-
-/** Official Jargon preset URL registry matching `jargon/official/*.luau`. */
-export const OFFICIAL_JARGON_PRESETS: Record<OfficialJargonId, OfficialJargonPreset> =
-  Object.fromEntries(
-    OFFICIAL_JARGON_IDS.map((id) => [
-      id,
-      { id, name: id, url: `/jargon/official/${id}.luau` },
-    ]),
-  ) as Record<OfficialJargonId, OfficialJargonPreset>;
+/** Default official Jargon presets uploaded to `cellar` when creating a new room. */
+export const DEFAULT_OFFICIAL_JARGON_IDS: readonly OfficialJargonId[] = [
+  'coc6',
+  'cccl',
+  'aozora',
+];
 
 export interface JargonDeclareOptions {
   speaker_state_prefix?: string;
@@ -55,6 +42,7 @@ export interface JargonExecuteInput {
   world?: Record<string, unknown>;
   denied_keys?: string[];
   denied_prefixes?: string[];
+  writable_prefixes?: string[];
   step_limit?: number;
 }
 
@@ -81,16 +69,17 @@ interface EmscriptenJargonModule {
   _free: (ptr: number) => void;
   _jargon_declare: (reqPtr: number) => number;
   _jargon_execute: (reqPtr: number) => number;
-  _jargon_execute_batch?: (reqPtr: number) => number;
-  _jargon_inspect?: (reqPtr: number) => number;
+  _jargon_execute_batch: (reqPtr: number) => number;
+  _jargon_inspect: (reqPtr: number) => number;
   lengthBytesUTF8: (str: string) => number;
   stringToUTF8: (str: string, outPtr: number, maxBytesToWrite: number) => void;
   UTF8ToString: (ptr: number) => string;
 }
 
 let jargonModulePromise: Promise<EmscriptenJargonModule> | null = null;
-const officialCache = new Map<OfficialJargonId, JargonScript>();
-const cellarCache = new Map<string, JargonScript>();
+const officialSourceCache = new Map<OfficialJargonId, string>();
+const officialTinCache = new Map<OfficialJargonId, string>();
+const cellarScriptCache = new Map<string, JargonScript>();
 const metaCache = new Map<string, JargonScriptMeta>();
 
 async function getJargonModule(): Promise<EmscriptenJargonModule> {
@@ -208,23 +197,6 @@ export async function executeJargonBatch(
     }));
   }
   const mod = await getJargonModule();
-  if (typeof mod._jargon_execute_batch !== 'function') {
-    const out: JargonExecuteOutput[] = [];
-    for (const item of items) {
-      try {
-        out.push(await executeJargon(scripts, item));
-      } catch (err) {
-        out.push({
-          ok: false,
-          ast: [{ type: 'Text', text: item.input ?? '' }],
-          deltas: {},
-          attributes: {},
-          error: err instanceof Error ? err.message : String(err),
-        });
-      }
-    }
-    return out;
-  }
   const res = callWasmFn<{
     ok: boolean;
     results?: Array<Partial<JargonExecuteOutput>>;
@@ -256,58 +228,108 @@ export async function executeJargonBatch(
   });
 }
 
-/** Loads an official Jargon preset from `/jargon/official/<id>.luau` with caching. */
-export async function loadOfficialJargon(
-  preset: OfficialJargonId,
+/** Fetches the bundled `.luau` source of an official Jargon catalog entry with caching. */
+export async function fetchOfficialJargonSource(
+  id: OfficialJargonId,
   fetchImpl: typeof fetch = globalThis.fetch,
-): Promise<JargonScript> {
-  const cached = officialCache.get(preset);
-  if (cached) return cached;
+): Promise<string> {
+  const cached = officialSourceCache.get(id);
+  if (cached !== undefined) return cached;
 
-  const info = OFFICIAL_JARGON_PRESETS[preset];
-  if (!info) {
-    throw new Error(`Unknown official Jargon preset: ${preset}`);
-  }
-  const res = await fetchImpl(info.url, { credentials: 'include' });
+  const res = await fetchImpl(`/jargon/official/${id}.luau`, { credentials: 'include' });
   if (!res.ok) {
-    throw new Error(`Failed to fetch official Jargon '${preset}' (${res.status})`);
+    throw new Error(`Failed to fetch official Jargon '${id}' (${res.status})`);
   }
   const code = await res.text();
-  const script: JargonScript = { name: info.name, code };
-  officialCache.set(preset, script);
-  return script;
-}
-
-/** Loads a custom Jargon script stored as a `cellar` tin with caching. */
-export async function loadCellarJargon(
-  tinId: string,
-  api: AlhalteApi,
-  name?: string,
-): Promise<JargonScript> {
-  const cached = cellarCache.get(tinId);
-  if (cached) return cached;
-
-  const bytes = await api.download(tinId);
-  const code = new TextDecoder().decode(bytes);
-  const script: JargonScript = { name: name ?? `tin_${tinId.slice(0, 8)}`, code };
-  cellarCache.set(tinId, script);
-  return script;
+  officialSourceCache.set(id, code);
+  return code;
 }
 
 /**
- * Loads a single Jargon entry from a unified pipeline list:
- * official preset IDs (e.g. `coc6`) and cellar `tin_id` strings are resolved
- * identically in list order without special priority.
+ * Ensures an official Jargon catalog script is stored in `cellar` and returns its canonical
+ * BLAKE3 `tin_id` (populating the local `cellarScriptCache` immediately).
  */
-export async function loadJargonEntry(
-  entry: string,
-  api: AlhalteApi,
+export async function ensureOfficialJargonTin(
+  id: OfficialJargonId,
+  api: Pick<AlhalteApi, 'store'>,
   fetchImpl: typeof fetch = globalThis.fetch,
+): Promise<string> {
+  const cachedTin = officialTinCache.get(id);
+  if (cachedTin) return cachedTin;
+
+  const code = await fetchOfficialJargonSource(id, fetchImpl);
+  const bytes = new TextEncoder().encode(code);
+  const meta = serializeTinMeta({
+    filename: `${id}.luau`,
+    mimetype: 'text/x-luau',
+  });
+  const stored = await api.store(bytes, meta);
+  const tinId = stored.tin_id.toLowerCase();
+  officialTinCache.set(id, tinId);
+  cellarScriptCache.set(tinId, { name: id, code });
+  return tinId;
+}
+
+/**
+ * Stores all default official Jargon scripts (`coc6`, `cccl`, `aozora`) in `cellar`
+ * and returns their canonical `tin_id` array for new rooms.
+ */
+export async function resolveDefaultJargonTins(
+  api: Pick<AlhalteApi, 'store'>,
+  fetchImpl: typeof fetch = globalThis.fetch,
+): Promise<string[]> {
+  return Promise.all(
+    DEFAULT_OFFICIAL_JARGON_IDS.map((id) => ensureOfficialJargonTin(id, api, fetchImpl)),
+  );
+}
+
+/**
+ * Ensures all bundled official Jargon scripts are stored in `cellar` so rooms imported
+ * from another instance can resolve their official `tin_id` references cleanly.
+ */
+export async function ensureAllOfficialJargonTins(
+  api: Pick<AlhalteApi, 'store'>,
+  fetchImpl: typeof fetch = globalThis.fetch,
+): Promise<Record<OfficialJargonId, string>> {
+  const entries = await Promise.all(
+    OFFICIAL_JARGON_IDS.map(async (id) => [id, await ensureOfficialJargonTin(id, api, fetchImpl)] as const),
+  );
+  return Object.fromEntries(entries) as Record<OfficialJargonId, string>;
+}
+
+/** Loads a Jargon script from `cellar` by its canonical 64-hex `tin_id` with caching. */
+export async function loadCellarJargon(
+  tinId: string,
+  api: Pick<AlhalteApi, 'download'>,
+  name?: string,
 ): Promise<JargonScript> {
-  if (isOfficialJargonId(entry)) {
-    return loadOfficialJargon(entry, fetchImpl);
+  const normTin = tinId.trim().toLowerCase();
+  const cached = cellarScriptCache.get(normTin);
+  if (cached) return cached;
+
+  const bytes = await api.download(normTin);
+  const code = new TextDecoder().decode(bytes);
+  const script: JargonScript = { name: name ?? `tin_${normTin.slice(0, 8)}`, code };
+  cellarScriptCache.set(normTin, script);
+  return script;
+}
+
+/** Loads an ordered list of Jargon `tin_id`s from `cellar` (skipping unavailable tins). */
+export async function loadJargonPipeline(
+  tinIds: readonly string[],
+  api: Pick<AlhalteApi, 'download'>,
+): Promise<JargonScript[]> {
+  const out: JargonScript[] = [];
+  for (const tinId of tinIds) {
+    const clean = tinId.trim().toLowerCase();
+    if (!clean) continue;
+    try {
+      out.push(await loadCellarJargon(clean, api));
+    } catch {
+      // Ignore unavailable cellar tin
+    }
   }
-  return loadCellarJargon(entry, api);
+  return out;
 }
 
 /** Converts a raw `<svg ...>...</svg>` string into a `data:image/svg+xml` URL for `<img>`. */
@@ -330,9 +352,6 @@ export async function inspectJargon(
   if (scripts.length === 0) return [];
   const normalized = normalizeScripts(scripts);
   const mod = await getJargonModule();
-  if (typeof mod._jargon_inspect !== 'function') {
-    return normalized.map((s) => ({ name: s.name }));
-  }
   const res = callWasmFn<{
     ok: boolean;
     scripts?: Array<{ name?: string; label?: string; description?: string; icon?: string }>;
@@ -373,24 +392,26 @@ async function inspectCachedJargon(
   return resolved;
 }
 
-/** Loads and inspects an official Jargon preset's self-introduced metadata with caching. */
-export function inspectOfficialJargon(
-  preset: OfficialJargonId,
+/** Inspects a bundled official Jargon catalog entry (for the Room Settings "Add official" menu). */
+export function inspectOfficialCatalogJargon(
+  id: OfficialJargonId,
   fetchImpl: typeof fetch = globalThis.fetch,
 ): Promise<JargonScriptMeta> {
-  return inspectCachedJargon(`official:${preset}`, preset, () =>
-    loadOfficialJargon(preset, fetchImpl),
-  );
+  return inspectCachedJargon(`catalog:${id}`, id, async () => ({
+    name: id,
+    code: await fetchOfficialJargonSource(id, fetchImpl),
+  }));
 }
 
-/** Loads and inspects a custom Cellar Jargon script's self-introduced metadata with caching. */
+/** Loads and inspects a `cellar`-stored Jargon script's self-introduced metadata with caching. */
 export function inspectCellarJargon(
   tinId: string,
-  api: AlhalteApi,
+  api: Pick<AlhalteApi, 'download'>,
   fallbackName?: string,
 ): Promise<JargonScriptMeta> {
-  const name = fallbackName ?? `tin_${tinId.slice(0, 8)}`;
-  return inspectCachedJargon(`cellar:${tinId}`, name, () =>
-    loadCellarJargon(tinId, api, fallbackName),
+  const normTin = tinId.trim().toLowerCase();
+  const name = fallbackName ?? `tin_${normTin.slice(0, 8)}`;
+  return inspectCachedJargon(`cellar:${normTin}`, name, () =>
+    loadCellarJargon(normTin, api, fallbackName),
   );
 }

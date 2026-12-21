@@ -21,6 +21,7 @@
     removeRecentRoom,
     type RecentRoomEntry,
   } from "../../lib/localCache";
+  import { resolveDefaultJargonTins } from "../../lib/jargon";
   import { buildDefaultRoomZip } from "../../lib/orfevre";
   import {
     parseRoomMeta,
@@ -253,7 +254,12 @@
     const title = newRoomName.trim() || "新しい部屋";
     const roomMeta = serializeRoomMeta({ name: title });
     try {
-      const zipBytes = await buildDefaultRoomZip(currentUser.user_id, title);
+      const defaultJargonTins = await resolveDefaultJargonTins(api);
+      const zipBytes = await buildDefaultRoomZip(
+        currentUser.user_id,
+        title,
+        defaultJargonTins,
+      );
       const res = await api.importRoom(zipBytes, roomMeta);
       createDialogOpen = false;
       navigateToRoom(res.room_id);

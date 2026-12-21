@@ -58,14 +58,19 @@ async fn handle_requirement(State(state): State<MaitreD>) -> ApiResult<Response>
 
 async fn handle_register(State(state): State<MaitreD>, body: Bytes) -> ApiResult<Response> {
     let req: RegisterRequest = parse_toml_body(&body)?;
-    let res = state.register_account(req)?;
+    let res = tokio::task::spawn_blocking(move || state.register_account(req))
+        .await
+        .map_err(|e| MaitreDError::Internal(format!("register task failed: {e}")))??;
     toml_response(StatusCode::CREATED, &res)
 }
 
 async fn handle_auth(State(state): State<MaitreD>, body: Bytes) -> ApiResult<Response> {
     let req: AuthRequest = parse_toml_body(&body)?;
-    let res = state.authenticate(req)?;
-    let cookie = build_session_cookie(res.session_id, state.config().restaurant.secure_cookie);
+    let secure_cookie = state.config().restaurant.secure_cookie;
+    let res = tokio::task::spawn_blocking(move || state.authenticate(req))
+        .await
+        .map_err(|e| MaitreDError::Internal(format!("auth task failed: {e}")))??;
+    let cookie = build_session_cookie(res.session_id, secure_cookie);
     let resp = toml_response(StatusCode::OK, &res)?;
     attach_cookie(resp, &cookie)
 }
@@ -83,7 +88,9 @@ async fn handle_update_account(
 ) -> ApiResult<Response> {
     let session = require_session(&state, &headers)?;
     let req: UpdateAccountRequest = parse_toml_body(&body)?;
-    let res = state.update_account(&session, req)?;
+    let res = tokio::task::spawn_blocking(move || state.update_account(&session, req))
+        .await
+        .map_err(|e| MaitreDError::Internal(format!("update_account task failed: {e}")))??;
     toml_response(StatusCode::OK, &res)
 }
 
@@ -133,7 +140,11 @@ async fn handle_import_room(
         "X-Alhalte-Room-Meta",
         Some(MAX_ROOM_META_BYTES),
     )?;
-    let room_id = state.import_room(session.user_id, &room_meta, &body)?;
+    let user_id = session.user_id;
+    let room_id =
+        tokio::task::spawn_blocking(move || state.import_room(user_id, &room_meta, &body))
+            .await
+            .map_err(|e| MaitreDError::Internal(format!("import_room task failed: {e}")))??;
     toml_response(StatusCode::CREATED, &NewRoomResponse { room_id })
 }
 

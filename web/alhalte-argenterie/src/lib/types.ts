@@ -275,6 +275,8 @@ export interface ChatMessage {
   speaker: string;
   /** Icon tin/URL locked at send time (`''` means explicitly no icon at send time). */
   icon?: string;
+  /** Standing picture tin/URL locked at send time for NovelLayer. */
+  picture?: string;
   emotion?: string;
   content: string;
   /** Jargon-evaluated `Generast` AST nodes (shared by live view & HTML export). */
@@ -282,6 +284,8 @@ export interface ChatMessage {
   renderedHtml: string;
   /** Resolved state lock snapshots keyed by 64-bit state address hex. */
   locks?: Record<string, Record<string, string>>;
+  /** Jargon extension `TinId` pipeline locked at send time. */
+  extensions?: string[];
   staging?: string;
   replyTo?: string;
   attachments: MessageAttachment[];

@@ -4,7 +4,7 @@
 /**
  * Builds an uncompressed (`Stored`) default room ZIP ready for `POST /maitre-d/import-room`.
  */
-export function build_default_room_zip_bytes(owner_hex: string, room_name: string): Uint8Array;
+export function build_default_room_zip_bytes(owner_hex: string, room_name: string, extensions_val: any): Uint8Array;
 
 /**
  * Computes a `MetroGraph` from a JSON array of [`SceneInput`]s and returns it as JSON.
@@ -42,6 +42,11 @@ export function encode_toml_leaf(val: any): string;
 export function eval_c_auth_bits(c_bits: number, postmask: number): number;
 
 /**
+ * Serializes a single scene's resolved messages into a canonical `[scene]` TOML document.
+ */
+export function export_scene_toml_val(scene_val: any): string;
+
+/**
  * Renders a standalone Argenterie-styled HTML log document.
  */
 export function export_standalone_html_val(req_val: any): string;
@@ -65,6 +70,11 @@ export function parse_character_profile_val(entries_val: any, fallback_name: str
  * Parses canonical `argenterie.character.status` KV entries.
  */
 export function parse_character_status_val(entries_val: any): any;
+
+/**
+ * Parses a manifest TOML body into a structured client-facing `ParsedManifestView` via `carte::manifest`.
+ */
+export function parse_manifest_val(manifest_id_raw: string, body: string, timestamp: number): any;
 
 /**
  * Parses canonical `room_meta` TOML into `{ name, thumbnail? }`.
@@ -104,6 +114,11 @@ export function resolve_character_status_snapshot_keys_val(declared_keys_val: an
 export function resolve_overwrap_timeline_val(raw_items_val: any, channel_owner_ids_val: any, is_room_owner: boolean): any;
 
 /**
+ * Serializes a client-facing manifest object into canonical TOML via `carte::manifest`.
+ */
+export function serialize_manifest_val(manifest_val: any): string;
+
+/**
  * Serializes a single resolved message into a canonical `[message]` TOML block.
  */
 export function serialize_message_toml_val(msg_val: any): string;
@@ -122,7 +137,7 @@ export type InitInput = RequestInfo | URL | Response | BufferSource | WebAssembl
 
 export interface InitOutput {
     readonly memory: WebAssembly.Memory;
-    readonly build_default_room_zip_bytes: (a: number, b: number, c: number, d: number) => [number, number, number, number];
+    readonly build_default_room_zip_bytes: (a: number, b: number, c: number, d: number, e: any) => [number, number, number, number];
     readonly build_metro_graph_json: (a: number, b: number) => [number, number, number, number];
     readonly build_tabletop_replace_diff_val: (a: any, b: any) => [number, number, number];
     readonly build_world_from_locks_val: (a: any, b: any, c: any) => [number, number, number];
@@ -130,11 +145,13 @@ export interface InitOutput {
     readonly decode_toml_leaf: (a: number, b: number) => [number, number, number];
     readonly encode_toml_leaf: (a: any) => [number, number, number, number];
     readonly eval_c_auth_bits: (a: number, b: number) => number;
+    readonly export_scene_toml_val: (a: any) => [number, number, number, number];
     readonly export_standalone_html_val: (a: any) => [number, number, number, number];
     readonly flatten_toml_json: (a: number, b: number) => [number, number, number, number];
     readonly inspect_room_zip_accounts_json: (a: number, b: number) => [number, number, number, number];
     readonly parse_character_profile_val: (a: any, b: number, c: number) => [number, number, number];
     readonly parse_character_status_val: (a: any) => [number, number, number];
+    readonly parse_manifest_val: (a: number, b: number, c: number, d: number, e: number) => [number, number, number];
     readonly parse_room_meta_val: (a: number, b: number) => [number, number, number];
     readonly parse_tabletop_val: (a: any) => [number, number, number];
     readonly remap_room_zip_accounts_bytes: (a: number, b: number, c: number, d: number, e: number, f: number) => [number, number, number, number];
@@ -142,6 +159,7 @@ export interface InitOutput {
     readonly render_generast_nodes_val: (a: any) => [number, number, number, number];
     readonly resolve_character_status_snapshot_keys_val: (a: any, b: number, c: number, d: any) => [number, number, number];
     readonly resolve_overwrap_timeline_val: (a: any, b: any, c: number) => [number, number, number];
+    readonly serialize_manifest_val: (a: any) => [number, number, number, number];
     readonly serialize_message_toml_val: (a: any) => [number, number, number, number];
     readonly serialize_room_meta_val: (a: any) => [number, number, number, number];
     readonly unflatten_toml_json: (a: number, b: number) => [number, number, number, number];
