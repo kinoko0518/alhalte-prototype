@@ -8,10 +8,13 @@
     List,
     ListItem,
     MenuItem,
+    TextField,
   } from 'noph-ui';
   import { Icon } from 'noph-ui/icons';
-  import type { AlhalteApi } from '../../../lib/api';
+  import type { AlhalteApi } from '../../lib/api';
   import {
+    BINDING_LOBBY_LOG_PREFIX,
+    BINDING_SCENE_LOG_PREFIX,
     BINDING_SCENE_TABLETOP,
     PERM_ALL,
     PERM_NONE,
@@ -21,42 +24,55 @@
     PERM_WRITE,
     ROOT_MANIFEST_ID,
     formatManifestId,
-  } from '../../../lib/roomAuth';
-  import type { RoomStore } from '../../../lib/roomStore.svelte';
-  import type { AuthMap, ParsedManifest, UserProfile } from '../../../lib/types';
-  import AdaptiveMenu from '../../ui/AdaptiveMenu.svelte';
-  import EntityAvatar from '../../ui/EntityAvatar.svelte';
-  import UserLookupDialog from '../UserLookupDialog.svelte';
+    parseAddress64,
+  } from '../../lib/roomAuth';
+  import type { RoomStore } from '../../lib/roomStore.svelte';
+  import type { AuthMap, ParsedManifest, UserProfile } from '../../lib/types';
+  import AdaptiveMenu from '../ui/AdaptiveMenu.svelte';
+  import EntityAvatar from '../ui/EntityAvatar.svelte';
+  import UserLookupDialog from './UserLookupDialog.svelte';
+
+  export type ResourceSettingsMode = 'scene' | 'tab-edit' | 'tab-create';
 
   interface Props {
     open?: boolean;
+    mode: ResourceSettingsMode;
     store: RoomStore;
     api: AlhalteApi;
+    /** Target scene manifest ID (`scene` and local `tab-create` modes). */
     sceneManifestId: string;
+    /** Target channel 16-hex address (`tab-edit` mode). */
+    tabAddrHex?: string;
+    /** Tab scope (`tab-create` mode). */
+    tabScope?: 'local' | 'global';
+    /** Whether the current user may edit permissions (scene mode). */
+    canEditPermissions?: boolean;
+    /** Whether the current user may rename (scene mode). */
+    canRename?: boolean;
     onClose?: () => void;
   }
 
-  type ScenePermPreset = 'owner' | 'read_write' | 'read_only' | 'none';
-  type ScenePermDisplay = ScenePermPreset | 'scene_default';
+  type ContentPermPreset = 'owner' | 'read_write' | 'read_only' | 'none';
+  type ContentPermDisplay = ContentPermPreset | 'inherit_default';
 
-  const PRESET_BITS: Record<ScenePermPreset, number> = {
+  const PRESET_BITS: Record<ContentPermPreset, number> = {
     owner: PERM_ALL,
     read_write: PERM_READ_WRITE,
     read_only: PERM_READ,
     none: PERM_NONE,
   };
 
-  const PRESET_LABELS: Record<ScenePermDisplay, string> = {
+  const PRESET_LABELS: Record<ContentPermDisplay, string> = {
     owner: '管理者',
     read_write: '参加',
     read_only: '閲覧のみ',
     none: '非公開',
-    scene_default: 'デフォルト',
+    inherit_default: 'デフォルト',
   };
 
   const DEFAULT_TARGET = '__default__';
 
-  function bitsToPreset(bits: number): ScenePermPreset {
+  function bitsToPreset(bits: number): ContentPermPreset {
     if ((bits & PERM_OWNERSHIP) !== 0) return 'owner';
     if ((bits & PERM_READ) !== 0 && (bits & PERM_WRITE) !== 0) return 'read_write';
     if ((bits & PERM_READ) !== 0) return 'read_only';
@@ -70,12 +86,6 @@
     };
   }
 
-  /**
-   * Computes the effective scene permission map from a manifest.
-   * For secret scenes created via splitScenes(), `[meta.auth]` may grant `PERM_READ`
-   * while `tabletop` grants `PERM_READ_WRITE`, so we combine ownership from `meta.auth`
-   * with read/write bits from `tabletop.auth`.
-   */
   function extractEffectiveSceneAuth(
     manifest: ParsedManifest | undefined,
     isLobby: boolean,
@@ -126,7 +136,18 @@
     return `${auth.default & PERM_ALL}|${sortedUsers.join(',')}`;
   }
 
-  let { open = $bindable(false), store, api, sceneManifestId, onClose }: Props = $props();
+  let {
+    open = $bindable(false),
+    mode,
+    store,
+    api,
+    sceneManifestId,
+    tabAddrHex = '',
+    tabScope = 'local',
+    canEditPermissions = true,
+    canRename = true,
+    onClose,
+  }: Props = $props();
 
   let busy = $state(false);
   let errorMessage = $state<string | null>(null);
@@ -136,7 +157,9 @@
   let roleMenuOpen = $state(false);
   let addUserDialogOpen = $state(false);
 
-  // Local draft state flushed atomically when the user clicks "確定"
+  // Local draft state flushed atomically on "確定" / "作成"
+  let draftName = $state('');
+  let initialName = $state('');
   let draftAuth = $state<AuthMap>({ default: PERM_READ_WRITE, users: {} });
   let initialAuthSignature = $state('');
   let loadedForKey = $state<string | null>(null);
@@ -146,11 +169,53 @@
   const sceneView = $derived(store.scenes.find((s) => s.manifestId === normSceneId));
   const sceneManifest = $derived(store.manifests.find((m) => m.manifestId === normSceneId));
 
-  const serverAuthMap = $derived.by<AuthMap>(() =>
-    extractEffectiveSceneAuth(sceneManifest, isLobby),
+  const parsedTabAddr = $derived(tabAddrHex ? parseAddress64(tabAddrHex) : null);
+  const tabManifest = $derived(
+    parsedTabAddr ? store.manifests.find((m) => m.manifestId === parsedTabAddr.manifestId) : undefined,
   );
+  const tabResource = $derived(
+    tabManifest && parsedTabAddr
+      ? tabManifest.channels.find((c) => c.ptr === parsedTabAddr.localId)
+      : undefined,
+  );
+  const tabCurrentName = $derived.by(() => {
+    if (!tabResource) return '';
+    if (tabResource.binding.startsWith(BINDING_LOBBY_LOG_PREFIX)) {
+      return tabResource.binding.slice(BINDING_LOBBY_LOG_PREFIX.length);
+    }
+    if (tabResource.binding.startsWith(BINDING_SCENE_LOG_PREFIX)) {
+      return tabResource.binding.slice(BINDING_SCENE_LOG_PREFIX.length);
+    }
+    return tabResource.binding;
+  });
 
-  // Snapshot server auth into local draft whenever the modal opens or target scene changes
+  const requiresExplicitOwner = $derived(mode === 'scene' && !isLobby);
+  const allowNameEdit = $derived(mode === 'scene' ? canRename : true);
+  const allowPermissionEdit = $derived(mode === 'scene' ? canEditPermissions : true);
+
+  const serverInitialState = $derived.by<{ name: string; auth: AuthMap }>(() => {
+    if (mode === 'scene') {
+      return {
+        name: sceneView?.name ?? '',
+        auth: extractEffectiveSceneAuth(sceneManifest, isLobby),
+      };
+    }
+    if (mode === 'tab-edit') {
+      return {
+        name: tabCurrentName,
+        auth: cloneAuthMap(tabResource?.auth ?? { default: PERM_READ_WRITE, users: {} }),
+      };
+    }
+    const uid = store.currentUserId?.toLowerCase();
+    return {
+      name: '',
+      auth: {
+        default: PERM_READ_WRITE,
+        users: uid ? { [uid]: PERM_ALL } : {},
+      },
+    };
+  });
+
   $effect(() => {
     if (!open) {
       loadedForKey = null;
@@ -158,19 +223,33 @@
       addUserDialogOpen = false;
       return;
     }
-    const key = `${normSceneId}:${sceneManifest?.manifestId ?? ''}`;
+    const key =
+      mode === 'scene'
+        ? `scene:${normSceneId}:${sceneManifest?.manifestId ?? ''}`
+        : mode === 'tab-edit'
+          ? `tab-edit:${tabAddrHex.toLowerCase()}`
+          : `tab-create:${tabScope}:${normSceneId}`;
     if (loadedForKey !== key) {
       loadedForKey = key;
-      const snap = cloneAuthMap(serverAuthMap);
-      draftAuth = snap;
-      initialAuthSignature = serializeAuthForCompare(snap);
+      const snap = serverInitialState;
+      draftName = snap.name;
+      initialName = snap.name;
+      draftAuth = cloneAuthMap(snap.auth);
+      initialAuthSignature = serializeAuthForCompare(snap.auth);
       errorMessage = null;
       void store.refreshRoomMembers?.();
     }
   });
 
   const defaultPreset = $derived(bitsToPreset(draftAuth.default));
-  const isDirty = $derived(serializeAuthForCompare(draftAuth) !== initialAuthSignature);
+  const isNameDirty = $derived(draftName.trim() !== initialName.trim());
+  const isAuthDirty = $derived(serializeAuthForCompare(draftAuth) !== initialAuthSignature);
+  const canConfirm = $derived.by(() => {
+    if (busy) return false;
+    if (mode === 'tab-create') return draftName.trim().length > 0;
+    if (mode === 'tab-edit') return draftName.trim().length > 0 && (isNameDirty || isAuthDirty);
+    return (allowNameEdit && isNameDirty) || (allowPermissionEdit && isAuthDirty);
+  });
 
   const userEntries = $derived.by(() => {
     const uids = new Set<string>([
@@ -180,7 +259,7 @@
     return [...uids].sort().map((uid) => {
       const hasOverride = uid in draftAuth.users;
       const bits = draftAuth.users[uid] ?? draftAuth.default;
-      const preset: ScenePermDisplay = hasOverride ? bitsToPreset(bits) : 'scene_default';
+      const preset: ContentPermDisplay = hasOverride ? bitsToPreset(bits) : 'inherit_default';
       const isOwner = hasOverride && (bits & PERM_OWNERSHIP) !== 0;
       const profile = store.userProfiles[uid];
       return {
@@ -195,9 +274,18 @@
   });
 
   const explicitOwnerCount = $derived(userEntries.filter((u) => u.isOwner).length);
-  const modalHeadline = $derived(
-    sceneView?.name?.trim() ? `${sceneView.name.trim()} の権限設定` : 'シーンの権限設定',
+
+  const modalHeadline = $derived.by(() => {
+    if (mode === 'scene') return 'シーン設定';
+    if (mode === 'tab-edit') return 'タブ設定';
+    return tabScope === 'global' ? 'グローバルタブを作成' : 'ローカルタブを作成';
+  });
+
+  const nameFieldLabel = $derived(mode === 'scene' ? 'シーン名' : 'タブ名');
+  const nameFieldPlaceholder = $derived(
+    mode === 'scene' ? 'シーン名（空欄で無題）' : '例: 雑談',
   );
+  const confirmLabel = $derived(mode === 'tab-create' ? '作成' : '確定');
 
   $effect(() => {
     if (!open) return;
@@ -210,7 +298,7 @@
     roleMenuOpen = true;
   }
 
-  function handleSelectPreset(preset: ScenePermPreset): void {
+  function handleSelectPreset(preset: ContentPermPreset): void {
     roleMenuOpen = false;
     if (!activeTarget) return;
     errorMessage = null;
@@ -218,7 +306,7 @@
     const bits = PRESET_BITS[preset];
     if (activeTarget === DEFAULT_TARGET) {
       const nextUsers = { ...draftAuth.users };
-      if (!isLobby) {
+      if (requiresExplicitOwner) {
         const hasAnyOwner = Object.values(nextUsers).some((v) => (v & PERM_OWNERSHIP) !== 0);
         if (!hasAnyOwner && store.currentUserId) {
           nextUsers[store.currentUserId.toLowerCase()] = PERM_ALL;
@@ -230,7 +318,7 @@
 
     const uid = activeTarget;
     const target = userEntries.find((u) => u.userId === uid);
-    if (!isLobby && target?.isOwner && preset !== 'owner' && explicitOwnerCount <= 1) {
+    if (requiresExplicitOwner && target?.isOwner && preset !== 'owner' && explicitOwnerCount <= 1) {
       errorMessage = 'シーンの管理者を0人にすることはできません';
       return;
     }
@@ -244,7 +332,7 @@
     roleMenuOpen = false;
     errorMessage = null;
     const target = userEntries.find((u) => u.userId === userId);
-    if (!isLobby && target?.isOwner && explicitOwnerCount <= 1) {
+    if (requiresExplicitOwner && target?.isOwner && explicitOwnerCount <= 1) {
       errorMessage = '最後のシーン管理者の個別設定は解除できません';
       return;
     }
@@ -253,15 +341,11 @@
     draftAuth = { default: draftAuth.default, users: nextUsers };
   }
 
-  const activePreset = $derived.by<ScenePermDisplay | null>(() => {
+  const activePreset = $derived.by<ContentPermDisplay | null>(() => {
     if (!activeTarget) return null;
     if (activeTarget === DEFAULT_TARGET) return defaultPreset;
     return userEntries.find((u) => u.userId === activeTarget)?.preset ?? null;
   });
-
-  function openAddUserDialog(): void {
-    addUserDialogOpen = true;
-  }
 
   function confirmAddUser(profile: UserProfile): void {
     store.rememberUserProfile(profile);
@@ -280,15 +364,16 @@
   }
 
   async function handleConfirm(): Promise<void> {
-    if (busy) return;
-    if (!isDirty) {
-      open = false;
-      onClose?.();
+    if (!canConfirm) return;
+
+    const trimmedName = draftName.trim();
+    if (mode !== 'scene' && !trimmedName) {
+      errorMessage = 'タブ名を入力してください';
       return;
     }
 
     const payload = cloneAuthMap(draftAuth);
-    if (!isLobby) {
+    if (requiresExplicitOwner && allowPermissionEdit && isAuthDirty) {
       const hasAnyOwner =
         (payload.default & PERM_OWNERSHIP) !== 0 ||
         Object.values(payload.users).some((v) => (v & PERM_OWNERSHIP) !== 0);
@@ -305,11 +390,34 @@
     busy = true;
     errorMessage = null;
     try {
-      await store.updateSceneAuth(normSceneId, payload);
+      if (mode === 'scene') {
+        if (allowNameEdit && isNameDirty) {
+          await store.renameScene(normSceneId, trimmedName);
+        }
+        if (allowPermissionEdit && isAuthDirty) {
+          await store.updateSceneAuth(normSceneId, payload);
+        }
+      } else if (mode === 'tab-edit') {
+        await store.updateTabSettings(tabAddrHex, {
+          ...(isNameDirty ? { name: trimmedName } : {}),
+          ...(isAuthDirty ? { auth: payload } : {}),
+        });
+      } else {
+        const targetSceneId = tabScope === 'global' ? null : normSceneId;
+        const addr = await store.createTab(targetSceneId, trimmedName, { auth: payload });
+        await store.setActiveTab(addr);
+      }
       open = false;
       onClose?.();
     } catch (err) {
-      errorMessage = err instanceof Error ? err.message : 'シーン権限の更新に失敗しました';
+      errorMessage =
+        err instanceof Error
+          ? err.message
+          : mode === 'scene'
+            ? 'シーン設定の保存に失敗しました'
+            : mode === 'tab-edit'
+              ? 'タブ設定の保存に失敗しました'
+              : 'タブの作成に失敗しました';
     } finally {
       busy = false;
     }
@@ -321,10 +429,10 @@
   headline={modalHeadline}
   divider
   closedby={busy ? 'none' : 'any'}
-  class="scene-permissions-dialog"
+  class="resource-settings-dialog"
   onclose={() => onClose?.()}
 >
-  <div class="permissions-body">
+  <div class="settings-body">
     {#if busy}
       <LinearProgress indeterminate />
     {/if}
@@ -336,61 +444,46 @@
       </div>
     {/if}
 
-    {#if isLobby}
-      <p class="lobby-note">
-        ロビーの盤面・シーンタブの権限を設定します（部屋全体の権限は「部屋設定」から変更できます）。
-      </p>
-    {/if}
+    <TextField
+      variant="outlined"
+      label={nameFieldLabel}
+      placeholder={nameFieldPlaceholder}
+      bind:value={draftName}
+      disabled={busy || !allowNameEdit}
+      class="name-input"
+    />
 
-    <div class="section-header-inline">
-      <h3 class="section-title">アクセス権限</h3>
-      <Button type="button" variant="tonal" disabled={busy} onclick={openAddUserDialog}>
-        {#snippet start()}<Icon>person_add</Icon>{/snippet}
-        ユーザの追加
-      </Button>
-    </div>
+    {#if allowPermissionEdit}
+      {#if mode === 'scene' && isLobby}
+        <p class="scope-note">
+          ロビーの盤面・シーンタブの権限を設定します（部屋全体の権限は「部屋設定」から変更できます）。
+        </p>
+      {/if}
 
-    <List class="m3e-segmented-list">
-      <!-- Virtual default row (no delete icon) -->
-      <ListItem>
-        {#snippet avatar()}
-          <span class="default-role-avatar" aria-hidden="true">
-            <Icon>public</Icon>
-          </span>
-        {/snippet}
-        デフォルト
-        {#snippet supportingText()}
-          個別設定がないユーザの権限
-        {/snippet}
-        {#snippet end()}
-          <div class="user-row-actions">
-            <Button
-              type="button"
-              variant="outlined"
-              size="s"
-              disabled={busy}
-              onclick={(e) => openRoleMenu(DEFAULT_TARGET, e.currentTarget as HTMLElement)}
-            >
-              {PRESET_LABELS[defaultPreset]}
-              {#snippet end()}<Icon>arrow_drop_down</Icon>{/snippet}
-            </Button>
-          </div>
-        {/snippet}
-      </ListItem>
+      <div class="section-header-inline">
+        <h3 class="section-title">アクセス権限</h3>
+        <Button
+          type="button"
+          variant="tonal"
+          disabled={busy}
+          onclick={() => (addUserDialogOpen = true)}
+        >
+          {#snippet start()}<Icon>person_add</Icon>{/snippet}
+          ユーザの追加
+        </Button>
+      </div>
 
-      {#each userEntries as entry (entry.userId)}
+      <List class="m3e-segmented-list">
+        <!-- Virtual default row (no delete icon) -->
         <ListItem>
           {#snippet avatar()}
-            <span class="user-avatar-slot">
-              <EntityAvatar
-                src={entry.profile?.icon ? api.downloadUrl(entry.profile.icon) : ''}
-                alt={entry.profile?.dispname || entry.profile?.username || entry.userId}
-              />
+            <span class="default-role-avatar" aria-hidden="true">
+              <Icon>public</Icon>
             </span>
           {/snippet}
-          {entry.profile?.dispname || entry.profile?.username || entry.userId}
+          デフォルト
           {#snippet supportingText()}
-            {entry.profile?.username ? `@${entry.profile.username}` : entry.userId}
+            個別設定がないユーザの権限
           {/snippet}
           {#snippet end()}
             <div class="user-row-actions">
@@ -399,35 +492,66 @@
                 variant="outlined"
                 size="s"
                 disabled={busy}
-                onclick={(e) => openRoleMenu(entry.userId, e.currentTarget as HTMLElement)}
+                onclick={(e) => openRoleMenu(DEFAULT_TARGET, e.currentTarget as HTMLElement)}
               >
-                {PRESET_LABELS[entry.preset]}
+                {PRESET_LABELS[defaultPreset]}
                 {#snippet end()}<Icon>arrow_drop_down</Icon>{/snippet}
               </Button>
-              {#if entry.hasOverride}
-                <IconButton
-                  type="button"
-                  variant="text"
-                  aria-label="個別権限を解除"
-                  disabled={busy || (!isLobby && entry.isOwner && explicitOwnerCount <= 1)}
-                  onclick={() => handleResetUserToDefault(entry.userId)}
-                >
-                  <Icon>delete</Icon>
-                </IconButton>
-              {/if}
             </div>
           {/snippet}
         </ListItem>
-      {/each}
-    </List>
+
+        {#each userEntries as entry (entry.userId)}
+          <ListItem>
+            {#snippet avatar()}
+              <span class="user-avatar-slot">
+                <EntityAvatar
+                  src={entry.profile?.icon ? api.downloadUrl(entry.profile.icon) : ''}
+                  alt={entry.profile?.dispname || entry.profile?.username || entry.userId}
+                />
+              </span>
+            {/snippet}
+            {entry.profile?.dispname || entry.profile?.username || entry.userId}
+            {#snippet supportingText()}
+              {entry.profile?.username ? `@${entry.profile.username}` : entry.userId}
+            {/snippet}
+            {#snippet end()}
+              <div class="user-row-actions">
+                <Button
+                  type="button"
+                  variant="outlined"
+                  size="s"
+                  disabled={busy}
+                  onclick={(e) => openRoleMenu(entry.userId, e.currentTarget as HTMLElement)}
+                >
+                  {PRESET_LABELS[entry.preset]}
+                  {#snippet end()}<Icon>arrow_drop_down</Icon>{/snippet}
+                </Button>
+                {#if entry.hasOverride}
+                  <IconButton
+                    type="button"
+                    variant="text"
+                    aria-label="個別権限を解除"
+                    disabled={busy || (requiresExplicitOwner && entry.isOwner && explicitOwnerCount <= 1)}
+                    onclick={() => handleResetUserToDefault(entry.userId)}
+                  >
+                    <Icon>delete</Icon>
+                  </IconButton>
+                {/if}
+              </div>
+            {/snippet}
+          </ListItem>
+        {/each}
+      </List>
+    {/if}
   </div>
 
   {#snippet actions()}
     <Button type="button" variant="outlined" disabled={busy} onclick={handleCancel}>
       キャンセル
     </Button>
-    <Button type="button" variant="filled" disabled={busy || !isDirty} onclick={handleConfirm}>
-      確定
+    <Button type="button" variant="filled" disabled={!canConfirm} onclick={handleConfirm}>
+      {confirmLabel}
     </Button>
   {/snippet}
 
@@ -442,7 +566,7 @@
       {#if activeTarget !== DEFAULT_TARGET}
         <MenuItem
           role="menuitemradio"
-          selected={activePreset === 'scene_default'}
+          selected={activePreset === 'inherit_default'}
           onclick={() => activeTarget && handleResetUserToDefault(activeTarget)}
         >
           デフォルト
@@ -491,18 +615,22 @@
 />
 
 <style>
-  :global(.scene-permissions-dialog) {
+  :global(.resource-settings-dialog) {
     --np-dialog-container-width: 40rem;
   }
 
-  .permissions-body {
+  .settings-body {
     display: flex;
     flex-direction: column;
     gap: 0.875rem;
     padding-block: 0.5rem;
   }
 
-  .lobby-note {
+  :global(.name-input) {
+    width: 100%;
+  }
+
+  .scope-note {
     margin: 0;
     font-size: 0.8125rem;
     color: var(--np-color-on-surface-variant);

@@ -470,25 +470,27 @@ describe('Argenterie App routing & UI smoke tests', () => {
     await new Promise((r) => setTimeout(r, 40));
     flushSync();
 
-    // Open LogPanel 3-dot menu and click "権限設定"
+    // Open LogPanel 3-dot menu and verify reorganized items (共有 / シーン設定 / タブ設定 / 出力)
     const menuBtn = target.querySelector<HTMLButtonElement>('button[aria-label="ログ出力メニュー"]');
     expect(menuBtn).not.toBeNull();
     menuBtn!.click();
     await new Promise((r) => setTimeout(r, 20));
     flushSync();
 
-    const permItem = [...target.querySelectorAll<HTMLElement>('[role="menuitem"]')].find((el) =>
-      el.textContent?.includes('権限設定'),
-    );
-    expect(permItem).not.toBeNull();
-    permItem!.click();
+    const menuItems = [...target.querySelectorAll<HTMLElement>('[role="menuitem"]')];
+    expect(menuItems.some((el) => el.textContent?.includes('タブ設定'))).toBe(true);
+    const sceneSettingsItem = menuItems.find((el) => el.textContent?.includes('シーン設定'));
+    expect(sceneSettingsItem).not.toBeNull();
+    sceneSettingsItem!.click();
     await new Promise((r) => setTimeout(r, 40));
     flushSync();
 
-    const dialog = target.querySelector<HTMLDialogElement>('dialog.scene-permissions-dialog');
+    const dialog = target.querySelector<HTMLDialogElement>('dialog.resource-settings-dialog');
     expect(dialog).not.toBeNull();
-    // Must display active non-lobby scene's title, NOT Lobby!
-    expect(dialog!.textContent).toContain('密談シーン の権限設定');
+    // Must display active non-lobby scene's name in input, NOT Lobby!
+    expect(dialog!.textContent).toContain('シーン設定');
+    const nameInput = dialog!.querySelector<HTMLInputElement>('input');
+    expect(nameInput?.value).toBe('密談シーン');
     expect(dialog!.textContent).not.toContain('ロビーの盤面・シーンタブの権限を設定します');
     // Invited secret-scene PL with tabletop=rw & meta=r must display as "参加"
     expect(dialog!.textContent).toContain('PL太郎');

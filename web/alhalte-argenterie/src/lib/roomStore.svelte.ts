@@ -15,6 +15,7 @@ export type {
   SplitSceneTargetSpec,
   UpdateCharacterStatusInput,
   UpdateRoomAuthInput,
+  UpdateTabSettingsInput,
 } from './stores/types';
 export type { ExportLogOptions };
 
@@ -268,6 +269,7 @@ export function createRoomStore(roomId: string, api: AlhalteApi) {
     editMessage: channelsStore.editMessage,
     deleteMessage: channelsStore.deleteMessage,
     createTab: channelsStore.createTab,
+    updateTabSettings: channelsStore.updateTabSettings,
     exportLog: channelsStore.exportLog,
 
     // Ephemeral actions

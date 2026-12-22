@@ -94,7 +94,7 @@ export interface AuthMap {
 }
 
 /** Standard room role presets defined by `alhalte-core`. */
-export type RoomRolePreset = 'gm' | 'pl' | 'spectator' | 'omniscient';
+export type RoomRolePreset = 'gm' | 'pl' | 'spectator' | 'omniscient' | 'denied';
 
 /** Declared `[[state]]`, `[[channel]]`, or `[[ephemeral]]` entry inside a manifest. */
 export interface ManifestResourceEntry {

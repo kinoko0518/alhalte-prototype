@@ -34,12 +34,12 @@
   import CharacterIsland from './character/Island.svelte';
   import CharacterRosterDialog from './character/RosterDialog.svelte';
   import FieldPanel from './tabletop/FieldPanel.svelte';
-  import LogPanel, { type CreateTabPayload, type LogPanelSendPayload } from './log/Panel.svelte';
+  import LogPanel, { type LogPanelSendPayload } from './log/Panel.svelte';
   import NovelLayer from './NovelLayer.svelte';
+  import ResourceSettingsModal, { type ResourceSettingsMode } from './ResourceSettingsModal.svelte';
   import RoomSettingsModal from './RoomSettingsModal.svelte';
   import SceneIsland from './scene/Island.svelte';
   import SceneMetroPopover from './scene/MetroPopover.svelte';
-  import ScenePermissionsModal from './scene/PermissionsModal.svelte';
   import SceneSplitModal, { type SceneSplitConfirmPayload } from './scene/SplitModal.svelte';
   import TabletopIsland from './tabletop/Island.svelte';
 
@@ -78,7 +78,9 @@
   );
   let accountSettingsOpen = $state(false);
   let roomSettingsOpen = $state(false);
-  let scenePermissionsOpen = $state(false);
+  let resourceSettingsOpen = $state(false);
+  let resourceSettingsMode = $state<ResourceSettingsMode>('scene');
+  let createTabScope = $state<'local' | 'global'>('local');
   let sceneSplitOpen = $state(false);
   let logMetroOpen = $state(false);
   let logMetroAnchorEl = $state<HTMLElement | undefined>(undefined);
@@ -132,6 +134,27 @@
   const placedCharIds = $derived(getScenePieceCharacterIds(store.activeScene));
   const placedCharIdSet = $derived(new Set(placedCharIds));
   const roomPillLabel = $derived(store.roomName.trim() || 'Alhalte Room');
+  const canManageScenePermissions = $derived(
+    Boolean(
+      store.activeScene &&
+        (store.activeScene.isLobby
+          ? store.isRoomOwner
+          : store.canWriteRoom && store.canOwnManifest(store.activeScene.manifestId)),
+    ),
+  );
+  const canRenameActiveScene = $derived(Boolean(store.activeScene && store.canWriteTabletop));
+  const activeLogTab = $derived.by(() => {
+    const all = [...(store.activeScene?.localTabs ?? []), ...store.globalTabs];
+    return all.find((t) => t.addrHex === store.activeTabAddr);
+  });
+  const canManageActiveTab = $derived(
+    Boolean(
+      activeLogTab &&
+        (activeLogTab.isGlobal
+          ? store.isRoomOwner
+          : store.isRoomOwner || (store.canWriteRoom && store.canOwnManifest(activeLogTab.manifestId))),
+    ),
+  );
 
   let prevPortrait: boolean | null = null;
   $effect(() => {
@@ -304,13 +327,21 @@
     }
   }
 
-  async function handleCreateTab(payload: CreateTabPayload) {
-    const targetSceneId = payload.scope === 'global' ? null : store.activeSceneId;
-    const addr = await store.createTab(targetSceneId, payload.name, {
-      secret: payload.secret,
-      allowedUsers: payload.allowedUserIds,
-    });
-    await store.setActiveTab(addr);
+  function openSceneSettingsModal() {
+    resourceSettingsMode = 'scene';
+    resourceSettingsOpen = true;
+  }
+
+  function openTabSettingsModal() {
+    if (!store.activeTabAddr) return;
+    resourceSettingsMode = 'tab-edit';
+    resourceSettingsOpen = true;
+  }
+
+  function openCreateTabModal(scope: 'local' | 'global') {
+    createTabScope = scope;
+    resourceSettingsMode = 'tab-create';
+    resourceSettingsOpen = true;
   }
 
   async function handleSendMessage(payload: LogPanelSendPayload) {
@@ -547,7 +578,7 @@
     {isPortrait}
     loading={store.sceneLoading}
     sceneName={store.activeScene?.name ?? store.roomName}
-    canRenameScene={Boolean(store.activeScene && store.canWriteTabletop)}
+    canRenameScene={canRenameActiveScene}
     localTabs={store.activeScene?.localTabs ?? []}
     globalTabs={store.globalTabs}
     activeTabAddr={store.activeTabAddr}
@@ -563,12 +594,8 @@
     canCreateGlobalTab={store.canCreateGlobalTab}
     canUseAssets={store.canUseAssets}
     canSplitScene={store.canSplitScene}
-    canManageScenePermissions={Boolean(
-      store.activeScene &&
-        (store.activeScene.isLobby
-          ? store.isRoomOwner
-          : store.canWriteRoom && store.canOwnManifest(store.activeScene.manifestId)),
-    )}
+    canManageSceneSettings={canManageScenePermissions || canRenameActiveScene}
+    canManageTabSettings={canManageActiveTab}
     downloadUrl={(tin) => api.downloadUrl(tin)}
     bind:replyToHead
     bind:pendingAttachments
@@ -582,7 +609,7 @@
       logMetroOpen = !logMetroOpen;
     }}
     onSelectTab={(addr) => void store.setActiveTab(addr)}
-    onCreateTab={handleCreateTab}
+    onOpenCreateTab={openCreateTabModal}
     onExport={handleExport}
     onSendMessage={handleSendMessage}
     onTypingChange={(addr, active, speaker) => store.notifyTyping(addr, active, speaker)}
@@ -592,9 +619,8 @@
     onOpenSceneSplit={() => {
       sceneSplitOpen = true;
     }}
-    onOpenScenePermissions={() => {
-      scenePermissionsOpen = true;
-    }}
+    onOpenSceneSettings={openSceneSettingsModal}
+    onOpenTabSettings={openTabSettingsModal}
     onRenameScene={async (nextName) => {
       if (!store.activeSceneId) return;
       await store.renameScene(store.activeSceneId, nextName);
@@ -650,13 +676,18 @@
     }}
   />
 
-  <ScenePermissionsModal
-    bind:open={scenePermissionsOpen}
+  <ResourceSettingsModal
+    bind:open={resourceSettingsOpen}
+    mode={resourceSettingsMode}
     {store}
     {api}
     sceneManifestId={store.activeSceneId}
+    tabAddrHex={store.activeTabAddr}
+    tabScope={createTabScope}
+    canEditPermissions={canManageScenePermissions}
+    canRename={canRenameActiveScene}
     onClose={() => {
-      scenePermissionsOpen = false;
+      resourceSettingsOpen = false;
     }}
   />
 

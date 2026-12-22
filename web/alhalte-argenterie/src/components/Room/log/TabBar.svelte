@@ -9,8 +9,6 @@
     activeTabAddr: string;
     canCreateLocalTab: boolean;
     canCreateGlobalTab: boolean;
-    localAddBtnEl?: HTMLElement | undefined;
-    globalAddBtnEl?: HTMLElement | undefined;
     onSelectTab: (addrHex: string) => void;
     onOpenCreateTab: (scope: 'local' | 'global') => void;
   }
@@ -21,8 +19,6 @@
     activeTabAddr,
     canCreateLocalTab,
     canCreateGlobalTab,
-    localAddBtnEl = $bindable<HTMLElement | undefined>(undefined),
-    globalAddBtnEl = $bindable<HTMLElement | undefined>(undefined),
     onSelectTab,
     onOpenCreateTab,
   }: Props = $props();
@@ -46,7 +42,6 @@
   {@render tabStrip(localTabs)}
   {#if canCreateLocalTab}
     <IconButton
-      bind:element={localAddBtnEl}
       size="xs"
       variant="text"
       class="tab-add-btn"
@@ -62,7 +57,6 @@
   {@render tabStrip(globalTabs)}
   {#if canCreateGlobalTab}
     <IconButton
-      bind:element={globalAddBtnEl}
       size="xs"
       variant="text"
       class="tab-add-btn"

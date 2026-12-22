@@ -31,6 +31,7 @@ import {
 } from '../roomAuth';
 import { exportRoomOrSceneLog, type ExportLogOptions } from '../roomExport';
 import type {
+  AuthMap,
   BanquetteNotifyEvent,
   CatchupMessageItem,
   ChannelAppendResult,
@@ -41,7 +42,7 @@ import type {
   SceneView,
 } from '../types';
 import type { RoomSessionStore } from './roomSession.svelte';
-import type { CreateTabOptions, SendMessageOptions } from './types';
+import type { CreateTabOptions, SendMessageOptions, UpdateTabSettingsInput } from './types';
 
 export interface ChannelsStoreDeps {
   session: RoomSessionStore;
@@ -458,11 +459,28 @@ export function createChannelsStore(deps: ChannelsStoreDeps) {
     return res;
   }
 
+  function normalizeContentAuth(src: AuthMap): AuthMap {
+    const users: Record<string, number> = {};
+    for (const [rawUid, bits] of Object.entries(src.users)) {
+      const norm = rawUid.trim().toLowerCase();
+      if (norm) users[norm] = bits & PERM_ALL;
+    }
+    return { default: src.default & PERM_ALL, users };
+  }
+
+  function hasCustomTabRestrictions(auth: AuthMap): boolean {
+    if (auth.default === PERM_NONE) return true;
+    return Object.values(auth.users).some((bits) => (bits & PERM_READ) === 0);
+  }
+
   async function createTab(
     sceneManifestId: string | null,
     tabName: string,
     options: CreateTabOptions = {},
   ): Promise<string> {
+    const trimmedName = tabName.trim();
+    if (!trimmedName) throw new Error('タブ名を入力してください');
+
     const isGlobal = sceneManifestId === null;
     const targetId = isGlobal ? ROOT_MANIFEST_ID : formatManifestId(sceneManifestId);
     const target = session.manifests.find((m) => m.manifestId === targetId);
@@ -472,23 +490,30 @@ export function createChannelsStore(deps: ChannelsStoreDeps) {
       target.channels.reduce((max, c) => (c.ptr > max ? c.ptr : max), 0) + 1;
     const uid = session.currentUserId?.toLowerCase();
     const bindingPrefix = isGlobal ? BINDING_LOBBY_LOG_PREFIX : BINDING_SCENE_LOG_PREFIX;
-    const tabUsers: Record<string, number> = uid ? { [uid]: PERM_ALL } : {};
-    if (options.secret) {
-      for (const rawUid of options.allowedUsers ?? []) {
-        const norm = rawUid.trim().toLowerCase();
-        if (norm && norm !== uid) tabUsers[norm] = PERM_READ_WRITE;
+
+    let tabAuth: AuthMap;
+    if (options.auth) {
+      tabAuth = normalizeContentAuth(options.auth);
+    } else {
+      const tabUsers: Record<string, number> = uid ? { [uid]: PERM_ALL } : {};
+      if (options.secret) {
+        for (const rawUid of options.allowedUsers ?? []) {
+          const norm = rawUid.trim().toLowerCase();
+          if (norm && norm !== uid) tabUsers[norm] = PERM_READ_WRITE;
+        }
       }
+      tabAuth = {
+        default: options.secret ? PERM_NONE : (options.defaultAuth ?? PERM_READ_WRITE),
+        users: tabUsers,
+      };
     }
-    const tabAuth = {
-      default: options.secret ? PERM_NONE : (options.defaultAuth ?? PERM_READ_WRITE),
-      users: tabUsers,
-    };
+
     const nextEphemerals = target.ephemerals.map(({ binding, ptr, auth }) => ({
       binding,
       ptr,
       auth,
     }));
-    if (options.secret) {
+    if (options.secret || hasCustomTabRestrictions(tabAuth)) {
       const nextEphPtr =
         nextEphemerals.reduce((max, e) => (e.ptr > max ? e.ptr : max), 0) + 1;
       nextEphemerals.push({
@@ -501,7 +526,7 @@ export function createChannelsStore(deps: ChannelsStoreDeps) {
       channels: [
         ...target.channels.map(({ binding, ptr, auth }) => ({ binding, ptr, auth })),
         {
-          binding: `${bindingPrefix}${tabName}`,
+          binding: `${bindingPrefix}${trimmedName}`,
           ptr: nextPtr,
           auth: tabAuth,
         },
@@ -509,6 +534,61 @@ export function createChannelsStore(deps: ChannelsStoreDeps) {
       ephemerals: nextEphemerals,
     });
     return formatAddress64(targetId, nextPtr);
+  }
+
+  async function updateTabSettings(
+    tabAddrHex: string,
+    updates: UpdateTabSettingsInput,
+  ): Promise<void> {
+    const { manifestId, localId } = parseAddress64(tabAddrHex);
+    const target = session.manifests.find((m) => m.manifestId === manifestId);
+    if (!target) throw new Error(`Manifest ${manifestId} not found`);
+
+    const existing = target.channels.find((c) => c.ptr === localId);
+    if (!existing) throw new Error(`Channel ${tabAddrHex} not found`);
+
+    const isGlobal = existing.binding.startsWith(BINDING_LOBBY_LOG_PREFIX);
+    const prefix = isGlobal ? BINDING_LOBBY_LOG_PREFIX : BINDING_SCENE_LOG_PREFIX;
+    const nextName =
+      updates.name !== undefined ? updates.name.trim() : existing.binding.slice(prefix.length);
+    if (!nextName) throw new Error('タブ名を入力してください');
+
+    const nextBinding = `${prefix}${nextName}`;
+    const nextAuth = updates.auth ? normalizeContentAuth(updates.auth) : existing.auth;
+
+    const nextChannels = target.channels.map((c) =>
+      c.ptr === localId
+        ? { binding: nextBinding, ptr: c.ptr, auth: nextAuth }
+        : { binding: c.binding, ptr: c.ptr, auth: c.auth },
+    );
+
+    const ephBinding = `${BINDING_LOG_EPHEMERAL_PREFIX}${localId}`;
+    let foundEph = false;
+    const nextEphemerals = target.ephemerals.map((e) => {
+      if (e.binding === ephBinding) {
+        foundEph = true;
+        return {
+          binding: e.binding,
+          ptr: e.ptr,
+          auth: { default: nextAuth.default, users: { ...nextAuth.users } },
+        };
+      }
+      return { binding: e.binding, ptr: e.ptr, auth: e.auth };
+    });
+    if (!foundEph && hasCustomTabRestrictions(nextAuth)) {
+      const nextEphPtr =
+        nextEphemerals.reduce((max, e) => (e.ptr > max ? e.ptr : max), 0) + 1;
+      nextEphemerals.push({
+        binding: ephBinding,
+        ptr: nextEphPtr,
+        auth: { default: nextAuth.default, users: { ...nextAuth.users } },
+      });
+    }
+
+    await session.persistManifestFrom(target, {
+      channels: nextChannels,
+      ephemerals: nextEphemerals,
+    });
   }
 
   async function exportLog(
@@ -555,6 +635,7 @@ export function createChannelsStore(deps: ChannelsStoreDeps) {
     editMessage,
     deleteMessage,
     createTab,
+    updateTabSettings,
     exportLog,
   };
 }

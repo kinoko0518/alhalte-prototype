@@ -13,6 +13,7 @@
   import type { AlhalteApi } from '../../lib/api';
   import {
     OFFICIAL_JARGON_IDS,
+    UNTITLED_JARGON_NAME,
     ensureOfficialJargonTin,
     inspectCellarJargon,
     inspectOfficialCatalogJargon,
@@ -43,7 +44,6 @@
   interface JargonListItem {
     key: string;
     tin: string;
-    name?: string;
   }
 
   const OFFICIAL_IDS: readonly OfficialJargonId[] = OFFICIAL_JARGON_IDS;
@@ -53,6 +53,7 @@
     pl: 'PL',
     spectator: '観戦',
     omniscient: '神視点観戦',
+    denied: '拒否',
     custom: 'カスタム',
     room_default: '部屋の既定',
   };
@@ -96,9 +97,9 @@
   let officialJargonAnchor = $state<HTMLElement | undefined>(undefined);
   let officialJargonMenuOpen = $state(false);
   let luauFileInput = $state<HTMLInputElement | undefined>(undefined);
-  let customTinNames = $state<Record<string, string>>({});
   let jargonMetas = $state<Record<string, JargonScriptMeta>>({});
   let draggingJargonKey = $state<string | null>(null);
+  const inFlightMetaKeys = new Set<string>();
 
   const rootManifest = $derived(store.rootManifest);
   const serverRAuth = $derived<AuthMap>(
@@ -175,7 +176,6 @@
     draftExtensions.map((tin) => ({
       key: tin,
       tin,
-      name: customTinNames[tin],
     })),
   );
 
@@ -186,26 +186,35 @@
 
   $effect(() => {
     if (!open) return;
-    // Load self-introduced metadata (including SVG icons) for official catalog & active room tins
+    // Load self-declared metadata (name, description, SVG icon) once per catalog/tin entry
     for (const id of OFFICIAL_IDS) {
       const key = `catalog:${id}`;
-      if (key in jargonMetas) continue;
+      if (key in jargonMetas || inFlightMetaKeys.has(key)) continue;
+      inFlightMetaKeys.add(key);
       void inspectOfficialCatalogJargon(id)
         .then((meta) => {
           jargonMetas = { ...jargonMetas, [key]: meta };
         })
         .catch(() => {
-          // Non-fatal; fallback to id & generic icon
+          jargonMetas = { ...jargonMetas, [key]: {} };
+        })
+        .finally(() => {
+          inFlightMetaKeys.delete(key);
         });
     }
     for (const item of jargonItems) {
-      if (item.tin in jargonMetas) continue;
-      void inspectCellarJargon(item.tin, api, item.name)
+      const key = item.tin;
+      if (key in jargonMetas || inFlightMetaKeys.has(key)) continue;
+      inFlightMetaKeys.add(key);
+      void inspectCellarJargon(item.tin, api)
         .then((meta) => {
-          jargonMetas = { ...jargonMetas, [item.tin]: meta };
+          jargonMetas = { ...jargonMetas, [key]: meta };
         })
         .catch(() => {
-          // Non-fatal
+          jargonMetas = { ...jargonMetas, [key]: {} };
+        })
+        .finally(() => {
+          inFlightMetaKeys.delete(key);
         });
     }
   });
@@ -349,10 +358,6 @@
     try {
       const bytes = new Uint8Array(await file.arrayBuffer());
       const res = await api.store(bytes);
-      customTinNames = {
-        ...customTinNames,
-        [res.tin_id]: file.name,
-      };
       if (!draftExtensions.includes(res.tin_id)) {
         draftExtensions = [...draftExtensions, res.tin_id];
       }
@@ -570,7 +575,7 @@
                 <Icon>extension</Icon>
               {/if}
             {/snippet}
-            {meta?.label ?? id}
+            {meta ? (meta.name || UNTITLED_JARGON_NAME) : id}
           </MenuItem>
         {/each}
       </AdaptiveMenu>
@@ -605,12 +610,9 @@
                   </span>
                 </div>
               {/snippet}
-              {meta?.label ??
-                item.name ??
-                meta?.name ??
-                `Jargon (${item.tin.slice(0, 10)}...)`}
+              {meta ? (meta.name || UNTITLED_JARGON_NAME) : '読み込み中…'}
               {#snippet supportingText()}
-                {meta?.description ?? `tin: ${item.tin}`}
+                {meta?.description ?? ''}
               {/snippet}
               {#snippet end()}
                 <IconButton
@@ -686,6 +688,14 @@
         onclick={() => handleSelectRole('omniscient')}
       >
         神視点観戦
+      </MenuItem>
+      <Divider />
+      <MenuItem
+        role="menuitemradio"
+        selected={activeRolePreset === 'denied'}
+        onclick={() => handleSelectRole('denied')}
+      >
+        拒否
       </MenuItem>
     {/if}
   </AdaptiveMenu>

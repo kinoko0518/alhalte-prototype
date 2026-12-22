@@ -7,8 +7,7 @@ if not ok_g then
 end
 
 local frozen_roll = {
-	name = "frozen_roll",
-	label = "移管ダイスログ（凍結表示）",
+	name = "移管ダイスログ（凍結表示）",
 	description = "外部ログ取り込み時の固定ダイス結果 ({{roll|...}}) を Freeze 表示",
 	icon = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><style>svg{color:#44474e}@media(prefers-color-scheme:dark){svg{color:#c4c6d0}}</style><path d="M12 2v20M4.93 6.5l14.14 11M19.07 6.5L4.93 17.5"/><path d="M9.5 4.5L12 7l2.5-2.5M9.5 19.5L12 17l2.5 2.5"/></svg>',
 }

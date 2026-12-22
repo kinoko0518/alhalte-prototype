@@ -22,6 +22,7 @@ export const POSTMASK_PASSTHROUGH = 0b00001111;
 export const POSTMASK_ALLOW_ALL = 0b11111111;
 export const POSTMASK_SPECTATOR = 0b00000100;
 export const POSTMASK_OMNISCIENT_SPECTATOR = 0b01000100;
+export const POSTMASK_DENY_ALL = 0b00000000;
 
 export const SCHEME_SCENE = 'argenterie.scene';
 export const SCHEME_TEMPLATE = 'argenterie.template';
@@ -149,6 +150,8 @@ export function rolePresetToAuth(preset: RoomRolePreset): { rAuth: number; postm
       return { rAuth: PERM_READ, postmask: POSTMASK_SPECTATOR };
     case 'omniscient':
       return { rAuth: PERM_READ, postmask: POSTMASK_OMNISCIENT_SPECTATOR };
+    case 'denied':
+      return { rAuth: PERM_NONE, postmask: POSTMASK_DENY_ALL };
   }
 }
 
@@ -160,6 +163,7 @@ export function detectRolePreset(rAuth: number, postmask: number): RoomRolePrese
   if (r === PERM_READ_WRITE && m === POSTMASK_PASSTHROUGH) return 'pl';
   if (r === PERM_READ && m === POSTMASK_SPECTATOR) return 'spectator';
   if (r === PERM_READ && m === POSTMASK_OMNISCIENT_SPECTATOR) return 'omniscient';
+  if (r === PERM_NONE && m === POSTMASK_DENY_ALL) return 'denied';
   return 'custom';
 }
 

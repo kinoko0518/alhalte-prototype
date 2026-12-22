@@ -17,14 +17,6 @@
     attachments: MessageAttachment[];
   }
 
-  /** Payload passed to `onCreateTab` when creating a local or global log tab. */
-  export interface CreateTabPayload {
-    scope: 'local' | 'global';
-    name: string;
-    secret: boolean;
-    allowedUserIds: string[];
-  }
-
   /** Props for `LogPanel.svelte`. */
   export interface LogPanelProps {
     open?: boolean;
@@ -47,7 +39,8 @@
     canCreateGlobalTab?: boolean;
     canUseAssets?: boolean;
     canSplitScene?: boolean;
-    canManageScenePermissions?: boolean;
+    canManageSceneSettings?: boolean;
+    canManageTabSettings?: boolean;
     downloadUrl?: (tin: string) => string;
     replyToHead?: string | undefined;
     pendingAttachments?: MessageAttachment[];
@@ -55,7 +48,7 @@
     typingUsers?: Array<{ key: string; name: string }>;
     onClose?: () => void;
     onSelectTab?: (addrHex: string) => void;
-    onCreateTab?: (payload: CreateTabPayload) => void | Promise<void>;
+    onOpenCreateTab?: (scope: 'local' | 'global') => void;
     onExport?: (scope: 'scene' | 'room', format: 'html' | 'toml' | 'zip') => void | Promise<void>;
     onSendMessage?: (payload: LogPanelSendPayload) => void | Promise<void>;
     onTypingChange?: (channelAddrHex: string, active: boolean, speaker: string) => void;
@@ -67,7 +60,8 @@
       | MessageAttachment[]
       | Promise<void | MessageAttachment | MessageAttachment[]>;
     onOpenSceneSplit?: () => void;
-    onOpenScenePermissions?: () => void;
+    onOpenSceneSettings?: () => void;
+    onOpenTabSettings?: () => void;
     onOpenMetro?: (anchorEl?: HTMLElement) => void;
     onRenameScene?: (nextName: string) => void | Promise<void>;
     onFeedback?: (message: string) => void;
@@ -92,7 +86,6 @@
   import { type ContextMenuTarget } from './MessageItem.svelte';
   import LogMessageList from './MessageList.svelte';
   import LogTabBar from './TabBar.svelte';
-  import LogTabCreator from './TabCreator.svelte';
 
   let {
     open = $bindable(true),
@@ -115,7 +108,8 @@
     canCreateGlobalTab = true,
     canUseAssets = true,
     canSplitScene = true,
-    canManageScenePermissions = false,
+    canManageSceneSettings = false,
+    canManageTabSettings = false,
     downloadUrl = (tin: string) => `/cellar/${encodeURIComponent(tin)}/download`,
     replyToHead = $bindable<string | undefined>(undefined),
     pendingAttachments = $bindable<MessageAttachment[]>([]),
@@ -123,7 +117,7 @@
     typingUsers = [],
     onClose,
     onSelectTab,
-    onCreateTab,
+    onOpenCreateTab,
     onExport,
     onSendMessage,
     onTypingChange,
@@ -131,7 +125,8 @@
     onDeleteMessage,
     onAttachFile,
     onOpenSceneSplit,
-    onOpenScenePermissions,
+    onOpenSceneSettings,
+    onOpenTabSettings,
     onOpenMetro,
     onRenameScene,
     onFeedback,
@@ -160,8 +155,6 @@
   const currentUserProfile = $derived(
     currentUserId ? userProfiles[currentUserId.toLowerCase()] : undefined,
   );
-
-  const participantPool = $derived(Object.values(userProfiles));
 
   const replyTargetMessage = $derived(
     replyToHead ? messageByHead.get(replyToHead) : undefined,
@@ -349,21 +342,11 @@
   }
 
   // ===========================================================================
-  // Tab Bar & Tab Creation (+ Menu / Bottom Sheet)
+  // Tab Bar Selection & Creation
   // ===========================================================================
 
-  let localAddBtnEl = $state<HTMLElement | undefined>(undefined);
-  let globalAddBtnEl = $state<HTMLElement | undefined>(undefined);
-  let createTabOpen = $state(false);
-  let createTabScope = $state<'local' | 'global'>('local');
-
-  const createTabAnchorEl = $derived(
-    createTabScope === 'local' ? localAddBtnEl : globalAddBtnEl,
-  );
-
   function openCreateTab(scope: 'local' | 'global'): void {
-    createTabScope = scope;
-    createTabOpen = true;
+    onOpenCreateTab?.(scope);
   }
 
   function selectTab(addrHex: string): void {
@@ -668,8 +651,6 @@
       {activeTabAddr}
       {canCreateLocalTab}
       {canCreateGlobalTab}
-      bind:localAddBtnEl
-      bind:globalAddBtnEl
       onSelectTab={selectTab}
       onOpenCreateTab={openCreateTab}
     />
@@ -775,25 +756,17 @@
   aria-hidden="true"
 ></span>
 
-<!-- 3-dot Scene / Export Menu (Landscape) / Bottom Sheet (Portrait) -->
+<!-- 3-dot Scene / Tab / Export Menu (Landscape) / Bottom Sheet (Portrait) -->
 <LogExportMenu
   bind:open={exportMenuOpen}
   anchor={exportAnchorEl ?? null}
   {isPortrait}
-  {canManageScenePermissions}
+  {canManageSceneSettings}
+  {canManageTabSettings}
   onShare={handleShareClick}
-  {onOpenScenePermissions}
+  {onOpenSceneSettings}
+  {onOpenTabSettings}
   onExport={triggerExport}
-/>
-
-<!-- Create Tab Popover / Bottom Sheet -->
-<LogTabCreator
-  bind:open={createTabOpen}
-  scope={createTabScope}
-  anchor={createTabAnchorEl ?? null}
-  {isPortrait}
-  {participantPool}
-  {onCreateTab}
 />
 
 <!-- Message Context Menu (Landscape) / Bottom Sheet (Portrait) -->

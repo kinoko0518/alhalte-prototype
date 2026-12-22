@@ -66,6 +66,13 @@ export interface CreateTabOptions {
   secret?: boolean;
   defaultAuth?: number;
   allowedUsers?: string[];
+  /** Explicit `c-auth` table; overrides `secret`/`defaultAuth`/`allowedUsers` when provided. */
+  auth?: AuthMap;
+}
+
+export interface UpdateTabSettingsInput {
+  name?: string;
+  auth?: AuthMap;
 }
 
 export interface PendingStateDelta {

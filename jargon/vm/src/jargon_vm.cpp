@@ -930,19 +930,13 @@ JARGON_EXPORT const char* jargon_inspect(const char* request_json) {
             load_script_module(L, script); // stack: [mod]
 
             JsonObject meta;
-            std::string mod_name = script.name;
             lua_getfield(L, -1, "name");
-            if (lua_isstring(L, -1)) {
-                mod_name = lua_tostring(L, -1);
-            }
-            lua_pop(L, 1);
-            meta["name"] = JsonValue(mod_name);
-
-            lua_getfield(L, -1, "label");
             if (lua_isstring(L, -1)) {
                 size_t len = 0;
                 const char* s = lua_tolstring(L, -1, &len);
-                meta["label"] = JsonValue(std::string(s, len));
+                if (len > 0) {
+                    meta["name"] = JsonValue(std::string(s, len));
+                }
             }
             lua_pop(L, 1);
 
@@ -950,7 +944,9 @@ JARGON_EXPORT const char* jargon_inspect(const char* request_json) {
             if (lua_isstring(L, -1)) {
                 size_t len = 0;
                 const char* s = lua_tolstring(L, -1, &len);
-                meta["description"] = JsonValue(std::string(s, len));
+                if (len > 0) {
+                    meta["description"] = JsonValue(std::string(s, len));
+                }
             }
             lua_pop(L, 1);
 

@@ -61,10 +61,12 @@ import {
 import { serializeMessageToml } from '../src/lib/roomExport';
 import {
   PERM_ALL,
+  PERM_NONE,
   PERM_OWNERSHIP,
   PERM_READ,
   PERM_READ_WRITE,
   POSTMASK_ALLOW_ALL,
+  POSTMASK_DENY_ALL,
   POSTMASK_OMNISCIENT_SPECTATOR,
   POSTMASK_PASSTHROUGH,
   POSTMASK_SPECTATOR,
@@ -643,14 +645,19 @@ describe('Jargon preset registry & WASM VM (jargon.ts)', () => {
       ),
     }));
 
-    const metas = await inspectJargon(scripts);
-    expect(metas).toHaveLength(officialIds.length);
+    const metas = await inspectJargon([
+      ...scripts,
+      { name: 'tin_anonymous', code: 'return { run = function(i) return i end }' },
+    ]);
+    expect(metas).toHaveLength(officialIds.length + 1);
     for (let i = 0; i < officialIds.length; i++) {
-      expect(metas[i].name).toBe(officialIds[i]);
-      expect(metas[i].label).toBeTruthy();
+      expect(metas[i].name).toBeTruthy();
       expect(metas[i].description).toBeTruthy();
       expect(metas[i].iconUrl?.startsWith('data:image/svg+xml;charset=utf-8,')).toBe(true);
     }
+    // Missing self-declared metadata must stay undefined (never fall back to tin_... key)
+    expect(metas[officialIds.length].name).toBeUndefined();
+    expect(metas[officialIds.length].description).toBeUndefined();
   });
 });
 
@@ -666,16 +673,19 @@ describe('Room permissions, character sorting & roomStore (roomStore.svelte.ts)'
     const plPreset = rolePresetToAuth('pl');
     const specPreset = rolePresetToAuth('spectator');
     const omniPreset = rolePresetToAuth('omniscient');
+    const deniedPreset = rolePresetToAuth('denied');
 
     expect(gmPreset).toEqual({ rAuth: PERM_ALL, postmask: POSTMASK_ALLOW_ALL });
     expect(plPreset).toEqual({ rAuth: PERM_READ_WRITE, postmask: POSTMASK_PASSTHROUGH });
     expect(specPreset).toEqual({ rAuth: PERM_READ, postmask: POSTMASK_SPECTATOR });
     expect(omniPreset).toEqual({ rAuth: PERM_READ, postmask: POSTMASK_OMNISCIENT_SPECTATOR });
+    expect(deniedPreset).toEqual({ rAuth: PERM_NONE, postmask: POSTMASK_DENY_ALL });
 
     expect(detectRolePreset(gmPreset.rAuth, gmPreset.postmask)).toBe('gm');
     expect(detectRolePreset(plPreset.rAuth, plPreset.postmask)).toBe('pl');
     expect(detectRolePreset(specPreset.rAuth, specPreset.postmask)).toBe('spectator');
     expect(detectRolePreset(omniPreset.rAuth, omniPreset.postmask)).toBe('omniscient');
+    expect(detectRolePreset(deniedPreset.rAuth, deniedPreset.postmask)).toBe('denied');
 
     const root = parseManifestRecord({
       manifest_id: '00000000',

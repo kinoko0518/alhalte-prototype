@@ -55,10 +55,12 @@ export interface JargonExecuteOutput {
   error?: string;
 }
 
-/** Metadata self-introduced by a Jargon Luau module (`name`, `label`, `description`, SVG `iconUrl`). */
+/** Fallback title shown when a Jargon script does not declare `name`. */
+export const UNTITLED_JARGON_NAME = '名称未設定のJargon';
+
+/** Metadata self-introduced by a Jargon Luau module (`name`, `description`, SVG `iconUrl`). */
 export interface JargonScriptMeta {
-  name: string;
-  label?: string;
+  name?: string;
   description?: string;
   /** `data:image/svg+xml` URL for safe rendering inside an `<img>` element. */
   iconUrl?: string;
@@ -344,7 +346,7 @@ export function svgToDataUrl(raw: string | undefined | null): string | undefined
 
 /**
  * Inspects Jargon scripts (`_jargon_inspect`) to extract self-introduced metadata
- * (`name`, `label`, `description`, and `iconUrl` for `<img>`).
+ * (`name`, `description`, and `iconUrl` for `<img>`) as the single source of truth.
  */
 export async function inspectJargon(
   scripts: (string | JargonScript)[],
@@ -354,20 +356,21 @@ export async function inspectJargon(
   const mod = await getJargonModule();
   const res = callWasmFn<{
     ok: boolean;
-    scripts?: Array<{ name?: string; label?: string; description?: string; icon?: string }>;
+    scripts?: Array<{ name?: string; description?: string; icon?: string }>;
     error?: string;
   }>(mod, mod._jargon_inspect, {
     scripts: normalized,
   });
   if (!res.ok || !Array.isArray(res.scripts)) {
-    return normalized.map((s) => ({ name: s.name }));
+    return normalized.map(() => ({}));
   }
-  return res.scripts.map((entry, idx) => {
+  return res.scripts.map((entry) => {
+    const name = entry.name?.trim();
+    const description = entry.description?.trim();
     const iconUrl = svgToDataUrl(entry.icon);
     return {
-      name: entry.name || normalized[idx]?.name || `script_${idx}`,
-      ...(entry.label ? { label: entry.label } : {}),
-      ...(entry.description ? { description: entry.description } : {}),
+      ...(name ? { name } : {}),
+      ...(description ? { description } : {}),
       ...(iconUrl ? { iconUrl } : {}),
     };
   });
@@ -375,7 +378,6 @@ export async function inspectJargon(
 
 async function inspectCachedJargon(
   cacheKey: string,
-  fallbackName: string,
   loadScript: () => Promise<JargonScript>,
 ): Promise<JargonScriptMeta> {
   const cached = metaCache.get(cacheKey);
@@ -383,8 +385,7 @@ async function inspectCachedJargon(
   const script = await loadScript();
   const [meta] = await inspectJargon([script]);
   const resolved: JargonScriptMeta = {
-    name: meta?.name ?? fallbackName,
-    ...(meta?.label ? { label: meta.label } : {}),
+    ...(meta?.name ? { name: meta.name } : {}),
     ...(meta?.description ? { description: meta.description } : {}),
     ...(meta?.iconUrl ? { iconUrl: meta.iconUrl } : {}),
   };
@@ -397,7 +398,7 @@ export function inspectOfficialCatalogJargon(
   id: OfficialJargonId,
   fetchImpl: typeof fetch = globalThis.fetch,
 ): Promise<JargonScriptMeta> {
-  return inspectCachedJargon(`catalog:${id}`, id, async () => ({
+  return inspectCachedJargon(`catalog:${id}`, async () => ({
     name: id,
     code: await fetchOfficialJargonSource(id, fetchImpl),
   }));
@@ -407,11 +408,7 @@ export function inspectOfficialCatalogJargon(
 export function inspectCellarJargon(
   tinId: string,
   api: Pick<AlhalteApi, 'download'>,
-  fallbackName?: string,
 ): Promise<JargonScriptMeta> {
   const normTin = tinId.trim().toLowerCase();
-  const name = fallbackName ?? `tin_${normTin.slice(0, 8)}`;
-  return inspectCachedJargon(`cellar:${normTin}`, name, () =>
-    loadCellarJargon(normTin, api, fallbackName),
-  );
+  return inspectCachedJargon(`cellar:${normTin}`, () => loadCellarJargon(normTin, api));
 }
